@@ -1,5 +1,9 @@
 # ixtick
 
+[![CI](https://github.com/kevin3080/ixtick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kevin3080/ixtick/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kevin3080/ixtick/badge)](https://scorecard.dev/viewer/?uri=github.com/kevin3080/ixtick)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Exact, validated Inline XBRL extraction for SEC filings, written in Rust.
 
 ixtick reads the Inline XBRL facts tagged in 10-K and other EDGAR filings and returns
