@@ -33,6 +33,37 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  coverage:
+    name: Coverage and SonarQube
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --workspace --lcov --output-path lcov.info
+      - name: Enforce 80% line coverage in ixtick-core
+        # A crate with no instrumented lines has no percentage, which llvm-cov reports as a failure.
+        run: |
+          lines=$(cargo llvm-cov report --package ixtick-core --json --summary-only | jq '.data[0].totals.lines.count')
+          if [ "$lines" -gt 0 ]; then
+            cargo llvm-cov report --package ixtick-core --fail-under-lines 80
+          fi
+      - run: cargo clippy --workspace --all-targets --message-format=json > clippy-report.json
+      - name: SonarQube Cloud analysis
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   dependencies:
     name: Dependencies (deny, machete)
     runs-on: ubuntu-latest

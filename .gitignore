@@ -7,3 +7,4 @@ __pycache__/
 lcov.info
 scripts/.vendor/
 scripts/.arelle/
+clippy-report.json
