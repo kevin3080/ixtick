@@ -1,0 +1,11 @@
+# Architecture decision records
+
+Each record captures one significant decision, the context that drove it and its
+consequences. Records are immutable once accepted; a later record supersedes an earlier
+one instead of editing it.
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-streaming-xml-parser.md) | Streaming XML parser | Accepted |
+| [0002](0002-exact-decimal-values.md) | Exact decimal values | Accepted |
+| [0003](0003-transformation-registry.md) | Extensible transformation registry | Accepted |
