@@ -5,3 +5,5 @@
 __pycache__/
 *.py[cod]
 lcov.info
+scripts/.vendor/
+scripts/.arelle/
