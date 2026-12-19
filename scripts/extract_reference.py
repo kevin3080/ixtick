@@ -1,0 +1,210 @@
+"""Extract the facts of each downloaded filing into normalized reference JSON.
+
+Each filing is read twice with Arelle: from the Inline XBRL document, and from the
+XML instance the SEC extracted from it. Both outputs share one format so they can be
+compared with each other and with ixtick. SEC-specific transformations (ixt-sec) come
+from the Arelle EDGAR plugin, pinned to a known commit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from decimal import Decimal
+from importlib.metadata import version
+from pathlib import Path
+
+from arelle import Cntlr, PluginManager
+from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelUnit
+from arelle.ModelValue import QName
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = Path(__file__).resolve().parent
+ARELLE_CONFIG_DIR = SCRIPTS_DIR / ".arelle"
+EDGAR_PLUGIN_DIR = SCRIPTS_DIR / ".vendor" / "EDGAR"
+EDGAR_PLUGIN_COMMIT = "7a95251ef0e9e420be22736e54b44afad4f2bd27"
+CANONICAL_PREFIXES = {
+    "http://www.xbrl.org/2003/instance": "xbrli",
+    "http://www.xbrl.org/2003/iso4217": "iso4217",
+}
+SOURCES = {"arelle": "{stem}.htm", "sec": "{stem}_htm.xml"}
+
+
+def canonical_decimal(value: Decimal) -> str:
+    """Render a decimal without exponent or trailing fractional zeros."""
+    if value.is_zero():
+        return "0"
+    return format(value.normalize(), "f")
+
+
+def qname_text(qname: QName) -> str:
+    """Render a QName with a prefix that does not depend on the document's declarations."""
+    prefix = CANONICAL_PREFIXES.get(qname.namespaceURI) or qname.prefix
+    return f"{prefix}:{qname.localName}" if prefix else qname.localName
+
+
+def period_of(context: ModelContext) -> dict[str, str]:
+    return {
+        child.localName: child.textValue.strip()
+        for child in context.period.iterchildren()
+        if isinstance(child.tag, str)
+    }
+
+
+def dimensions_of(context: ModelContext) -> dict[str, str]:
+    dimensions = {}
+    for dimension_qname, member in context.qnameDims.items():
+        if member.isExplicit:
+            dimensions[qname_text(dimension_qname)] = qname_text(member.memberQname)
+        else:
+            dimensions[qname_text(dimension_qname)] = member.typedMember.stringValue.strip()
+    return dict(sorted(dimensions.items()))
+
+
+def unit_of(unit: ModelUnit | None) -> str | None:
+    if unit is None:
+        return None
+    numerators, denominators = unit.measures
+    text = "*".join(sorted(qname_text(measure) for measure in numerators))
+    if denominators:
+        text += "/" + "*".join(sorted(qname_text(measure) for measure in denominators))
+    return text
+
+
+def format_of(fact: ModelFact) -> str | None:
+    fact_format = getattr(fact, "format", None)
+    return qname_text(fact_format) if fact_format is not None else None
+
+
+def value_of(fact: ModelFact) -> str | None:
+    if fact.isNil:
+        return None
+    if fact.isNumeric:
+        return canonical_decimal(Decimal(fact.xValue))
+    return fact.value
+
+
+def normalize(fact: ModelFact) -> dict:
+    context = fact.context
+    return {
+        "concept": qname_text(fact.qname),
+        "context_ref": fact.contextID,
+        "entity": {"scheme": context.entityIdentifier[0], "id": context.entityIdentifier[1]},
+        "period": period_of(context),
+        "dimensions": dimensions_of(context),
+        "unit": unit_of(fact.unit),
+        "decimals": fact.decimals,
+        "precision": fact.precision,
+        "is_numeric": fact.isNumeric,
+        "is_nil": fact.isNil,
+        "format": format_of(fact),
+        "value": value_of(fact),
+    }
+
+
+def sort_key(fact: dict) -> tuple:
+    return (
+        fact["concept"],
+        json.dumps(fact["period"], sort_keys=True),
+        json.dumps(fact["dimensions"]),
+        fact["unit"] or "",
+        fact["value"] or "",
+        fact["context_ref"],
+    )
+
+
+def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str]]:
+    model = cntlr.modelManager.load(str(document))
+    if model is None:
+        raise RuntimeError(f"Arelle could not load {document}")
+    try:
+        facts = sorted(
+            (normalize(fact) for fact in model.factsInInstance if fact.context is not None),
+            key=sort_key,
+        )
+        errors = sorted({str(error) for error in model.errors if error})
+        return facts, errors
+    finally:
+        cntlr.modelManager.close(model)
+
+
+def edgar_plugin_commit() -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(EDGAR_PLUGIN_DIR), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def create_controller(user_agent: str) -> Cntlr.Cntlr:
+    # Arelle persists plugin registrations in its config directory; keep it out of $HOME.
+    os.environ["XDG_CONFIG_HOME"] = str(ARELLE_CONFIG_DIR)
+    cntlr = Cntlr.Cntlr(logFileName="logToBuffer")
+    cntlr.webCache.httpUserAgent = user_agent
+    if PluginManager.addPluginModule(str(EDGAR_PLUGIN_DIR / "transform")) is None:
+        raise RuntimeError("Arelle could not load the EDGAR transform plugin")
+    cntlr.modelManager.customTransforms = None
+    cntlr.modelManager.loadCustomTransforms()
+    return cntlr
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--edgar", type=Path, default=REPO_ROOT / "fixtures" / "edgar")
+    parser.add_argument("--out", type=Path, default=REPO_ROOT / "fixtures" / "expected")
+    parser.add_argument("--only", help="process only this ticker")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    user_agent = os.environ.get("SEC_USER_AGENT", "").strip()
+    if "@" not in user_agent or " " not in user_agent:
+        print("SEC_USER_AGENT must be set to 'Name email@example.com'", file=sys.stderr)
+        return 2
+
+    if edgar_plugin_commit() != EDGAR_PLUGIN_COMMIT:
+        print(
+            f"the Arelle EDGAR plugin must be checked out at {EDGAR_PLUGIN_COMMIT} "
+            f"in {EDGAR_PLUGIN_DIR}; see scripts/README.md",
+            file=sys.stderr,
+        )
+        return 2
+
+    cntlr = create_controller(user_agent)
+    arelle_version = version("arelle-release")
+
+    manifest = json.loads((args.edgar / "manifest.json").read_text())
+    for filing in manifest:
+        if args.only and filing["ticker"] != args.only:
+            continue
+        stem = Path(filing["primary_document"]).stem
+        for source, pattern in SOURCES.items():
+            document = args.edgar / filing["directory"] / pattern.format(stem=stem)
+            facts, errors = extract(cntlr, document)
+            output = args.out / source / f"{filing['directory']}.json"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "source": source,
+                "arelle_version": arelle_version,
+                "edgar_plugin_commit": EDGAR_PLUGIN_COMMIT,
+                "accession": filing["accession"],
+                "document": document.name,
+                "fact_count": len(facts),
+                "arelle_errors": errors,
+                "facts": facts,
+            }
+            output.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n")
+            print(
+                f"{source}/{output.name}: {len(facts)} facts, {len(errors)} errors", file=sys.stderr
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
