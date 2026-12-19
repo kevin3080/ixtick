@@ -13,6 +13,7 @@ serde = ["dep:serde", "jiff/serde", "rust_decimal/serde-str"]
 
 [dependencies]
 jiff.workspace = true
+quick-xml.workspace = true
 rust_decimal.workspace = true
 serde = { workspace = true, optional = true }
 thiserror.workspace = true

@@ -1,0 +1,426 @@
+//! A hardened XML reader shared by every format reader.
+//!
+//! Input is untrusted. The reader never resolves external entities, DTDs or any
+//! network reference, never expands entities declared in a document type
+//! declaration, and enforces the configured [`Limits`] on size and nesting.
+
+pub(crate) mod names;
+
+use std::borrow::Cow;
+
+use quick_xml::{
+    NsReader, XmlVersion,
+    escape::resolve_predefined_entity,
+    events::{BytesRef, BytesStart, Event},
+    name::{Namespace, ResolveResult},
+};
+
+use crate::{
+    error::{Error, Result},
+    limits::{Limit, Limits},
+    model::QName,
+};
+use names::Name;
+
+pub(crate) struct XmlReader<'i> {
+    inner: NsReader<&'i [u8]>,
+    limits: Limits,
+    depth: usize,
+}
+
+impl<'i> XmlReader<'i> {
+    pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
+        limits.check(Limit::DocumentBytes, input.len())?;
+        let mut inner = NsReader::from_reader(input);
+        let config = inner.config_mut();
+        config.expand_empty_elements = true;
+        config.check_end_names = true;
+        Ok(Self {
+            inner,
+            limits,
+            depth: 0,
+        })
+    }
+
+    pub(crate) fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    pub(crate) fn position(&self) -> u64 {
+        self.inner.buffer_position()
+    }
+
+    /// Reads the next event, tracking depth and rejecting entity references that
+    /// are neither predefined nor character references.
+    pub(crate) fn next(&mut self) -> Result<Event<'i>> {
+        let event = self
+            .inner
+            .read_event()
+            .map_err(|error| self.xml_error(&error))?;
+        match &event {
+            Event::Start(_) => {
+                self.depth += 1;
+                self.limits.check(Limit::Depth, self.depth)?;
+            }
+            Event::End(_) => self.depth = self.depth.saturating_sub(1),
+            Event::GeneralRef(reference) => {
+                self.resolve_reference(reference)?;
+            }
+            _ => {}
+        }
+        Ok(event)
+    }
+
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// Skips the rest of the element whose start tag was just read.
+    pub(crate) fn skip(&mut self) -> Result<()> {
+        let depth = self.depth;
+        while self.depth >= depth {
+            if let Event::Eof = self.next()? {
+                return Err(self.unexpected_eof());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the text content of the element whose start tag was just read,
+    /// including the text of nested elements, and consumes its end tag.
+    pub(crate) fn read_text(&mut self) -> Result<String> {
+        let depth = self.depth;
+        let mut text = String::new();
+        while self.depth >= depth {
+            match self.next()? {
+                Event::Text(content) => text.push_str(&content.xml10_content()),
+                Event::CData(content) => text.push_str(&content.xml10_content()),
+                Event::GeneralRef(reference) => {
+                    let resolved = self.resolve_reference(&reference)?;
+                    text.push_str(&resolved);
+                }
+                Event::Eof => return Err(self.unexpected_eof()),
+                _ => {}
+            }
+            self.limits.check(Limit::TextBytes, text.len())?;
+        }
+        Ok(text)
+    }
+
+    pub(crate) fn is(&self, start: &BytesStart<'_>, name: Name) -> bool {
+        let (namespace, local_name) = self.inner.resolver().resolve_element(start.name());
+        local_name.as_ref() == name.local_name
+            && matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == name.namespace)
+    }
+
+    pub(crate) fn element_name(&self, start: &BytesStart<'_>) -> QName {
+        let name = start.name();
+        let (namespace, local_name) = self.inner.resolver().resolve_element(name);
+        let namespace = match namespace {
+            ResolveResult::Bound(Namespace(uri)) => uri,
+            ResolveResult::Unbound | ResolveResult::Unknown(_) => "",
+        };
+        let qname = QName::new(namespace, local_name.as_ref());
+        match name.prefix() {
+            Some(prefix) => qname.with_prefix(prefix.as_ref()),
+            None => qname,
+        }
+    }
+
+    /// The value of an attribute, with entity references resolved and whitespace
+    /// normalized as XML 1.0 requires.
+    pub(crate) fn attribute(&self, start: &BytesStart<'_>, name: Name) -> Result<Option<String>> {
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|error| self.xml_error(&error.into()))?;
+            let (namespace, local_name) = self.inner.resolver().resolve_attribute(attribute.key);
+            let namespace_matches = match namespace {
+                ResolveResult::Bound(Namespace(uri)) => uri == name.namespace,
+                ResolveResult::Unbound => name.namespace.is_empty(),
+                ResolveResult::Unknown(_) => false,
+            };
+            if namespace_matches && local_name.as_ref() == name.local_name {
+                let value = attribute
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .map_err(|error| self.xml_error(&error))?;
+                self.limits.check(Limit::AttributeBytes, value.len())?;
+                return Ok(Some(value.into_owned()));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn required_attribute(
+        &self,
+        start: &BytesStart<'_>,
+        element: &'static str,
+        name: Name,
+    ) -> Result<String> {
+        self.attribute(start, name)?.ok_or(Error::MissingAttribute {
+            element,
+            attribute: name.local_name,
+            position: self.position(),
+        })
+    }
+
+    /// Resolves a lexical `xs:QName` against the namespace bindings in scope, using
+    /// the default namespace for unprefixed names as XML Schema requires.
+    pub(crate) fn resolve_qname(&self, lexical: &str) -> Result<QName> {
+        let lexical = lexical.trim();
+        let name = quick_xml::name::QName(lexical);
+        let (namespace, local_name) = self.inner.resolver().resolve_element(name);
+        let qname = match namespace {
+            ResolveResult::Bound(Namespace(uri)) => QName::new(uri, local_name.as_ref()),
+            ResolveResult::Unbound => QName::new("", local_name.as_ref()),
+            ResolveResult::Unknown(prefix) => {
+                return Err(Error::UnboundPrefix {
+                    prefix,
+                    position: self.position(),
+                });
+            }
+        };
+        if local_name.as_ref().is_empty() {
+            return Err(Error::InvalidQName {
+                value: lexical.to_owned(),
+                position: self.position(),
+            });
+        }
+        Ok(match name.prefix() {
+            Some(prefix) => qname.with_prefix(prefix.as_ref()),
+            None => qname,
+        })
+    }
+
+    pub(crate) fn unexpected_eof(&self) -> Error {
+        Error::Xml {
+            message: "unexpected end of document".to_owned(),
+            position: self.position(),
+        }
+    }
+
+    fn resolve_reference(&self, reference: &BytesRef<'_>) -> Result<Cow<'static, str>> {
+        if let Some(character) = reference
+            .resolve_char_ref()
+            .map_err(|error| self.xml_error(&error))?
+        {
+            return Ok(Cow::Owned(character.to_string()));
+        }
+        let name = reference.xml10_content();
+        resolve_predefined_entity(&name)
+            .map(Cow::Borrowed)
+            .ok_or_else(|| Error::Xml {
+                message: format!("undefined entity `&{name};`"),
+                position: self.position(),
+            })
+    }
+
+    fn xml_error(&self, error: &quick_xml::Error) -> Error {
+        Error::Xml {
+            message: error.to_string(),
+            position: self.inner.error_position(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use names::{XBRLI, xbrli};
+
+    fn reader(xml: &str) -> XmlReader<'_> {
+        XmlReader::new(xml.as_bytes(), Limits::default()).unwrap()
+    }
+
+    fn first_start<'i>(reader: &mut XmlReader<'i>) -> BytesStart<'i> {
+        loop {
+            if let Event::Start(start) = reader.next().unwrap() {
+                return start;
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_documents_above_the_size_limit() {
+        let limits = Limits {
+            max_document_bytes: 4,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            XmlReader::new(b"<a></a>", limits),
+            Err(Error::LimitExceeded {
+                limit: Limit::DocumentBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn rejects_nesting_above_the_depth_limit() {
+        let limits = Limits {
+            max_depth: 2,
+            ..Limits::default()
+        };
+        let mut reader = XmlReader::new(b"<a><b><c/></b></a>", limits).unwrap();
+        let error = loop {
+            if let Err(error) = reader.next() {
+                break error;
+            }
+        };
+        assert!(matches!(
+            error,
+            Error::LimitExceeded {
+                limit: Limit::Depth,
+                actual: 3,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn never_expands_entities_declared_in_the_document() {
+        let xml = r#"<!DOCTYPE a [<!ENTITY lol "lol"><!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <a>&lol;&xxe;</a>"#;
+        let mut reader = reader(xml);
+        first_start(&mut reader);
+        assert!(matches!(
+            reader.read_text(),
+            Err(Error::Xml { message, .. }) if message == "undefined entity `&lol;`"
+        ));
+    }
+
+    #[test]
+    fn read_text_resolves_predefined_and_character_references() {
+        let mut reader = reader("<a>A &amp; B &#x2014; <b>C</b><![CDATA[<D>]]></a>");
+        first_start(&mut reader);
+        assert_eq!(reader.read_text().unwrap(), "A & B \u{2014} C<D>");
+        assert_eq!(reader.depth(), 0);
+    }
+
+    #[test]
+    fn read_text_enforces_the_text_limit() {
+        let limits = Limits {
+            max_text_bytes: 3,
+            ..Limits::default()
+        };
+        let mut reader = XmlReader::new(b"<a>abcd</a>", limits).unwrap();
+        first_start(&mut reader);
+        assert!(matches!(
+            reader.read_text(),
+            Err(Error::LimitExceeded {
+                limit: Limit::TextBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn skip_consumes_the_whole_element() {
+        let mut reader = reader("<r><a><b>x</b></a><c/></r>");
+        first_start(&mut reader);
+        first_start(&mut reader);
+        reader.skip().unwrap();
+        assert_eq!(first_start(&mut reader).local_name().as_ref(), "c");
+    }
+
+    #[test]
+    fn reports_unexpected_end_of_document() {
+        let mut reader = reader("<a><b>");
+        first_start(&mut reader);
+        assert!(matches!(reader.skip(), Err(Error::Xml { .. })));
+    }
+
+    #[test]
+    fn reports_malformed_xml_with_its_position() {
+        let mut reader = reader("<a></b>");
+        let error = loop {
+            if let Err(error) = reader.next() {
+                break error;
+            }
+        };
+        assert!(matches!(error, Error::Xml { position: 3, .. }));
+    }
+
+    #[test]
+    fn matches_elements_by_namespace_not_prefix() {
+        let xml = format!(r#"<x:context xmlns:x="{XBRLI}"/>"#);
+        let mut reader = reader(&xml);
+        let start = first_start(&mut reader);
+        assert!(reader.is(&start, xbrli::CONTEXT));
+        assert!(!reader.is(&start, xbrli::UNIT));
+        assert_eq!(reader.element_name(&start).to_string(), "x:context");
+    }
+
+    #[test]
+    fn reads_attributes_by_namespace() {
+        let mut reader =
+            reader(r#"<a xmlns:l="http://www.w3.org/1999/xlink" id=" c&amp;1 " l:href="s.xsd"/>"#);
+        let start = first_start(&mut reader);
+        assert_eq!(
+            reader.attribute(&start, names::ID).unwrap().as_deref(),
+            Some(" c&1 ")
+        );
+        assert_eq!(
+            reader
+                .attribute(&start, names::xlink::HREF)
+                .unwrap()
+                .as_deref(),
+            Some("s.xsd")
+        );
+        assert_eq!(reader.attribute(&start, names::SCHEME).unwrap(), None);
+        assert!(matches!(
+            reader.required_attribute(&start, "a", names::SCHEME),
+            Err(Error::MissingAttribute {
+                element: "a",
+                attribute: "scheme",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn enforces_the_attribute_limit() {
+        let limits = Limits {
+            max_attribute_bytes: 2,
+            ..Limits::default()
+        };
+        let mut reader = XmlReader::new(br#"<a id="abc"/>"#, limits).unwrap();
+        let start = first_start(&mut reader);
+        assert!(matches!(
+            reader.attribute(&start, names::ID),
+            Err(Error::LimitExceeded {
+                limit: Limit::AttributeBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn resolves_qnames_in_scope() {
+        let mut reader = reader(r#"<a xmlns="urn:default" xmlns:p="urn:p"/>"#);
+        first_start(&mut reader);
+        let prefixed = reader.resolve_qname(" p:Name ").unwrap();
+        assert_eq!(prefixed, QName::new("urn:p", "Name"));
+        assert_eq!(prefixed.prefix(), Some("p"));
+        assert_eq!(
+            reader.resolve_qname("Plain").unwrap(),
+            QName::new("urn:default", "Plain")
+        );
+        assert!(matches!(
+            reader.resolve_qname("q:Name"),
+            Err(Error::UnboundPrefix { prefix, .. }) if prefix == "q"
+        ));
+        assert!(matches!(
+            reader.resolve_qname("p:"),
+            Err(Error::InvalidQName { .. })
+        ));
+    }
+
+    #[test]
+    fn unprefixed_qnames_without_default_namespace_have_no_namespace() {
+        let mut reader = reader("<a/>");
+        first_start(&mut reader);
+        assert_eq!(
+            reader.resolve_qname("Plain").unwrap(),
+            QName::new("", "Plain")
+        );
+    }
+}
