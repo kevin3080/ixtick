@@ -15,9 +15,11 @@ the SEC publish their own registries. New transformations will keep appearing.
 ## Decision
 
 Each transformation implements a `Transform` trait and is looked up by expanded name
-in a `TransformRegistry`. A default registry contains the XBRL International
-transformations, with aliases for every registry version, and the SEC transformations.
-Callers can register additional transformations without modifying existing ones.
+in a `TransformRegistry`. The base registry contains the XBRL International
+transformations, with aliases for every registry version. Each regulator module
+registers its own transformations, such as the SEC's `ixt-sec` set (see
+[ADR 0004](0004-multi-regulator-architecture.md)). Callers can register additional
+transformations without modifying existing ones.
 
 An unknown transformation is an error that names the format, never a silent
 pass-through.

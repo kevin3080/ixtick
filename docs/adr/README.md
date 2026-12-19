@@ -9,3 +9,4 @@ one instead of editing it.
 | [0001](0001-streaming-xml-parser.md) | Streaming XML parser | Accepted |
 | [0002](0002-exact-decimal-values.md) | Exact decimal values | Accepted |
 | [0003](0003-transformation-registry.md) | Extensible transformation registry | Accepted |
+| [0004](0004-multi-regulator-architecture.md) | Multi-regulator layered architecture | Accepted |
