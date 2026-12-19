@@ -1,0 +1,6 @@
+[
+  {"ticker": "aapl", "cik": 320193, "profile": "large, standard filer"},
+  {"ticker": "jpm", "cik": 19617, "profile": "largest filing, used for benchmarks"},
+  {"ticker": "ebf", "cik": 33002, "profile": "small cap, fiscal year ending in February"},
+  {"ticker": "rivn", "cik": 1874178, "profile": "net loss in every period"}
+]
