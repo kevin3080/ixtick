@@ -1,0 +1,65 @@
+//! Serialization of the model with the `serde` feature.
+#![cfg(feature = "serde")]
+#![allow(clippy::unwrap_used)]
+
+use std::str::FromStr;
+
+use ixtick_core::{
+    Context, Decimals, Entity, Fact, FactValue, InlineSource, Period, PeriodDate, QName, Report,
+    Unit,
+};
+use rust_decimal::Decimal;
+
+const GAAP: &str = "http://fasb.org/us-gaap/2025";
+
+fn report_with(value: Decimal) -> Report {
+    let date = jiff::civil::date(2026, 9, 26);
+    Report {
+        schema_refs: vec!["aapl-20260926.xsd".into()],
+        contexts: vec![Context {
+            id: "c-1".into(),
+            entity: Entity {
+                scheme: "http://www.sec.gov/CIK".into(),
+                identifier: "0000320193".into(),
+                segment: vec![],
+            },
+            period: Period::Instant(PeriodDate::Date(date)),
+            scenario: vec![],
+        }],
+        units: vec![Unit {
+            id: "usd".into(),
+            numerators: vec![QName::new("http://www.xbrl.org/2003/iso4217", "USD")],
+            denominators: vec![],
+        }],
+        facts: vec![Fact {
+            id: Some("f-1".into()),
+            concept: QName::new(GAAP, "Assets").with_prefix("us-gaap"),
+            context_ref: "c-1".into(),
+            unit_ref: Some("usd".into()),
+            value: FactValue::Numeric(value),
+            decimals: Some(Decimals::Places(-6)),
+            inline: Some(InlineSource {
+                scale: Some(6),
+                ..InlineSource::default()
+            }),
+        }],
+        warnings: vec![],
+    }
+}
+
+#[test]
+fn numeric_values_are_serialized_as_exact_strings() {
+    let value = Decimal::from_str("50642000000000.1234567").unwrap();
+    let json = serde_json::to_value(report_with(value)).unwrap();
+    let serialized = json
+        .pointer("/facts/0/value/Numeric")
+        .and_then(serde_json::Value::as_str);
+    assert_eq!(serialized, Some("50642000000000.1234567"));
+}
+
+#[test]
+fn report_round_trips_through_json() {
+    let report = report_with(Decimal::from_str("391035000000").unwrap());
+    let json = serde_json::to_string(&report).unwrap();
+    assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), report);
+}

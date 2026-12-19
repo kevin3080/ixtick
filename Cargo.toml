@@ -9,6 +9,13 @@ license = "Apache-2.0"
 repository = "https://github.com/kevin3080/ixtick"
 publish = false
 
+[workspace.dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
