@@ -11,8 +11,11 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod error;
+pub mod inline;
 pub mod limits;
 pub mod model;
+mod resources;
+mod xml;
 
 pub use error::{Error, Result};
 pub use limits::{Limit, Limits};

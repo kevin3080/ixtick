@@ -20,6 +20,85 @@ pub enum Error {
         max: usize,
     },
 
+    /// The input is not well-formed XML, or uses an entity that is neither predefined
+    /// nor a character reference.
+    #[error("malformed XML at byte {position}: {message}")]
+    Xml {
+        /// What was wrong.
+        message: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// A required attribute is missing.
+    #[error("missing attribute `{attribute}` on {element} at byte {position}")]
+    MissingAttribute {
+        /// The element missing the attribute.
+        element: &'static str,
+        /// The attribute's local name.
+        attribute: &'static str,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// A required child element is missing.
+    #[error("missing {child} in {element} at byte {position}")]
+    MissingElement {
+        /// The element missing the child.
+        element: &'static str,
+        /// The missing child.
+        child: &'static str,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// An element appeared where the XBRL specification does not allow it.
+    #[error("unexpected element {child} in {element} at byte {position}")]
+    UnexpectedElement {
+        /// The parent element.
+        element: &'static str,
+        /// The unexpected child, as written in the input.
+        child: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// Two contexts or two units share an identifier.
+    #[error("duplicate identifier `{id}` at byte {position}")]
+    DuplicateId {
+        /// The repeated identifier.
+        id: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// A qualified name uses a prefix with no namespace binding in scope.
+    #[error("unbound namespace prefix `{prefix}` at byte {position}")]
+    UnboundPrefix {
+        /// The prefix.
+        prefix: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// A value is not a valid qualified name.
+    #[error("invalid qualified name `{value}` at byte {position}")]
+    InvalidQName {
+        /// The value as written in the input.
+        value: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
+    /// A period date is neither an `xs:date` nor an `xs:dateTime` without time zone.
+    #[error("invalid date `{value}` at byte {position}")]
+    InvalidDate {
+        /// The value as written in the input.
+        value: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+
     /// A `decimals` attribute was neither `INF` nor an integer.
     #[error("invalid decimals value `{value}`: expected `INF` or an integer")]
     InvalidDecimals {

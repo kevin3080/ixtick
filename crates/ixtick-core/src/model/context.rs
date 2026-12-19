@@ -91,7 +91,7 @@ pub enum Dimension {
     Typed {
         /// The dimension (axis).
         dimension: QName,
-        /// The content of the typed member, with whitespace collapsed.
+        /// The text content of the typed member, trimmed.
         value: String,
     },
 }

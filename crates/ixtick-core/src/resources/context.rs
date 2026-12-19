@@ -1,0 +1,147 @@
+use jiff::civil;
+use quick_xml::events::BytesStart;
+
+use super::{for_each_child, missing, unexpected};
+use crate::{
+    error::{Error, Result},
+    model::{Context, Dimension, Entity, Period, PeriodDate},
+    xml::{
+        XmlReader,
+        names::{self, xbrldi, xbrli},
+    },
+};
+
+/// Reads an `xbrli:context` whose start tag was just read.
+pub(crate) fn read_context(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<Context> {
+    let id = reader.required_attribute(start, "xbrli:context", names::ID)?;
+    let mut entity = None;
+    let mut period = None;
+    let mut scenario = Vec::new();
+    for_each_child(reader, |reader, child| {
+        if reader.is(child, xbrli::ENTITY) {
+            entity = Some(read_entity(reader)?);
+        } else if reader.is(child, xbrli::PERIOD) {
+            period = Some(read_period(reader)?);
+        } else if reader.is(child, xbrli::SCENARIO) {
+            scenario = read_dimensions(reader)?;
+        } else {
+            return Err(unexpected(reader, "xbrli:context", child));
+        }
+        Ok(())
+    })?;
+    Ok(Context {
+        id,
+        entity: entity.ok_or_else(|| missing(reader, "xbrli:context", "xbrli:entity"))?,
+        period: period.ok_or_else(|| missing(reader, "xbrli:context", "xbrli:period"))?,
+        scenario,
+    })
+}
+
+fn read_entity(reader: &mut XmlReader<'_>) -> Result<Entity> {
+    let mut identifier = None;
+    let mut segment = Vec::new();
+    for_each_child(reader, |reader, child| {
+        if reader.is(child, xbrli::IDENTIFIER) {
+            let scheme = reader.required_attribute(child, "xbrli:identifier", names::SCHEME)?;
+            let value = reader.read_text()?.trim().to_owned();
+            identifier = Some((scheme, value));
+        } else if reader.is(child, xbrli::SEGMENT) {
+            segment = read_dimensions(reader)?;
+        } else {
+            return Err(unexpected(reader, "xbrli:entity", child));
+        }
+        Ok(())
+    })?;
+    let (scheme, identifier) =
+        identifier.ok_or_else(|| missing(reader, "xbrli:entity", "xbrli:identifier"))?;
+    Ok(Entity {
+        scheme,
+        identifier,
+        segment,
+    })
+}
+
+fn read_period(reader: &mut XmlReader<'_>) -> Result<Period> {
+    let mut instant = None;
+    let mut start = None;
+    let mut end = None;
+    let mut forever = false;
+    for_each_child(reader, |reader, child| {
+        if reader.is(child, xbrli::INSTANT) {
+            instant = Some(read_date(reader)?);
+        } else if reader.is(child, xbrli::START_DATE) {
+            start = Some(read_date(reader)?);
+        } else if reader.is(child, xbrli::END_DATE) {
+            end = Some(read_date(reader)?);
+        } else if reader.is(child, xbrli::FOREVER) {
+            forever = true;
+            reader.skip()?;
+        } else {
+            return Err(unexpected(reader, "xbrli:period", child));
+        }
+        Ok(())
+    })?;
+    match (instant, start, end, forever) {
+        (Some(date), None, None, false) => Ok(Period::Instant(date)),
+        (None, Some(start), Some(end), false) => Ok(Period::Duration { start, end }),
+        (None, None, None, true) => Ok(Period::Forever),
+        (None, Some(_), None, false) => Err(missing(reader, "xbrli:period", "xbrli:endDate")),
+        (None, None, Some(_), false) => Err(missing(reader, "xbrli:period", "xbrli:startDate")),
+        _ => Err(Error::Xml {
+            message: "xbrli:period must hold exactly one of instant, startDate and endDate, \
+                      or forever"
+                .to_owned(),
+            position: reader.position(),
+        }),
+    }
+}
+
+fn read_date(reader: &mut XmlReader<'_>) -> Result<PeriodDate> {
+    let text = reader.read_text()?;
+    let value = text.trim();
+    let parsed = if value.contains('T') {
+        value
+            .parse::<civil::DateTime>()
+            .ok()
+            .map(PeriodDate::DateTime)
+    } else {
+        value.parse::<civil::Date>().ok().map(PeriodDate::Date)
+    };
+    parsed.ok_or_else(|| Error::InvalidDate {
+        value: value.to_owned(),
+        position: reader.position(),
+    })
+}
+
+/// Reads the dimension members of a segment or scenario. Other content, which XBRL
+/// 2.1 allows there, has no dimensional meaning and is skipped.
+fn read_dimensions(reader: &mut XmlReader<'_>) -> Result<Vec<Dimension>> {
+    let mut dimensions = Vec::new();
+    for_each_child(reader, |reader, child| {
+        if reader.is(child, xbrldi::EXPLICIT_MEMBER) {
+            let dimension = dimension_of(reader, child, "xbrldi:explicitMember")?;
+            let member = reader.read_text()?;
+            dimensions.push(Dimension::Explicit {
+                dimension,
+                member: reader.resolve_qname(&member)?,
+            });
+        } else if reader.is(child, xbrldi::TYPED_MEMBER) {
+            let dimension = dimension_of(reader, child, "xbrldi:typedMember")?;
+            let value = reader.read_text()?.trim().to_owned();
+            dimensions.push(Dimension::Typed { dimension, value });
+        } else {
+            reader.skip()?;
+        }
+        Ok(())
+    })?;
+    Ok(dimensions)
+}
+
+fn dimension_of(
+    reader: &XmlReader<'_>,
+    member: &BytesStart<'_>,
+    element: &'static str,
+) -> Result<crate::model::QName> {
+    let dimension = reader.required_attribute(member, element, names::DIMENSION)?;
+    reader.resolve_qname(&dimension)
+}
