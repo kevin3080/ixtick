@@ -1,0 +1,12 @@
+# Fixtures
+
+Everything in this directory except this file is generated locally and never
+committed. See [`scripts/README.md`](../scripts/README.md) to regenerate it.
+
+| Directory | Content |
+| --- | --- |
+| `edgar/` | 10-K filings downloaded from EDGAR, with `manifest.json` |
+| `expected/arelle/` | Facts extracted by Arelle from each Inline XBRL document |
+| `expected/sec/` | Facts extracted by Arelle from each SEC-extracted XML instance |
+| `expected/comparison.json` | Fact-by-fact agreement between both references |
+| `conformance/` | XBRL International Inline XBRL 1.1 conformance suite |

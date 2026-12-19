@@ -1,0 +1,86 @@
+# Reference data scripts
+
+Tooling that builds the local reference fixtures used to verify ixtick. Python is
+needed only here; the library never depends on it.
+
+## Setup
+
+Install [uv](https://docs.astral.sh/uv/), then:
+
+```bash
+uv sync --project scripts
+```
+
+This creates `scripts/.venv` with Python 3.12 and a pinned
+[Arelle](https://arelle.org) release.
+
+SEC-specific transformations (`ixt-sec:`) come from Arelle's
+[EDGAR plugin](https://github.com/Arelle/EDGAR) (CC0-1.0), which is not on PyPI.
+Check it out at the pinned commit:
+
+```bash
+git clone --depth 1 --branch 26.4 https://github.com/Arelle/EDGAR scripts/.vendor/EDGAR
+```
+
+`extract_reference.py` refuses to run unless the plugin is at commit
+`7a95251ef0e9e420be22736e54b44afad4f2bd27`. Arelle's configuration and cache are kept
+in `scripts/.arelle/`, not in your home directory.
+
+## SEC User-Agent
+
+The SEC fair access policy requires every automated request to identify a name and
+a contact email, and limits clients to 10 requests per second. The scripts read the
+User-Agent from an environment variable and throttle themselves to 5 requests per
+second:
+
+```bash
+export SEC_USER_AGENT="Your Name you@example.com"
+```
+
+Use your own contact details. Never commit them.
+
+## Steps
+
+Run from the repository root:
+
+```bash
+uv run --project scripts scripts/fetch_edgar.py          # 10-K filings into fixtures/edgar/
+uv run --project scripts scripts/extract_reference.py    # reference facts into fixtures/expected/
+uv run --project scripts scripts/compare_references.py   # Arelle vs SEC agreement report
+uv run --project scripts scripts/fetch_conformance.py    # conformance suite into fixtures/conformance/
+```
+
+`filings.json` lists the companies. `fetch_edgar.py` downloads the latest Inline XBRL
+10-K of each one, with its extension schema, linkbases and the XML instance the SEC
+extracts from it, and records the source URLs and sha256 checksums in
+`fixtures/edgar/manifest.json`.
+
+## Reference format
+
+`extract_reference.py` reads every filing twice with Arelle: from the Inline XBRL
+document (`fixtures/expected/arelle/`) and from the SEC-extracted instance
+(`fixtures/expected/sec/`). Both produce the same normalized JSON, one object per fact:
+
+```json
+{
+  "concept": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+  "context_ref": "c-18",
+  "entity": {"scheme": "http://www.sec.gov/CIK", "id": "0000320193"},
+  "period": {"startDate": "2023-10-01", "endDate": "2024-09-28"},
+  "dimensions": {},
+  "unit": "iso4217:USD",
+  "decimals": "-6",
+  "precision": null,
+  "is_numeric": true,
+  "is_nil": false,
+  "format": "ixt:num-dot-decimal",
+  "value": "391035000000"
+}
+```
+
+Numeric values are exact decimal strings with no exponent and no trailing fractional
+zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
+output does not depend on each document's namespace declarations.
+
+`compare_references.py` fails unless every fact of the SEC reference has an identical
+counterpart in the Arelle reference.
