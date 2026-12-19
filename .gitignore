@@ -1,0 +1,7 @@
+/target/
+/fixtures/*
+!/fixtures/README.md
+.venv/
+__pycache__/
+*.py[cod]
+lcov.info
