@@ -137,11 +137,12 @@ impl ReportBuilder<'_> {
         }
         chains.check_all_used(&self.continuations)?;
         for (index, value, displayed) in values {
-            if let Some(fact) = self.report.facts.get_mut(index) {
-                fact.value = value;
-                if let Some(inline) = fact.inline.as_mut() {
-                    inline.displayed = displayed;
-                }
+            let Some(fact) = self.report.facts.get_mut(index) else {
+                continue;
+            };
+            fact.value = value;
+            if let Some(inline) = fact.inline.as_mut() {
+                inline.displayed = displayed;
             }
         }
         Ok(())

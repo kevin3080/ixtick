@@ -10,3 +10,4 @@ one instead of editing it.
 | [0002](0002-exact-decimal-values.md) | Exact decimal values | Accepted |
 | [0003](0003-transformation-registry.md) | Extensible transformation registry | Accepted |
 | [0004](0004-multi-regulator-architecture.md) | Multi-regulator layered architecture | Accepted |
+| [0005](0005-code-rules.md) | Code rules: few hard limits, written reasons for exceptions | Accepted |

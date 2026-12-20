@@ -226,6 +226,7 @@ impl<'t> ReportBuilder<'t> {
             _ => self.skip_unsupported(reader, child),
         })
     }
+
     fn read_references(
         &mut self,
         reader: &mut XmlReader<'_>,
@@ -233,15 +234,14 @@ impl<'t> ReportBuilder<'t> {
     ) -> Result<()> {
         let selected = reader.token_attribute(start, names::TARGET)?.as_deref() == self.target;
         for_each_child(reader, |reader, child| {
-            if reader.is(child, link::SCHEMA_REF) {
-                let href = reader.required_attribute(child, "link:schemaRef", xlink::HREF)?;
-                if selected {
-                    self.report.schema_refs.push(href);
-                }
-                reader.skip()
-            } else {
-                self.skip_unsupported(reader, child)
+            if !reader.is(child, link::SCHEMA_REF) {
+                return self.skip_unsupported(reader, child);
             }
+            let href = reader.required_attribute(child, "link:schemaRef", xlink::HREF)?;
+            if selected {
+                self.report.schema_refs.push(href);
+            }
+            reader.skip()
         })
     }
 
@@ -291,14 +291,15 @@ impl<'t> ReportBuilder<'t> {
         if let Some(id) = &fact.id {
             self.register_element_id(reader, id)?;
         }
+        let index = self.report.facts.len();
         reader
             .limits()
-            .check(Limit::Facts, self.report.facts.len() + 1)?;
+            .check(Limit::Facts, index.saturating_add(1))?;
         self.fact_targets
             .push(reader.token_attribute(start, names::TARGET)?);
         self.report.facts.push(fact);
         self.fact_positions.push(position);
-        Ok(self.report.facts.len() - 1)
+        Ok(index)
     }
 
     /// Registers the identifier of a fact, continuation or footnote, which must be
@@ -342,7 +343,7 @@ impl<'t> ReportBuilder<'t> {
                 return true;
             }
             match others.iter_mut().find(|(other, _)| *other == target) {
-                Some((_, count)) => *count += 1,
+                Some((_, count)) => *count = count.saturating_add(1),
                 None => others.push((target, 1)),
             }
             false

@@ -243,7 +243,7 @@ fn parse_attribute<T: std::str::FromStr>(
     value
         .trim()
         .parse()
-        .map_err(|_| invalid_attribute(attribute, value, position))
+        .map_err(|_unparsable| invalid_attribute(attribute, value, position))
 }
 
 fn invalid_attribute(attribute: &'static str, value: &str, position: u64) -> Error {

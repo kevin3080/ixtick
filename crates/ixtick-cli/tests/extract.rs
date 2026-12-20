@@ -1,6 +1,12 @@
 //! Runs `ixtick extract` and checks its output against the published JSON Schema,
 //! and, when the local EDGAR fixtures exist, against the Arelle references.
-#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "a test fails loudly on purpose"
+)]
 
 use std::{
     collections::BTreeMap,

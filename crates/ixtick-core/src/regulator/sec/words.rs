@@ -3,7 +3,7 @@
 //! The grammar is built from named parts instead of one long pattern: numbers below
 //! twenty, tens, digits, hundreds, and groups of thousands up to quintillions.
 
-use std::{fmt::Write, sync::LazyLock};
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -31,10 +31,9 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
     let below_hundred = below_hundred();
     let hundreds = format!(r"{ONE_TO_NINETEEN}\s+[Hh]undred(?:\s+(?:and\s+)?{below_hundred})?");
     let group = format!("(?:{hundreds}|{below_hundred})");
-    let mut larger = String::new();
-    for magnitude in MAGNITUDES {
-        let _ = write!(larger, r"(?:{group}\s+{magnitude}(?:\s*,\s*|\s+|$))?");
-    }
+    let larger = MAGNITUDES
+        .map(|magnitude| format!(r"(?:{group}\s+{magnitude}(?:\s*,\s*|\s+|$))?"))
+        .concat();
     let thousands = format!(
         r"(?:{group}\s+[Tt]housand(?:(?:\s*,\s*|\s+)(?:{hundreds}|(?:and\s+)?{below_hundred}))?|{hundreds}|{below_hundred})?"
     );
@@ -115,16 +114,16 @@ pub(super) fn duration(input: &str) -> Option<String> {
 
 /// Adds up lowercase English number words. `hundred` multiplies the current group and
 /// each magnitude closes it. Commas and `and` between spaces are ignored; any other
-/// word is rejected.
+/// word, and a number too large for `u128`, is rejected.
 fn words_to_number(lower: &str) -> Option<u128> {
     let text = SEPARATORS.replace_all(lower, " ");
     let mut total: u128 = 0;
     let mut group: u128 = 0;
     for word in WORD_BREAKS.split(&text).filter(|word| !word.is_empty()) {
         if let Some(value) = small(word) {
-            group += value;
+            group = group.checked_add(value)?;
         } else if word == "hundred" && group != 0 {
-            group *= 100;
+            group = group.checked_mul(100)?;
         } else {
             total = total.checked_add(group.checked_mul(magnitude(word)?)?)?;
             group = 0;
@@ -156,14 +155,22 @@ fn small(word: &str) -> Option<u128> {
         "eighteen",
         "nineteen",
     ];
-    const TENS: [&str; 8] = [
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    const TENS: [(&str, u128); 8] = [
+        ("twenty", 20),
+        ("thirty", 30),
+        ("forty", 40),
+        ("fifty", 50),
+        ("sixty", 60),
+        ("seventy", 70),
+        ("eighty", 80),
+        ("ninety", 90),
     ];
     if let Some(value) = WORDS.iter().position(|candidate| *candidate == word) {
         return u128::try_from(value).ok();
     }
-    let tens = TENS.iter().position(|candidate| *candidate == word)?;
-    u128::try_from(tens * 10 + 20).ok()
+    TENS.iter()
+        .find(|(candidate, _)| *candidate == word)
+        .map(|(_, value)| *value)
 }
 
 fn magnitude(word: &str) -> Option<u128> {
@@ -222,6 +229,7 @@ mod tests {
             "one hundred\u{A0}",
             "minus five",
             "one and two",
+            &format!("one{}", " hundred".repeat(20)),
         ] {
             assert_eq!(number(input), None, "{input}");
         }
@@ -335,6 +343,18 @@ mod tests {
         fn word_transformations_never_panic(input in "\\PC{0,60}") {
             let _ = number(&input);
             let _ = duration(&input);
+        }
+
+        #[test]
+        fn number_word_sequences_never_panic(
+            words in proptest::collection::vec(
+                proptest::sample::select(&["one", "ninety", "hundred", "thousand", "quintillion"][..]),
+                0..40,
+            ),
+        ) {
+            let input = words.join(" ");
+            let _ = number(&input);
+            let _ = duration(&format!("{input} years"));
         }
     }
 }

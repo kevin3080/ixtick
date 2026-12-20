@@ -1,0 +1,3 @@
+# Thresholds of the readability lints enabled in the workspace Cargo.toml.
+cognitive-complexity-threshold = 15
+excessive-nesting-threshold = 4

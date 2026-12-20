@@ -11,6 +11,7 @@ pub(crate) mod lexical;
 
 use std::{collections::HashMap, fmt};
 
+pub use crate::error::TransformError;
 use crate::model::QName;
 
 /// A format transformation.
@@ -120,26 +121,6 @@ impl fmt::Debug for TransformRegistry {
             .field("transforms", &self.transforms.len())
             .finish()
     }
-}
-
-/// An error applying a transformation.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum TransformError {
-    /// No transformation is registered under the name.
-    #[error("transformation {name} is not registered")]
-    Unknown {
-        /// The requested transformation.
-        name: QName,
-    },
-    /// The input does not match the transformation.
-    #[error("`{input}` is not valid input for transformation {name}")]
-    InvalidInput {
-        /// The transformation.
-        name: QName,
-        /// The input as written in the document.
-        input: String,
-    },
 }
 
 #[cfg(test)]

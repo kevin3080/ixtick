@@ -1,6 +1,6 @@
 //! Serialization of the model with the `serde` feature.
 #![cfg(feature = "serde")]
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "a test fails loudly on purpose")]
 
 use std::str::FromStr;
 

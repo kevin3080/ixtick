@@ -5,7 +5,13 @@
 //!
 //! `IXTICK_UPDATE_CONFORMANCE=1` rewrites `expected.txt` and the results in
 //! `docs/conformance.md` instead of checking them.
-#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "a test fails loudly on purpose"
+)]
 
 mod instance;
 mod suite;

@@ -1,4 +1,4 @@
-use std::{fmt::Write, sync::LazyLock};
+use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 use rust_decimal::Decimal;
@@ -24,10 +24,8 @@ static YEAR_THEN_QUARTER: LazyLock<Regex> = LazyLock::new(|| {
 pub(super) fn years(input: &str) -> Option<String> {
     let (value, negative) = signed(input)?;
     let years = value.trunc();
-    let months = (value - years).checked_mul(Decimal::from(12))?;
-    let days = (months - months.trunc())
-        .checked_mul(days_per_month())?
-        .trunc();
+    let months = value.fract().checked_mul(Decimal::from(12))?;
+    let days = months.fract().checked_mul(days_per_month())?.trunc();
     Some(
         Duration {
             years: Some(years),
@@ -42,9 +40,7 @@ pub(super) fn years(input: &str) -> Option<String> {
 /// `durmonth`: a number of months; a fraction spills into days.
 pub(super) fn months(input: &str) -> Option<String> {
     let (value, negative) = signed(input)?;
-    let days = (value - value.trunc())
-        .checked_mul(days_per_month())?
-        .trunc();
+    let days = value.fract().checked_mul(days_per_month())?.trunc();
     Some(
         Duration {
             years: None,
@@ -74,9 +70,7 @@ pub(super) fn weeks(input: &str) -> Option<String> {
 /// `durday`: a number of days; a fraction spills into hours.
 pub(super) fn days(input: &str) -> Option<String> {
     let (value, negative) = signed(input)?;
-    let hours = (value - value.trunc())
-        .checked_mul(Decimal::from(24))?
-        .trunc();
+    let hours = value.fract().checked_mul(Decimal::from(24))?.trunc();
     Some(
         Duration {
             years: None,
@@ -166,15 +160,18 @@ impl Duration {
         let first = components.iter().position(Option::is_some);
         let all_zero = components.iter().flatten().all(Decimal::is_zero);
         let mut text = String::from(if negative && !all_zero { "-P" } else { "P" });
-        for (index, (value, designator)) in components.iter().zip(["Y", "M", "D", "H"]).enumerate()
-        {
-            let Some(value) = value else { continue };
-            if !value.is_zero() || Some(index) == first {
-                if designator == "H" {
-                    text.push('T');
-                }
-                let _ = write!(text, "{}{designator}", value.normalize());
+        let written = components
+            .iter()
+            .zip(["Y", "M", "D", "H"])
+            .enumerate()
+            .filter_map(|(index, (value, designator))| Some((index, (*value)?, designator)))
+            .filter(|(index, value, _)| !value.is_zero() || Some(*index) == first);
+        for (_, value, designator) in written {
+            if designator == "H" {
+                text.push('T');
             }
+            text.push_str(&value.normalize().to_string());
+            text.push_str(designator);
         }
         text
     }

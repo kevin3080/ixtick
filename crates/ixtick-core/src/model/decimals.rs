@@ -32,7 +32,7 @@ impl FromStr for Decimals {
         trimmed
             .parse()
             .map(Self::Places)
-            .map_err(|_| Error::InvalidDecimals {
+            .map_err(|_unparsable| Error::InvalidDecimals {
                 value: value.to_owned(),
             })
     }

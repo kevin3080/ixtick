@@ -70,7 +70,7 @@ impl<'i> XmlReader<'i> {
             .map_err(|error| self.xml_error(&error))?;
         match &event {
             Event::Start(_) => {
-                self.depth += 1;
+                self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
             }
             Event::End(_) => self.depth = self.depth.saturating_sub(1),
