@@ -441,6 +441,32 @@ mod tests {
     }
 
     #[test]
+    fn facts_record_their_source() {
+        let html = document(&format!(
+            r#"<ix:header><ix:resources>{CONTEXT}{UNIT}</ix:resources></ix:header>
+            <p><ix:nonFraction name="dei:N" contextRef="c-1" unitRef="usd" decimals="0" scale="3">1.5</ix:nonFraction>
+            <ix:nonNumeric name="dei:T" contextRef="c-1">plain</ix:nonNumeric></p>"#
+        ));
+        let report = read(html.as_bytes()).unwrap();
+        let sources: Vec<_> = report
+            .facts
+            .iter()
+            .map(|fact| fact.inline.clone().unwrap())
+            .collect();
+        for source in &sources {
+            let offset = usize::try_from(source.offset).unwrap();
+            assert!(html.get(offset..).unwrap().starts_with("<ix:non"));
+        }
+        assert_eq!(
+            sources
+                .iter()
+                .map(|source| source.displayed.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("1.5"), None]
+        );
+    }
+
+    #[test]
     fn documents_without_header_produce_an_empty_report() {
         assert_eq!(read(document("").as_bytes()).unwrap(), Report::default());
     }

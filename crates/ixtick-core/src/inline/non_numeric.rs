@@ -52,6 +52,7 @@ impl ReportBuilder<'_> {
         hidden: bool,
     ) -> Result<Content> {
         let position = reader.position();
+        let offset = reader.event_start();
         let concept =
             reader.resolve_qname(&reader.required_attribute(start, ELEMENT, names::NAME)?)?;
         let context_ref = reader.required_token(start, ELEMENT, names::CONTEXT_REF)?;
@@ -76,6 +77,8 @@ impl ReportBuilder<'_> {
                     format: format.clone(),
                     scale: None,
                     hidden,
+                    offset,
+                    displayed: None,
                 }),
             },
             position,
@@ -285,6 +288,17 @@ mod tests {
     fn formats_and_nil_values() {
         let date = r#"<ix:nonNumeric name="dei:Date" contextRef="c-1" format="ixt:date-monthname-day-year-en"> September 26, <b>2026</b> </ix:nonNumeric>"#;
         assert_eq!(value(date), "2026-09-26");
+        let report = read(date).unwrap();
+        let displayed = report
+            .facts
+            .first()
+            .unwrap()
+            .inline
+            .as_ref()
+            .unwrap()
+            .displayed
+            .as_deref();
+        assert_eq!(displayed, Some(" September 26, 2026 "));
         let nil =
             r#"<ix:nonNumeric name="dei:Nil" contextRef="c-1" xsi:nil="true"></ix:nonNumeric>"#;
         assert_eq!(value(nil), "nil");

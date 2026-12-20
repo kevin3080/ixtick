@@ -1,0 +1,340 @@
+//! Runs `ixtick extract` and checks its output against the published JSON Schema,
+//! and, when the local EDGAR fixtures exist, against the Arelle references.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use serde_json::{Value, json};
+
+const DOCUMENT: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"
+    xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12"
+    xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+    xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+    xmlns:dei="http://xbrl.sec.gov/dei/2026"
+    xmlns:us-gaap="http://fasb.org/us-gaap/2026"><head><title>t</title></head><body>
+<ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="t.xsd"/></ix:references>
+<ix:resources>
+<xbrli:context id="c-1"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier></xbrli:entity>
+<xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="c-2"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000000001</xbrli:identifier>
+<xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">dei:OneMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity>
+<xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+</ix:resources><ix:hidden><ix:nonNumeric name="dei:DocumentType" contextRef="c-1">10-K</ix:nonNumeric></ix:hidden></ix:header>
+<p>Assets
+<ix:nonFraction name="us-gaap:Assets" contextRef="c-2" unitRef="usd" decimals="-6" scale="6" format="ixt:num-dot-decimal">1,234.5</ix:nonFraction>
+<ix:nonFraction name="us-gaap:Liabilities" contextRef="c-2" unitRef="usd" xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/></p>
+</body></html>"#;
+
+fn ixtick(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ixtick"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn write(name: &str, content: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::write(&path, content).unwrap();
+    path
+}
+
+fn extract(path: &Path, extra: &[&str]) -> Output {
+    let mut args = vec!["extract", path.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    let output = ixtick(&args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn assert_valid(output: &Value) {
+    let schema: Value =
+        serde_json::from_str(include_str!("../schema/extract-v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let errors: Vec<String> = validator
+        .iter_errors(output)
+        .take(10)
+        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn extracts_self_contained_facts() {
+    let path = write("facts.htm", DOCUMENT);
+    let output: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+    assert_valid(&output);
+    assert_eq!(output["format_version"], 1);
+    assert_eq!(output["document"], "facts.htm");
+    assert_eq!(output["schema_refs"], json!(["t.xsd"]));
+    assert_eq!(
+        output["namespaces"]["us-gaap"],
+        "http://fasb.org/us-gaap/2026"
+    );
+    let offset = DOCUMENT.find("<ix:nonFraction").unwrap();
+    let line = DOCUMENT[..offset].matches('\n').count() + 1;
+    assert_eq!(
+        output["facts"][1],
+        json!({
+            "type": "numeric",
+            "concept": "us-gaap:Assets",
+            "value": "1234500000",
+            "decimals": -6,
+            "unit": "iso4217:USD",
+            "entity": { "scheme": "http://www.sec.gov/CIK", "identifier": "0000000001" },
+            "period": { "instant": "2026-12-31" },
+            "dimensions": { "us-gaap:StatementBusinessSegmentsAxis": "dei:OneMember" },
+            "context": "c-2",
+            "inline": { "format": "ixt:num-dot-decimal", "scale": 6, "hidden": false },
+            "source": { "line": line, "column": 1, "offset": offset, "displayed": "1,234.5" }
+        })
+    );
+    assert_eq!(output["facts"][0]["type"], "text");
+    assert_eq!(output["facts"][0]["value"], "10-K");
+    assert_eq!(
+        output["facts"][0]["period"],
+        json!({ "start": "2026-01-01", "end": "2026-12-31" })
+    );
+    assert_eq!(output["facts"][0]["inline"], json!({ "hidden": true }));
+    assert_eq!(output["facts"][2]["type"], "nil");
+    assert_eq!(output["facts"][2]["value"], Value::Null);
+}
+
+#[test]
+fn pretty_and_ndjson_hold_the_same_facts() {
+    let path = write("formats.htm", DOCUMENT);
+    let compact: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+    let pretty_output = extract(&path, &["--pretty"]).stdout;
+    assert!(pretty_output.starts_with(b"{\n  \""));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&pretty_output).unwrap(),
+        compact
+    );
+    let ndjson = String::from_utf8(extract(&path, &["--format", "ndjson"]).stdout).unwrap();
+    let facts: Vec<Value> = ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(Value::from(facts), compact["facts"]);
+}
+
+#[test]
+fn reports_errors_on_standard_error_with_exit_codes() {
+    let missing = ixtick(&["extract", "does-not-exist.htm"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).starts_with("error: cannot read"));
+
+    let invalid = write(
+        "invalid.htm",
+        &DOCUMENT.replace("contextRef=\"c-2\"", "contextRef=\"c-9\""),
+    );
+    let output = ixtick(&["extract", invalid.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("c-9"));
+
+    assert_eq!(ixtick(&["extract"]).status.code(), Some(2));
+    assert_eq!(
+        ixtick(&["extract", "x.htm", "--format", "csv"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn rejects_a_prefix_bound_to_two_namespaces() {
+    let conflicting = DOCUMENT.replace(
+        r#"<ix:nonFraction name="us-gaap:Liabilities""#,
+        r#"<ix:nonFraction xmlns:us-gaap="http://fasb.org/us-gaap/2025" name="us-gaap:Liabilities""#,
+    );
+    let path = write("conflict.htm", &conflicting);
+    let output = ixtick(&["extract", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("prefix `us-gaap` is bound to both"));
+}
+
+/// The first `length` characters a reader sees in `html`: markup removed and character
+/// references resolved.
+fn visible_text(html: &[u8], length: usize) -> String {
+    let html = String::from_utf8_lossy(&html[..html.len().min(65_536)]);
+    let mut text = String::new();
+    let mut rest = html.as_ref();
+    while text.chars().count() < length
+        && let Some(character) = rest.chars().next()
+    {
+        match character {
+            '<' => rest = rest.find('>').map_or("", |end| &rest[end + 1..]),
+            '&' => {
+                let end = rest.find(';').unwrap_or(1);
+                let name = rest.get(1..end).unwrap_or_default();
+                let decoded = match name {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    _ => name
+                        .strip_prefix("#x")
+                        .map(|hex| u32::from_str_radix(hex, 16))
+                        .or_else(|| name.strip_prefix('#').map(str::parse))
+                        .and_then(Result::ok)
+                        .and_then(char::from_u32),
+                };
+                text.push(decoded.unwrap_or('&'));
+                rest = if decoded.is_some() {
+                    &rest[end + 1..]
+                } else {
+                    &rest[1..]
+                };
+            }
+            _ => {
+                text.push(character);
+                rest = &rest[character.len_utf8()..];
+            }
+        }
+    }
+    text
+}
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn line(
+    concept: &Value,
+    entity: &Value,
+    period: &Value,
+    dimensions: &Value,
+    unit: &Value,
+    decimals: &Value,
+    value: &Value,
+) -> String {
+    format!("{concept} {entity} {period} {dimensions} {unit} {decimals} {value}")
+}
+
+fn output_lines(output: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = output["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| {
+            let period = match &fact["period"] {
+                Value::Object(period) if period.contains_key("start") => {
+                    json!({ "startDate": period["start"], "endDate": period["end"] })
+                }
+                period => period.clone(),
+            };
+            let decimals = match &fact["decimals"] {
+                Value::Number(number) => Value::from(number.to_string()),
+                other => other.clone(),
+            };
+            line(
+                &fact["concept"],
+                &json!({ "scheme": fact["entity"]["scheme"], "id": fact["entity"]["identifier"] }),
+                &period,
+                &fact["dimensions"],
+                &fact["unit"],
+                &decimals,
+                &fact["value"],
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn reference_lines(reference: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = reference["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| {
+            let value = if fact["is_nil"] == true {
+                Value::Null
+            } else {
+                fact["value"].clone()
+            };
+            line(
+                &fact["concept"],
+                &fact["entity"],
+                &fact["period"],
+                &fact["dimensions"],
+                &fact["unit"],
+                &fact["decimals"],
+                &value,
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// Checks every fact's resolved entity, period, dimensions and unit against Arelle,
+/// and that its source offset and displayed text point into the document.
+#[test]
+fn edgar_output_matches_the_arelle_references() {
+    let edgar = fixtures().join("edgar");
+    let Ok(manifest) = fs::read_to_string(edgar.join("manifest.json")) else {
+        eprintln!("skipped: no fixtures in {}", edgar.display());
+        return;
+    };
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    for filing in manifest.as_array().unwrap() {
+        let directory = filing["directory"].as_str().unwrap();
+        let path = edgar
+            .join(directory)
+            .join(filing["primary_document"].as_str().unwrap());
+        let output: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+        assert_valid(&output);
+
+        let reference_path = fixtures()
+            .join("expected/arelle")
+            .join(format!("{directory}.json"));
+        let reference: Value =
+            serde_json::from_str(&fs::read_to_string(reference_path).unwrap()).unwrap();
+        let (actual, expected) = (output_lines(&output), reference_lines(&reference));
+        let first_difference = actual
+            .iter()
+            .zip(&expected)
+            .find(|(left, right)| left != right);
+        assert!(
+            actual.len() == expected.len() && first_difference.is_none(),
+            "{directory}: {} facts, {} expected; first difference {first_difference:#?}",
+            actual.len(),
+            expected.len()
+        );
+
+        let html = fs::read(&path).unwrap();
+        let mut displayed = BTreeMap::new();
+        for fact in output["facts"].as_array().unwrap() {
+            let source = &fact["source"];
+            let offset = usize::try_from(source["offset"].as_u64().unwrap()).unwrap();
+            let tail = &html[offset..];
+            assert!(tail.starts_with(b"<ix:non"), "{directory}: offset {offset}");
+            if let Some(text) = source["displayed"].as_str() {
+                let found = visible_text(tail, text.chars().count()) == text;
+                *displayed.entry(found).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(
+            displayed.get(&false),
+            None,
+            "{directory}: displayed text not found after its fact"
+        );
+        eprintln!("{directory}: {} facts match Arelle", actual.len());
+    }
+}
