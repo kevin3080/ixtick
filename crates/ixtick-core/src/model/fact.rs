@@ -80,6 +80,12 @@ pub struct InlineSource {
     pub scale: Option<i32>,
     /// Whether the fact was inside `ix:hidden` and therefore not displayed.
     pub hidden: bool,
+    /// Byte offset of the fact's start tag in the document, to trace the value back
+    /// to its source.
+    pub offset: u64,
+    /// The text as displayed, before any transformation or scale: always for numeric
+    /// facts, and for text facts with a `format`.
+    pub displayed: Option<String>,
 }
 
 #[cfg(test)]

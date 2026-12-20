@@ -1,0 +1,424 @@
+//! The `ixtick extract` output, format version 1, described by
+//! `schema/extract-v1.schema.json`.
+//!
+//! Every fact is self-contained: its entity, period, dimensions and unit are resolved,
+//! so the facts read directly as rows of a table. Numbers are strings, so they stay
+//! exact, and names are written `prefix:local` with the prefixes listed once.
+
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, btree_map::Entry},
+};
+
+use ixtick_core::{
+    Context, Decimals, Dimension, Fact, FactValue, Period, QName, Report, Unit, Warning,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::lines::LineIndex;
+
+/// The version of this output format; it changes only when a change could break a
+/// consumer.
+pub(crate) const FORMAT_VERSION: u32 = 1;
+
+/// Why a report cannot be written in this format.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum OutputError {
+    /// One prefix is bound to two namespaces, so `prefix:local` names would be ambiguous.
+    #[error("prefix `{prefix}` is bound to both `{first}` and `{second}`")]
+    PrefixConflict {
+        prefix: String,
+        first: String,
+        second: String,
+    },
+    /// A fact refers to a context or unit the report does not hold.
+    #[error("fact refers to unknown {kind} `{id}`")]
+    UnknownReference { kind: &'static str, id: String },
+}
+
+/// The whole output of `ixtick extract --format json`.
+#[derive(Debug, Serialize)]
+pub(crate) struct Extraction<'r> {
+    format_version: u32,
+    document: String,
+    schema_refs: &'r [String],
+    namespaces: BTreeMap<String, String>,
+    pub(crate) facts: Vec<FactOutput<'r>>,
+    pub(crate) warnings: Vec<WarningOutput>,
+}
+
+/// One fact, with everything needed to read it on its own.
+#[derive(Debug, Serialize)]
+pub(crate) struct FactOutput<'r> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'r str>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    concept: String,
+    value: Option<Cow<'r, str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decimals: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit: Option<String>,
+    entity: EntityOutput<'r>,
+    period: PeriodOutput,
+    dimensions: BTreeMap<String, String>,
+    context: &'r str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inline: Option<InlineOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<SourceOutput<'r>>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntityOutput<'r> {
+    scheme: &'r str,
+    identifier: &'r str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum PeriodOutput {
+    Instant { instant: String },
+    Duration { start: String, end: String },
+    Forever { forever: bool },
+}
+
+#[derive(Debug, Serialize)]
+struct InlineOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale: Option<i32>,
+    hidden: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct SourceOutput<'r> {
+    line: usize,
+    column: usize,
+    offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    displayed: Option<&'r str>,
+}
+
+/// A condition that did not stop extraction but may affect completeness.
+#[derive(Debug, Serialize)]
+pub(crate) struct WarningOutput {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    element: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attribute: Option<String>,
+    pub(crate) message: String,
+}
+
+/// Collects the namespace of every prefix written, failing on ambiguous prefixes.
+#[derive(Default)]
+struct Names {
+    namespaces: BTreeMap<String, String>,
+}
+
+impl Names {
+    fn name(&mut self, name: &QName) -> Result<String, OutputError> {
+        let Some(prefix) = name.prefix() else {
+            return Ok(if name.namespace().is_empty() {
+                name.local_name().to_owned()
+            } else {
+                format!("{{{}}}{}", name.namespace(), name.local_name())
+            });
+        };
+        match self.namespaces.entry(prefix.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(name.namespace().to_owned());
+            }
+            Entry::Occupied(entry) if entry.get() != name.namespace() => {
+                return Err(OutputError::PrefixConflict {
+                    prefix: prefix.to_owned(),
+                    first: entry.get().clone(),
+                    second: name.namespace().to_owned(),
+                });
+            }
+            Entry::Occupied(_) => {}
+        }
+        Ok(format!("{prefix}:{}", name.local_name()))
+    }
+
+    fn unit(&mut self, unit: &Unit) -> Result<String, OutputError> {
+        let mut measures = |measures: &[QName]| -> Result<String, OutputError> {
+            let mut names = measures
+                .iter()
+                .map(|measure| self.name(measure))
+                .collect::<Result<Vec<_>, _>>()?;
+            names.sort();
+            Ok(names.join("*"))
+        };
+        let numerators = measures(&unit.numerators)?;
+        if unit.denominators.is_empty() {
+            return Ok(numerators);
+        }
+        Ok(format!("{numerators}/{}", measures(&unit.denominators)?))
+    }
+}
+
+impl<'r> Extraction<'r> {
+    /// Builds the output for `report`, read from `input` stored as `document`.
+    pub(crate) fn new(
+        report: &'r Report,
+        input: &[u8],
+        document: String,
+    ) -> Result<Self, OutputError> {
+        let mut lines = LineIndex::new(input);
+        let mut names = Names::default();
+        let facts = report
+            .facts
+            .iter()
+            .map(|fact| fact_output(report, fact, &mut lines, &mut names))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            format_version: FORMAT_VERSION,
+            document,
+            schema_refs: &report.schema_refs,
+            namespaces: names.namespaces,
+            facts,
+            warnings: report.warnings.iter().map(warning_output).collect(),
+        })
+    }
+}
+
+fn fact_output<'r>(
+    report: &'r Report,
+    fact: &'r Fact,
+    lines: &mut LineIndex<'_>,
+    names: &mut Names,
+) -> Result<FactOutput<'r>, OutputError> {
+    let context =
+        report
+            .context(&fact.context_ref)
+            .ok_or_else(|| OutputError::UnknownReference {
+                kind: "context",
+                id: fact.context_ref.clone(),
+            })?;
+    let unit = fact
+        .unit_ref
+        .as_deref()
+        .map(|id| {
+            report
+                .unit(id)
+                .ok_or_else(|| OutputError::UnknownReference {
+                    kind: "unit",
+                    id: id.to_owned(),
+                })
+        })
+        .transpose()?
+        .map(|unit| names.unit(unit))
+        .transpose()?;
+    let (kind, value) = match &fact.value {
+        FactValue::Nil => ("nil", None),
+        FactValue::Numeric(number) => ("numeric", Some(Cow::Owned(number.to_string()))),
+        FactValue::Text(text) => ("text", Some(Cow::Borrowed(text.as_str()))),
+    };
+    let inline = fact
+        .inline
+        .as_ref()
+        .map(|inline| {
+            Ok::<_, OutputError>(InlineOutput {
+                format: inline
+                    .format
+                    .as_ref()
+                    .map(|format| names.name(format))
+                    .transpose()?,
+                scale: inline.scale,
+                hidden: inline.hidden,
+            })
+        })
+        .transpose()?;
+    let source = fact.inline.as_ref().map(|inline| {
+        let (line, column) = lines.position(inline.offset);
+        SourceOutput {
+            line,
+            column,
+            offset: inline.offset,
+            displayed: inline.displayed.as_deref(),
+        }
+    });
+    Ok(FactOutput {
+        id: fact.id.as_deref(),
+        kind,
+        concept: names.name(&fact.concept)?,
+        value,
+        decimals: fact.decimals.map(|decimals| match decimals {
+            Decimals::Infinite => Value::from("INF"),
+            Decimals::Places(places) => Value::from(places),
+        }),
+        unit,
+        entity: EntityOutput {
+            scheme: &context.entity.scheme,
+            identifier: &context.entity.identifier,
+        },
+        period: period_output(&context.period),
+        dimensions: dimensions(context, names)?,
+        context: &fact.context_ref,
+        inline,
+        source,
+    })
+}
+
+fn period_output(period: &Period) -> PeriodOutput {
+    match period {
+        Period::Instant(date) => PeriodOutput::Instant {
+            instant: date.to_string(),
+        },
+        Period::Duration { start, end } => PeriodOutput::Duration {
+            start: start.to_string(),
+            end: end.to_string(),
+        },
+        Period::Forever => PeriodOutput::Forever { forever: true },
+    }
+}
+
+fn dimensions(
+    context: &Context,
+    names: &mut Names,
+) -> Result<BTreeMap<String, String>, OutputError> {
+    context
+        .entity
+        .segment
+        .iter()
+        .chain(&context.scenario)
+        .map(|dimension| match dimension {
+            Dimension::Explicit { dimension, member } => {
+                Ok((names.name(dimension)?, names.name(member)?))
+            }
+            Dimension::Typed { dimension, value } => Ok((names.name(dimension)?, value.clone())),
+        })
+        .collect()
+}
+
+fn warning_output(warning: &Warning) -> WarningOutput {
+    let message = warning.to_string();
+    match warning {
+        Warning::UnsupportedElement { element } => WarningOutput {
+            kind: "unsupported_element",
+            element: Some(element.to_string()),
+            attribute: None,
+            message,
+        },
+        Warning::UnsupportedAttribute { element, attribute } => WarningOutput {
+            kind: "unsupported_attribute",
+            element: Some(element.to_string()),
+            attribute: Some(attribute.clone()),
+            message,
+        },
+        _ => WarningOutput {
+            kind: "other",
+            element: None,
+            attribute: None,
+            message,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use ixtick_core::QName;
+    use serde_json::json;
+
+    use super::*;
+
+    const DOCUMENT: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"
+        xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+        xmlns:xbrli="http://www.xbrl.org/2003/instance"
+        xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+        xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+        xmlns:e="http://example.com/e"><body>
+        <ix:header><ix:resources>
+        <xbrli:context id="c-1"><xbrli:entity><xbrli:identifier scheme="s">1</xbrli:identifier></xbrli:entity>
+        <xbrli:period><xbrli:forever/></xbrli:period>
+        <xbrli:scenario><xbrldi:typedMember dimension="e:Axis"><e:Key>A-1</e:Key></xbrldi:typedMember></xbrli:scenario></xbrli:context>
+        <xbrli:unit id="u"><xbrli:divide>
+        <xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure><xbrli:measure>e:Pure</xbrli:measure></xbrli:unitNumerator>
+        <xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator>
+        </xbrli:divide></xbrli:unit>
+        </ix:resources></ix:header>
+        <ix:nonFraction name="e:Ratio" contextRef="c-1" unitRef="u" decimals="INF">2</ix:nonFraction>
+        <ix:fraction name="e:F" contextRef="c-1" unitRef="u"/>
+        </body></html>"#;
+
+    fn report(document: &str) -> Report {
+        ixtick_core::read_inline(document.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn writes_forever_periods_typed_dimensions_and_divided_units() {
+        let report = report(DOCUMENT);
+        let output = serde_json::to_value(
+            Extraction::new(&report, DOCUMENT.as_bytes(), "d.htm".into()).unwrap(),
+        )
+        .unwrap();
+        let fact = &output["facts"][0];
+        assert_eq!(fact["period"], json!({ "forever": true }));
+        assert_eq!(fact["dimensions"], json!({ "e:Axis": "A-1" }));
+        assert_eq!(fact["unit"], "e:Pure*iso4217:USD/xbrli:shares");
+        assert_eq!(fact["decimals"], "INF");
+        assert_eq!(output["warnings"][0]["type"], "unsupported_element");
+        assert_eq!(output["warnings"][0]["element"], "ix:fraction");
+        assert_eq!(output["namespaces"]["e"], "http://example.com/e");
+    }
+
+    #[test]
+    fn writes_names_without_prefix_and_attribute_warnings() {
+        let mut names = Names::default();
+        assert_eq!(names.name(&QName::new("", "local")).unwrap(), "local");
+        assert_eq!(
+            names
+                .name(&QName::new("http://example.com/n", "local"))
+                .unwrap(),
+            "{http://example.com/n}local"
+        );
+        let warning = warning_output(&Warning::UnsupportedAttribute {
+            element: QName::new("http://www.xbrl.org/2013/inlineXBRL", "nonFraction")
+                .with_prefix("ix"),
+            attribute: "target".into(),
+        });
+        assert_eq!(
+            (
+                warning.kind,
+                warning.element.as_deref(),
+                warning.attribute.as_deref()
+            ),
+            (
+                "unsupported_attribute",
+                Some("ix:nonFraction"),
+                Some("target")
+            )
+        );
+    }
+
+    #[test]
+    fn rejects_references_the_report_does_not_hold() {
+        let mut report = report(DOCUMENT);
+        report.facts.truncate(1);
+        report.units.clear();
+        let error = Extraction::new(&report, b"", "d.htm".into()).unwrap_err();
+        assert_eq!(error.to_string(), "fact refers to unknown unit `u`");
+        report.contexts.clear();
+        let error = Extraction::new(&report, b"", "d.htm".into()).unwrap_err();
+        assert_eq!(error.to_string(), "fact refers to unknown context `c-1`");
+    }
+
+    #[test]
+    fn facts_without_inline_source_have_no_source() {
+        let mut report = report(DOCUMENT);
+        report.facts.truncate(1);
+        report.facts[0].inline = None;
+        let output =
+            serde_json::to_value(Extraction::new(&report, b"", "d.htm".into()).unwrap()).unwrap();
+        assert_eq!(output["facts"][0].get("source"), None);
+        assert_eq!(output["facts"][0].get("inline"), None);
+    }
+}

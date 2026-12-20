@@ -113,6 +113,7 @@ impl ReportBuilder<'_> {
         let mut values = Vec::with_capacity(self.text_facts.len());
         for text_fact in &self.text_facts {
             let content = chains.resolve(&text_fact.chain, max_bytes)?;
+            let displayed = text_fact.format.as_ref().map(|_| content.text.clone());
             let value = if text_fact.nil {
                 FactValue::Nil
             } else if let Some(format) = &text_fact.format {
@@ -129,15 +130,18 @@ impl ReportBuilder<'_> {
             } else {
                 FactValue::Text(content.text)
             };
-            values.push((text_fact.fact, value));
+            values.push((text_fact.fact, value, displayed));
         }
         for footnote in &self.footnotes {
             chains.resolve(footnote, max_bytes)?;
         }
         chains.check_all_used(&self.continuations)?;
-        for (index, value) in values {
+        for (index, value, displayed) in values {
             if let Some(fact) = self.report.facts.get_mut(index) {
                 fact.value = value;
+                if let Some(inline) = fact.inline.as_mut() {
+                    inline.displayed = displayed;
+                }
             }
         }
         Ok(())

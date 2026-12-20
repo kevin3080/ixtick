@@ -37,6 +37,7 @@ impl ReportBuilder<'_> {
         hidden: bool,
     ) -> Result<Displayed> {
         let position = reader.position();
+        let offset = reader.event_start();
         let attribute = |name| reader.attribute(start, name);
         let concept =
             reader.resolve_qname(&reader.required_attribute(start, ELEMENT, names::NAME)?)?;
@@ -84,6 +85,8 @@ impl ReportBuilder<'_> {
                     format: format.clone(),
                     scale,
                     hidden,
+                    offset,
+                    displayed: None,
                 }),
             },
             position,
@@ -111,6 +114,14 @@ impl ReportBuilder<'_> {
                 nested.text
             }
         };
+        if let Some(inline) = self
+            .report
+            .facts
+            .get_mut(index)
+            .and_then(|fact| fact.inline.as_mut())
+        {
+            inline.displayed = Some(text.clone());
+        }
         if !nil {
             let presentation = Presentation {
                 format: displayed.format.as_ref(),

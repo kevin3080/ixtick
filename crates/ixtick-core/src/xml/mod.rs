@@ -26,6 +26,7 @@ pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
     limits: Limits,
     depth: usize,
+    event_start: u64,
 }
 
 impl<'i> XmlReader<'i> {
@@ -39,6 +40,7 @@ impl<'i> XmlReader<'i> {
             inner,
             limits,
             depth: 0,
+            event_start: 0,
         })
     }
 
@@ -50,9 +52,15 @@ impl<'i> XmlReader<'i> {
         self.inner.buffer_position()
     }
 
+    /// The byte offset where the last event read starts, such as the `<` of a tag.
+    pub(crate) fn event_start(&self) -> u64 {
+        self.event_start
+    }
+
     /// Reads the next event, tracking depth and rejecting entity references that
     /// are neither predefined nor character references.
     pub(crate) fn next(&mut self) -> Result<Event<'i>> {
+        self.event_start = self.inner.buffer_position();
         let event = self
             .inner
             .read_event()
@@ -365,6 +373,14 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn event_start_is_the_offset_of_the_tag() {
+        let mut reader = reader("<r>text<a/></r>");
+        first_start(&mut reader);
+        first_start(&mut reader);
+        assert_eq!(reader.event_start(), 7);
     }
 
     #[test]

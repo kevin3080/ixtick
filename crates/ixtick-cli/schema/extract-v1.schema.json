@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ixtick:extract:v1",
+  "title": "ixtick extract output, format version 1",
+  "description": "Output of `ixtick extract --format json`. With `--format ndjson`, each line is one `fact`. Numbers are strings so they stay exact. Names are written `prefix:local`, with each prefix listed in `namespaces`; a name without a prefix in a namespace is written `{namespace}local`.",
+  "type": "object",
+  "required": ["format_version", "document", "schema_refs", "namespaces", "facts", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "format_version": { "const": 1 },
+    "document": { "type": "string", "description": "File name of the document read." },
+    "schema_refs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Taxonomy schemas the document references. They are recorded, never downloaded."
+    },
+    "namespaces": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Namespace of every prefix used in names."
+    },
+    "facts": { "type": "array", "items": { "$ref": "#/$defs/fact" } },
+    "warnings": { "type": "array", "items": { "$ref": "#/$defs/warning" } }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1 },
+    "date": {
+      "type": "string",
+      "pattern": "^-?[0-9]{4,}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?)?$",
+      "description": "An xs:date, or an xs:dateTime without time zone."
+    },
+    "fact": {
+      "type": "object",
+      "required": ["type", "concept", "value", "entity", "period", "dimensions", "context"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "enum": ["numeric", "text", "nil"] },
+        "concept": { "$ref": "#/$defs/name" },
+        "value": {
+          "type": ["string", "null"],
+          "description": "The exact value: a canonical decimal for numeric facts, text or escaped XHTML for text facts, null for nil facts."
+        },
+        "decimals": {
+          "oneOf": [{ "type": "integer" }, { "const": "INF" }],
+          "description": "Declared accuracy of a numeric fact."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Measures joined by `*`, with denominators after `/`, such as `iso4217:USD/xbrli:shares`."
+        },
+        "entity": {
+          "type": "object",
+          "required": ["scheme", "identifier"],
+          "additionalProperties": false,
+          "properties": {
+            "scheme": { "type": "string" },
+            "identifier": { "type": "string" }
+          }
+        },
+        "period": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["instant"],
+              "additionalProperties": false,
+              "properties": { "instant": { "$ref": "#/$defs/date" } }
+            },
+            {
+              "type": "object",
+              "required": ["start", "end"],
+              "additionalProperties": false,
+              "properties": {
+                "start": { "$ref": "#/$defs/date" },
+                "end": { "$ref": "#/$defs/date" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["forever"],
+              "additionalProperties": false,
+              "properties": { "forever": { "const": true } }
+            }
+          ]
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Member of each explicit dimension, or value of each typed dimension, by dimension name."
+        },
+        "context": { "type": "string", "description": "Identifier of the fact's context in the document." },
+        "inline": {
+          "type": "object",
+          "required": ["hidden"],
+          "additionalProperties": false,
+          "properties": {
+            "format": { "$ref": "#/$defs/name" },
+            "scale": { "type": "integer" },
+            "hidden": { "type": "boolean" }
+          }
+        },
+        "source": {
+          "type": "object",
+          "required": ["line", "column", "offset"],
+          "additionalProperties": false,
+          "description": "Where the fact starts in the document. Lines and columns are one-based; columns count characters, offsets count bytes.",
+          "properties": {
+            "line": { "type": "integer", "minimum": 1 },
+            "column": { "type": "integer", "minimum": 1 },
+            "offset": { "type": "integer", "minimum": 0 },
+            "displayed": {
+              "type": "string",
+              "description": "The text as displayed, before any transformation or scale."
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "numeric" } } },
+          "then": {
+            "required": ["unit"],
+            "properties": { "value": { "type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?$" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "properties": { "value": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "nil" } } },
+          "then": { "properties": { "value": { "type": "null" } } }
+        }
+      ]
+    },
+    "warning": {
+      "type": "object",
+      "required": ["type", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["unsupported_element", "unsupported_attribute", "other"] },
+        "element": { "type": "string" },
+        "attribute": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}
