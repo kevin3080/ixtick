@@ -12,7 +12,7 @@ use quick_xml::{
     NsReader, XmlVersion,
     escape::resolve_predefined_entity,
     events::{BytesRef, BytesStart, Event},
-    name::{Namespace, ResolveResult},
+    name::{Namespace, NamespaceError, ResolveResult},
 };
 
 use crate::{
@@ -33,6 +33,9 @@ impl<'i> XmlReader<'i> {
     pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
         limits.check(Limit::DocumentBytes, input.len())?;
         let mut inner = NsReader::from_reader(input);
+        inner
+            .resolver_mut()
+            .set_max_namespace_bindings(limits.max_namespace_bindings);
         let config = inner.config_mut();
         config.expand_empty_elements = true;
         config.check_end_names = true;
@@ -285,6 +288,14 @@ impl<'i> XmlReader<'i> {
     }
 
     fn xml_error(&self, error: &quick_xml::Error) -> Error {
+        // The resolver fails as it adds the declaration one past its maximum.
+        if let quick_xml::Error::Namespace(NamespaceError::TooManyBindings(max)) = error {
+            return Error::LimitExceeded {
+                limit: Limit::NamespaceBindings,
+                actual: max.saturating_add(1),
+                max: *max,
+            };
+        }
         Error::Xml {
             message: error.to_string(),
             position: self.inner.error_position(),
@@ -295,6 +306,8 @@ impl<'i> XmlReader<'i> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
+
     use names::{XBRLI, ix, xbrli};
 
     fn reader(xml: &str) -> XmlReader<'_> {
@@ -322,6 +335,43 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn declaring(prefixes: usize) -> String {
+        let mut xml = String::from("<a");
+        for index in 0..prefixes {
+            write!(xml, r#" xmlns:p{index}="urn:example:{index}""#).unwrap();
+        }
+        xml + "><b/></a>"
+    }
+
+    fn read_all(xml: &str, limits: Limits) -> Result<()> {
+        let mut reader = XmlReader::new(xml.as_bytes(), limits)?;
+        while !matches!(reader.next()?, Event::Eof) {}
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_the_namespace_declarations_of_real_filings() {
+        // Apple's 2019 10-K declares 187 namespaces on its root element.
+        assert!(read_all(&declaring(200), Limits::default()).is_ok());
+    }
+
+    #[test]
+    fn rejects_namespace_declarations_above_the_limit() {
+        let limits = Limits {
+            max_namespace_bindings: 3,
+            ..Limits::default()
+        };
+        assert!(read_all(&declaring(3), limits).is_ok());
+        assert_eq!(
+            read_all(&declaring(4), limits),
+            Err(Error::LimitExceeded {
+                limit: Limit::NamespaceBindings,
+                actual: 4,
+                max: 3,
+            })
+        );
     }
 
     #[test]

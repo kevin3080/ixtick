@@ -33,6 +33,10 @@ pub struct Limits {
     pub max_attribute_bytes: usize,
     /// Maximum length of the text of a single fact, in bytes.
     pub max_text_bytes: usize,
+    /// Maximum number of namespace declarations (`xmlns`) in scope at once. Resolving
+    /// a prefix scans them, so the bound caps the work per element name; filings
+    /// declare up to a few hundred, one per taxonomy they use.
+    pub max_namespace_bindings: usize,
 }
 
 impl Default for Limits {
@@ -45,6 +49,7 @@ impl Default for Limits {
             max_units: 10_000,
             max_attribute_bytes: 64 * 1024,
             max_text_bytes: 64 * 1024 * 1024,
+            max_namespace_bindings: 512,
         }
     }
 }
@@ -67,6 +72,7 @@ impl Limits {
             Limit::Units => self.max_units,
             Limit::AttributeBytes => self.max_attribute_bytes,
             Limit::TextBytes => self.max_text_bytes,
+            Limit::NamespaceBindings => self.max_namespace_bindings,
         }
     }
 
@@ -102,6 +108,8 @@ pub enum Limit {
     AttributeBytes,
     /// Length of the text of a single fact.
     TextBytes,
+    /// Number of namespace declarations in scope.
+    NamespaceBindings,
 }
 
 impl fmt::Display for Limit {
@@ -114,6 +122,7 @@ impl fmt::Display for Limit {
             Self::Units => "units",
             Self::AttributeBytes => "attribute length",
             Self::TextBytes => "text length",
+            Self::NamespaceBindings => "namespace declarations",
         })
     }
 }
@@ -122,7 +131,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 7] = [
+    const ALL: [Limit; 8] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -130,6 +139,7 @@ mod tests {
         Limit::Units,
         Limit::AttributeBytes,
         Limit::TextBytes,
+        Limit::NamespaceBindings,
     ];
 
     #[test]
