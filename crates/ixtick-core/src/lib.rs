@@ -16,6 +16,7 @@ pub mod error;
 pub mod inline;
 pub mod limits;
 pub mod model;
+pub mod query;
 pub mod regulator;
 mod resources;
 pub mod transform;
