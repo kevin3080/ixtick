@@ -20,7 +20,7 @@ use crate::{
     limits::{Limit, Limits},
     model::QName,
 };
-use names::Name;
+use names::{Elements, Name};
 
 pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
@@ -125,6 +125,14 @@ impl<'i> XmlReader<'i> {
         let (namespace, local_name) = self.inner.resolver().resolve_element(start.name());
         local_name.as_ref() == name.local_name
             && matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == name.namespace)
+    }
+
+    /// The element `start` opens among those of `E`'s namespace, or `None` for an
+    /// element of another namespace.
+    pub(crate) fn element<E: Elements>(&self, start: &BytesStart<'_>) -> Option<E> {
+        let (namespace, local_name) = self.inner.resolver().resolve_element(start.name());
+        matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == E::NAMESPACE)
+            .then(|| E::from_local_name(local_name.as_ref()))
     }
 
     pub(crate) fn element_name(&self, start: &BytesStart<'_>) -> QName {
@@ -287,7 +295,7 @@ impl<'i> XmlReader<'i> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use names::{XBRLI, xbrli};
+    use names::{XBRLI, ix, xbrli};
 
     fn reader(xml: &str) -> XmlReader<'_> {
         XmlReader::new(xml.as_bytes(), Limits::default()).unwrap()
@@ -415,8 +423,8 @@ mod tests {
         let xml = format!(r#"<x:context xmlns:x="{XBRLI}"/>"#);
         let mut reader = reader(&xml);
         let start = first_start(&mut reader);
-        assert!(reader.is(&start, xbrli::CONTEXT));
-        assert!(!reader.is(&start, xbrli::UNIT));
+        assert_eq!(reader.element(&start), Some(xbrli::Element::Context));
+        assert_eq!(reader.element::<ix::Element>(&start), None);
         assert_eq!(reader.element_name(&start).to_string(), "x:context");
     }
 

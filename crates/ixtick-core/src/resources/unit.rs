@@ -6,7 +6,7 @@ use crate::{
     model::{QName, Unit},
     xml::{
         XmlReader,
-        names::{self, xbrli},
+        names::{self, xbrli::Element},
     },
 };
 
@@ -17,13 +17,13 @@ pub(crate) fn read_unit(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> R
     let mut denominators = Vec::new();
     let mut divided = false;
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::MEASURE) && !divided {
-            numerators.push(read_measure(reader)?);
-        } else if reader.is(child, xbrli::DIVIDE) && numerators.is_empty() && !divided {
-            divided = true;
-            (numerators, denominators) = read_divide(reader)?;
-        } else {
-            return Err(unexpected(reader, "xbrli:unit", child));
+        match reader.element(child) {
+            Some(Element::Measure) if !divided => numerators.push(read_measure(reader)?),
+            Some(Element::Divide) if numerators.is_empty() && !divided => {
+                divided = true;
+                (numerators, denominators) = read_divide(reader)?;
+            }
+            _ => return Err(unexpected(reader, "xbrli:unit", child)),
         }
         Ok(())
     })?;
@@ -41,12 +41,14 @@ fn read_divide(reader: &mut XmlReader<'_>) -> Result<(Vec<QName>, Vec<QName>)> {
     let mut numerators = None;
     let mut denominators = None;
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::UNIT_NUMERATOR) && numerators.is_none() {
-            numerators = Some(read_measures(reader, "xbrli:unitNumerator")?);
-        } else if reader.is(child, xbrli::UNIT_DENOMINATOR) && denominators.is_none() {
-            denominators = Some(read_measures(reader, "xbrli:unitDenominator")?);
-        } else {
-            return Err(unexpected(reader, "xbrli:divide", child));
+        match reader.element(child) {
+            Some(Element::UnitNumerator) if numerators.is_none() => {
+                numerators = Some(read_measures(reader, "xbrli:unitNumerator")?);
+            }
+            Some(Element::UnitDenominator) if denominators.is_none() => {
+                denominators = Some(read_measures(reader, "xbrli:unitDenominator")?);
+            }
+            _ => return Err(unexpected(reader, "xbrli:divide", child)),
         }
         Ok(())
     })?;
@@ -59,7 +61,7 @@ fn read_divide(reader: &mut XmlReader<'_>) -> Result<(Vec<QName>, Vec<QName>)> {
 fn read_measures(reader: &mut XmlReader<'_>, element: &'static str) -> Result<Vec<QName>> {
     let mut measures = Vec::new();
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::MEASURE) {
+        if reader.element(child) == Some(Element::Measure) {
             measures.push(read_measure(reader)?);
             Ok(())
         } else {

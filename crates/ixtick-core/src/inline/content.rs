@@ -12,8 +12,7 @@ use super::ReportBuilder;
 use crate::{
     error::Result,
     limits::Limit,
-    model::Warning,
-    xml::{XmlReader, names::ix},
+    xml::{XmlReader, names::ix::Element},
 };
 
 /// XHTML elements that never have content, serialized as `<br/>`.
@@ -79,62 +78,60 @@ impl ReportBuilder<'_> {
         hidden: bool,
         content: &mut Content,
     ) -> Result<()> {
-        if reader.is(child, ix::EXCLUDE) {
-            self.read_content(reader, hidden).map(drop)
-        } else if reader.is(child, ix::NON_FRACTION) {
-            let displayed = self.read_non_fraction(reader, child, hidden)?;
-            content.push_str(reader, &displayed.text)
-        } else if reader.is(child, ix::NON_NUMERIC) {
-            let nested = self.read_non_numeric(reader, child, hidden)?;
-            content.append(reader, &nested)
-        } else if reader.is(child, ix::CONTINUATION) {
-            let nested = self.read_continuation(reader, child, hidden)?;
-            content.append(reader, &nested)
-        } else if reader.is(child, ix::FOOTNOTE) {
-            let nested = self.read_footnote(reader, child, hidden)?;
-            content.append(reader, &nested)
-        } else if reader.is(child, ix::FRACTION) {
-            self.skip_unsupported(reader, child)
-        } else if is_inline(reader, child) {
-            if reader.is(child, ix::TUPLE) {
-                let element = reader.element_name(child);
-                self.report
-                    .warnings
-                    .push(Warning::UnsupportedElement { element });
+        let nested = match reader.element(child) {
+            Some(Element::Exclude) => return self.read_content(reader, hidden).map(drop),
+            Some(Element::NonFraction) => {
+                let displayed = self.read_non_fraction(reader, child, hidden)?;
+                return content.push_str(reader, &displayed.text);
             }
-            let nested = self.read_content(reader, hidden)?;
-            content.append(reader, &nested)
-        } else {
-            let name = child.local_name().as_ref().to_owned();
-            let mut attributes = reader.attributes_as_written(child)?;
-            attributes.sort();
-            let nested = self.read_content(reader, hidden)?;
-            content.html.push('<');
-            content.html.push_str(&name);
-            for (key, value) in &attributes {
-                content.html.push(' ');
-                content.html.push_str(key);
-                content.html.push_str("=\"");
-                escape_into(&mut content.html, value, true);
-                content.html.push('"');
+            Some(Element::Fraction) => return self.skip_unsupported(reader, child),
+            Some(Element::NonNumeric) => self.read_non_numeric(reader, child, hidden)?,
+            Some(Element::Continuation) => self.read_continuation(reader, child, hidden)?,
+            Some(Element::Footnote) => self.read_footnote(reader, child, hidden)?,
+            Some(element) => {
+                if element == Element::Tuple {
+                    self.warn_unsupported(reader, child);
+                }
+                self.read_content(reader, hidden)?
             }
-            if nested.html.is_empty() && VOID_ELEMENTS.contains(&name.as_str()) {
-                content.html.push_str("/>");
-            } else {
-                content.html.push('>');
-                content.html.push_str(&nested.html);
-                content.html.push_str("</");
-                content.html.push_str(&name);
-                content.html.push('>');
-            }
-            content.text.push_str(&nested.text);
-            content.check(reader)
-        }
+            None => return self.read_html_child(reader, child, hidden, content),
+        };
+        content.append(reader, &nested)
     }
-}
 
-fn is_inline(reader: &XmlReader<'_>, start: &BytesStart<'_>) -> bool {
-    reader.element_name(start).namespace() == crate::xml::names::IX
+    /// Copies an XHTML element of a text fact, with its attributes and content.
+    fn read_html_child(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        child: &BytesStart<'_>,
+        hidden: bool,
+        content: &mut Content,
+    ) -> Result<()> {
+        let name = child.local_name().as_ref().to_owned();
+        let mut attributes = reader.attributes_as_written(child)?;
+        attributes.sort();
+        let nested = self.read_content(reader, hidden)?;
+        content.html.push('<');
+        content.html.push_str(&name);
+        for (key, value) in &attributes {
+            content.html.push(' ');
+            content.html.push_str(key);
+            content.html.push_str("=\"");
+            escape_into(&mut content.html, value, true);
+            content.html.push('"');
+        }
+        if nested.html.is_empty() && VOID_ELEMENTS.contains(&name.as_str()) {
+            content.html.push_str("/>");
+        } else {
+            content.html.push('>');
+            content.html.push_str(&nested.html);
+            content.html.push_str("</");
+            content.html.push_str(&name);
+            content.html.push('>');
+        }
+        content.text.push_str(&nested.text);
+        content.check(reader)
+    }
 }
 
 /// Escapes `&`, `<` and `>` in text, or `&`, `<` and `"` in an attribute value.
