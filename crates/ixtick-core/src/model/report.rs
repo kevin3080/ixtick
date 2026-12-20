@@ -59,6 +59,14 @@ pub enum Warning {
         /// The ignored attribute's local name.
         attribute: String,
     },
+    /// Facts addressed to another target document (`target` attribute) were left out:
+    /// each target document is a report of its own, read by naming its target.
+    OtherTarget {
+        /// The target document the facts belong to, `None` for the default one.
+        target: Option<String>,
+        /// How many facts were left out.
+        facts: usize,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -73,6 +81,21 @@ impl fmt::Display for Warning {
                     "unsupported attribute `{attribute}` on {element} was ignored"
                 )
             }
+            Self::OtherTarget {
+                target: Some(target),
+                facts,
+            } => write!(
+                f,
+                "{facts} fact(s) of target document `{target}` were left out; read that \
+                 target to get them"
+            ),
+            Self::OtherTarget {
+                target: None,
+                facts,
+            } => write!(
+                f,
+                "{facts} fact(s) of the default target document were left out"
+            ),
         }
     }
 }
@@ -137,6 +160,26 @@ mod tests {
         assert_eq!(
             warning.to_string(),
             "unsupported attribute `precision` on ix:nonFraction was ignored"
+        );
+    }
+
+    #[test]
+    fn other_target_warning_names_target_and_count() {
+        let warning = Warning::OtherTarget {
+            target: Some("notes".to_owned()),
+            facts: 2,
+        };
+        assert_eq!(
+            warning.to_string(),
+            "2 fact(s) of target document `notes` were left out; read that target to get them"
+        );
+        let warning = Warning::OtherTarget {
+            target: None,
+            facts: 1,
+        };
+        assert_eq!(
+            warning.to_string(),
+            "1 fact(s) of the default target document were left out"
         );
     }
 }

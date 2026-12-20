@@ -66,6 +66,7 @@ impl ReportBuilder<'_> {
         let continued_at = reader.token_attribute(start, names::CONTINUED_AT)?;
         let fact = self.begin_fact(
             reader,
+            start,
             Fact {
                 id,
                 concept,

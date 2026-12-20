@@ -226,7 +226,7 @@ pass nonFraction/PASS-nonFraction-decimals-attr.xml#V-2228
 fail nonFraction/PASS-nonFraction-ix-format-expanded-name-match.xml#V-2229
 fail nonFraction/PASS-nonFraction-ix-format-valid.xml#V-2230
 out-of-scope nonFraction/PASS-nonFraction-ix-order-attr.xml#V-2231
-fail nonFraction/PASS-nonFraction-ix-target-attr.xml#V-2232
+pass nonFraction/PASS-nonFraction-ix-target-attr.xml#V-2232
 out-of-scope nonFraction/PASS-nonFraction-ix-tupleRef-attr.xml#V-2233
 pass nonFraction/PASS-nonFraction-nesting-2.xml#V-2234
 fail nonFraction/PASS-nonFraction-nesting-formats-2.xml#V-2235
@@ -296,7 +296,7 @@ fail nonNumeric/PASS-nonNumeric-escape-with-html-base.xml#V-2313
 fail nonNumeric/PASS-nonNumeric-ix-format-attr-expanded-name-match.xml#V-2316
 fail nonNumeric/PASS-nonNumeric-ix-format-attr.xml#V-2315
 out-of-scope nonNumeric/PASS-nonNumeric-ix-order-attr.xml#V-2317
-fail nonNumeric/PASS-nonNumeric-ix-target-attr.xml#V-2318
+pass nonNumeric/PASS-nonNumeric-ix-target-attr.xml#V-2318
 out-of-scope nonNumeric/PASS-nonNumeric-ix-tupleRef-attr.xml#V-2319
 pass nonNumeric/PASS-nonNumeric-nesting-in-exclude.xml#V-2321
 pass nonNumeric/PASS-nonNumeric-nesting-numerator.xml#V-2322
@@ -327,7 +327,7 @@ fail references/PASS-ix-references-05.xml#V-93
 fail references/PASS-ix-references-rule-multiple-matched-target.xml#V-2408
 pass references/PASS-ix-references-rule-multiple-xmlBase.xml#V-2409
 pass references/PASS-references-copy-non-ix-attrs.xml#V-2411
-fail references/PASS-references-ix-target-attr.xml#V-2412
+pass references/PASS-references-ix-target-attr.xml#V-2412
 pass references/PASS-simple-linkbaseRef.xml#V-2413
 pass references/PASS-simple-schemaRef.xml#V-2414
 out-of-scope references/PASS-single-references-multi-input.xml#V-2415

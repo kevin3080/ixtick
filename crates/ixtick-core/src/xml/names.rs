@@ -33,6 +33,7 @@ pub(crate) const SCALE: Name = unqualified("scale");
 pub(crate) const SIGN: Name = unqualified("sign");
 pub(crate) const ESCAPE: Name = unqualified("escape");
 pub(crate) const CONTINUED_AT: Name = unqualified("continuedAt");
+pub(crate) const TARGET: Name = unqualified("target");
 
 pub(crate) mod xbrli {
     use super::{Name, XBRLI};

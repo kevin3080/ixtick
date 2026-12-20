@@ -50,11 +50,7 @@ impl ReportBuilder<'_> {
         let scale = attribute(names::SCALE)?
             .map(|scale| parse_attribute(&scale, "scale", position))
             .transpose()?;
-        let negative = match attribute(names::SIGN)?.as_deref() {
-            None => false,
-            Some("-") => true,
-            Some(other) => return Err(invalid_attribute("sign", other, position)),
-        };
+        let negative = is_negative(attribute(names::SIGN)?.as_deref(), position)?;
         let nil = match attribute(xsi::NIL)?.as_deref() {
             None | Some("false" | "0") => false,
             Some("true" | "1") => true,
@@ -74,6 +70,7 @@ impl ReportBuilder<'_> {
 
         let index = self.begin_fact(
             reader,
+            start,
             Fact {
                 id,
                 concept,
@@ -203,6 +200,15 @@ impl Displayed {
             }),
             None => Ok(()),
         }
+    }
+}
+
+/// Whether the `sign` attribute makes the value negative; `-` is its only valid value.
+fn is_negative(sign: Option<&str>, position: u64) -> Result<bool> {
+    match sign {
+        None => Ok(false),
+        Some("-") => Ok(true),
+        Some(other) => Err(invalid_attribute("sign", other, position)),
     }
 }
 
