@@ -273,6 +273,36 @@ fn rejects_an_unknown_prefix_as_a_usage_error() {
 
 /// The first `length` characters a reader sees in `html`: markup removed and character
 /// references resolved.
+#[test]
+fn reads_one_target_document_at_a_time() {
+    let document = DOCUMENT.replace(
+        r#"<ix:nonFraction name="us-gaap:Liabilities""#,
+        r#"<ix:nonFraction target="notes" name="us-gaap:Liabilities""#,
+    );
+    let path = write("targets.htm", &document);
+
+    let default: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+    assert_valid(&default);
+    assert_eq!(default["facts"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        default["warnings"],
+        json!([{
+            "type": "other_target",
+            "target": "notes",
+            "facts": 1,
+            "message": "1 fact(s) of target document `notes` were left out; read that target \
+                        to get them"
+        }])
+    );
+
+    let notes: Value =
+        serde_json::from_slice(&extract(&path, &["--target", "notes"]).stdout).unwrap();
+    assert_valid(&notes);
+    assert_eq!(notes["facts"][0]["concept"], "us-gaap:Liabilities");
+    assert_eq!(notes["warnings"][0]["facts"], 2);
+    assert!(notes["warnings"][0].get("target").is_none());
+}
+
 fn visible_text(html: &[u8], length: usize) -> String {
     let html = String::from_utf8_lossy(&html[..html.len().min(65_536)]);
     let mut text = String::new();

@@ -15,7 +15,7 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 
 use filter::FilterArgs;
-use ixtick_core::query::QueryError;
+use ixtick_core::{inline::Reader, query::QueryError};
 use output::{Extraction, OutputError};
 
 /// Exact, validated XBRL extraction.
@@ -38,6 +38,10 @@ enum Command {
         /// Indent the JSON output.
         #[arg(long)]
         pretty: bool,
+        /// Read the facts of this target document (`target` attribute) instead of the
+        /// default one.
+        #[arg(long, value_name = "NAME")]
+        target: Option<String>,
         #[command(flatten)]
         filter: FilterArgs,
     },
@@ -79,9 +83,14 @@ fn main() -> ExitCode {
         file,
         format,
         pretty,
+        target,
         filter,
     } = Cli::parse().command;
-    match extract(&file, format, pretty, &filter) {
+    let mut reader = Reader::new(ixtick_core::transforms());
+    if let Some(target) = target {
+        reader = reader.with_target(target);
+    }
+    match extract(&reader, &file, format, pretty, &filter) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
@@ -99,6 +108,7 @@ fn main() -> ExitCode {
 }
 
 fn extract(
+    reader: &Reader,
     file: &PathBuf,
     format: Format,
     pretty: bool,
@@ -108,7 +118,7 @@ fn extract(
         path: file.display().to_string(),
         source,
     })?;
-    let report = ixtick_core::read_inline(&input)?;
+    let report = reader.read(&input)?;
     let name = file.file_name().map_or_else(
         || file.display().to_string(),
         |name| name.to_string_lossy().into_owned(),

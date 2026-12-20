@@ -114,7 +114,24 @@ pub(crate) struct WarningOutput {
     element: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attribute: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    facts: Option<usize>,
     pub(crate) message: String,
+}
+
+impl WarningOutput {
+    fn new(kind: &'static str, message: String) -> Self {
+        Self {
+            kind,
+            element: None,
+            attribute: None,
+            target: None,
+            facts: None,
+            message,
+        }
+    }
 }
 
 /// Collects the namespace of every prefix written, failing on ambiguous prefixes.
@@ -313,23 +330,20 @@ fn warning_output(warning: &Warning) -> WarningOutput {
     let message = warning.to_string();
     match warning {
         Warning::UnsupportedElement { element } => WarningOutput {
-            kind: "unsupported_element",
             element: Some(element.to_string()),
-            attribute: None,
-            message,
+            ..WarningOutput::new("unsupported_element", message)
         },
         Warning::UnsupportedAttribute { element, attribute } => WarningOutput {
-            kind: "unsupported_attribute",
             element: Some(element.to_string()),
             attribute: Some(attribute.clone()),
-            message,
+            ..WarningOutput::new("unsupported_attribute", message)
         },
-        _ => WarningOutput {
-            kind: "other",
-            element: None,
-            attribute: None,
-            message,
+        Warning::OtherTarget { target, facts } => WarningOutput {
+            target: target.clone(),
+            facts: Some(*facts),
+            ..WarningOutput::new("other_target", message)
         },
+        _ => WarningOutput::new("other", message),
     }
 }
 

@@ -11,8 +11,9 @@ use quick_xml::{Reader, events::Event};
 pub enum Expected {
     /// The documents must be rejected.
     Invalid,
-    /// The documents must produce these XBRL instances.
-    Valid(Vec<PathBuf>),
+    /// The documents must produce these XBRL instances, one per target document:
+    /// `None` names the default one.
+    Valid(Vec<(Option<String>, PathBuf)>),
 }
 
 /// One variation of a test case.
@@ -79,8 +80,13 @@ fn variations(control: &Path, group: &str, uri: &str) -> Vec<Case> {
                     invalid = attribute(&start, "expected") == "invalid";
                 }
                 "instance" => {
+                    let target = Some(attribute(&start, "target")).filter(|t| !t.is_empty());
                     let path = directory.join(reader.read_text(start.name()).unwrap().trim());
-                    if in_result { &mut outputs } else { &mut inputs }.push(path);
+                    if in_result {
+                        outputs.push((target, path));
+                    } else {
+                        inputs.push(path);
+                    }
                 }
                 _ => {}
             },

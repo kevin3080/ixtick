@@ -18,7 +18,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Context, Dimension, FactValue, Period, QName, Report, transform::TransformError,
+    Context, Dimension, FactValue, Period, QName, Report, inline::Reader, transform::TransformError,
 };
 use quick_xml::{
     NsReader,
@@ -82,7 +82,14 @@ fn run(case: &Case) -> Outcome {
     if let Some(reason) = unsupported_feature(&input) {
         return Outcome::OutOfScope(reason);
     }
-    match (&case.expected, ixtick_core::read_inline(&input)) {
+    let read = |target: Option<&str>| {
+        let reader = Reader::new(ixtick_core::transforms());
+        match target {
+            Some(target) => reader.with_target(target).read(&input),
+            None => reader.read(&input),
+        }
+    };
+    match (&case.expected, read(None)) {
         (Expected::Invalid, Err(_)) => Outcome::Pass,
         (Expected::Invalid, Ok(_)) => Outcome::Fail {
             reason: "accepts an invalid document".to_owned(),
@@ -92,10 +99,14 @@ fn run(case: &Case) -> Outcome {
             reason: rejection(&error),
             detail: error.to_string(),
         },
-        (Expected::Valid(outputs), Ok(report)) => {
-            let expected = instance::facts(&fs::read(&outputs[0]).unwrap());
-            compare(facts(&report), expected)
-        }
+        (Expected::Valid(outputs), Ok(_)) => outputs
+            .iter()
+            .map(|(target, output)| {
+                let report = read(target.as_deref()).unwrap();
+                compare(facts(&report), instance::facts(&fs::read(output).unwrap()))
+            })
+            .find(|outcome| !matches!(outcome, Outcome::Pass))
+            .unwrap_or(Outcome::Pass),
     }
 }
 

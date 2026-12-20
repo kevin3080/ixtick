@@ -18,7 +18,7 @@ use crate::{
     transform::TransformRegistry,
     xml::{
         XmlReader,
-        names::{ix, link, xbrli, xlink},
+        names::{self, ix, link, xbrli, xlink},
     },
 };
 
@@ -58,6 +58,7 @@ use crate::{
 pub struct Reader {
     transforms: TransformRegistry,
     limits: Limits,
+    target: Option<String>,
 }
 
 impl Reader {
@@ -67,6 +68,7 @@ impl Reader {
         Self {
             transforms,
             limits: Limits::default(),
+            target: None,
         }
     }
 
@@ -85,6 +87,44 @@ impl Reader {
         self
     }
 
+    /// Reads the report of a target document instead of the default one.
+    ///
+    /// Facts and references with a `target` attribute belong to the target document of
+    /// that name, and the others to the default target document. Each is a report of
+    /// its own: facts of the other target documents are left out with a
+    /// [`Warning::OtherTarget`].
+    ///
+    /// ```
+    /// use ixtick_core::{Warning, inline::Reader};
+    ///
+    /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+    ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    ///     xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    ///     xmlns:dei="http://xbrl.sec.gov/dei/2025"><body>
+    ///   <ix:header><ix:resources>
+    ///     <xbrli:context id="c-1">
+    ///       <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">1</xbrli:identifier></xbrli:entity>
+    ///       <xbrli:period><xbrli:instant>2026-09-26</xbrli:instant></xbrli:period>
+    ///     </xbrli:context>
+    ///   </ix:resources></ix:header>
+    ///   <ix:nonNumeric name="dei:EntityRegistrantName" contextRef="c-1">Example</ix:nonNumeric>
+    ///   <ix:nonNumeric name="dei:DocumentType" contextRef="c-1" target="notes">10-K</ix:nonNumeric>
+    /// </body></html>"#;
+    ///
+    /// let default = Reader::default().read(html)?;
+    /// assert_eq!(default.facts.len(), 1);
+    /// assert_eq!(default.warnings, [Warning::OtherTarget { target: Some("notes".into()), facts: 1 }]);
+    ///
+    /// let notes = Reader::default().with_target("notes").read(html)?;
+    /// assert_eq!(notes.facts.first().unwrap().concept.local_name(), "DocumentType");
+    /// # Ok::<(), ixtick_core::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
     /// Reads one Inline XBRL document, which must be well-formed XHTML.
     ///
     /// # Errors
@@ -93,7 +133,7 @@ impl Reader {
     /// XBRL or XBRL rules, uses a format the registry does not know, or exceeds a limit.
     pub fn read(&self, input: &[u8]) -> Result<Report> {
         let mut reader = XmlReader::new(input, self.limits)?;
-        let mut builder = ReportBuilder::new(&self.transforms, self.limits);
+        let mut builder = ReportBuilder::new(&self.transforms, self.limits, self.target.as_deref());
         builder.read_body(&mut reader, false)?;
         builder.finish()
     }
@@ -102,6 +142,8 @@ impl Reader {
 struct ReportBuilder<'t> {
     transforms: &'t TransformRegistry,
     limits: Limits,
+    target: Option<&'t str>,
+    fact_targets: Vec<Option<String>>,
     report: Report,
     context_ids: HashSet<String>,
     unit_ids: HashSet<String>,
@@ -115,10 +157,12 @@ struct ReportBuilder<'t> {
 }
 
 impl<'t> ReportBuilder<'t> {
-    fn new(transforms: &'t TransformRegistry, limits: Limits) -> Self {
+    fn new(transforms: &'t TransformRegistry, limits: Limits, target: Option<&'t str>) -> Self {
         Self {
             transforms,
             limits,
+            target,
+            fact_targets: Vec::new(),
             report: Report::default(),
             context_ids: HashSet::new(),
             unit_ids: HashSet::new(),
@@ -185,7 +229,7 @@ impl<'t> ReportBuilder<'t> {
     fn read_header(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
         for_each_child(reader, |reader, child| {
             if reader.is(child, ix::REFERENCES) {
-                self.read_references(reader)
+                self.read_references(reader, child)
             } else if reader.is(child, ix::RESOURCES) {
                 self.read_resources(reader)
             } else if reader.is(child, ix::HIDDEN) {
@@ -195,11 +239,18 @@ impl<'t> ReportBuilder<'t> {
             }
         })
     }
-    fn read_references(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
+    fn read_references(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        start: &BytesStart<'_>,
+    ) -> Result<()> {
+        let selected = reader.token_attribute(start, names::TARGET)?.as_deref() == self.target;
         for_each_child(reader, |reader, child| {
             if reader.is(child, link::SCHEMA_REF) {
                 let href = reader.required_attribute(child, "link:schemaRef", xlink::HREF)?;
-                self.report.schema_refs.push(href);
+                if selected {
+                    self.report.schema_refs.push(href);
+                }
                 reader.skip()
             } else {
                 self.skip_unsupported(reader, child)
@@ -239,13 +290,21 @@ impl<'t> ReportBuilder<'t> {
 
     /// Adds a fact whose value is set once its content is read, which keeps facts in
     /// the order their start tags appear, nested facts after the fact around them.
-    fn begin_fact(&mut self, reader: &XmlReader<'_>, fact: Fact, position: u64) -> Result<usize> {
+    fn begin_fact(
+        &mut self,
+        reader: &XmlReader<'_>,
+        start: &BytesStart<'_>,
+        fact: Fact,
+        position: u64,
+    ) -> Result<usize> {
         if let Some(id) = &fact.id {
             self.register_element_id(reader, id)?;
         }
         reader
             .limits()
             .check(Limit::Facts, self.report.facts.len() + 1)?;
+        self.fact_targets
+            .push(reader.token_attribute(start, names::TARGET)?);
         self.report.facts.push(fact);
         self.fact_positions.push(position);
         Ok(self.report.facts.len() - 1)
@@ -277,7 +336,31 @@ impl<'t> ReportBuilder<'t> {
                 });
             }
         }
+        self.keep_target_facts();
         Ok(self.report)
+    }
+
+    /// Leaves out the facts of other target documents, once every fact has been
+    /// checked, with one warning per target document.
+    fn keep_target_facts(&mut self) {
+        let mut others: Vec<(Option<String>, usize)> = Vec::new();
+        let mut targets = std::mem::take(&mut self.fact_targets).into_iter();
+        self.report.facts.retain(|_| {
+            let target = targets.next().flatten();
+            if target.as_deref() == self.target {
+                return true;
+            }
+            match others.iter_mut().find(|(other, _)| *other == target) {
+                Some((_, count)) => *count += 1,
+                None => others.push((target, 1)),
+            }
+            false
+        });
+        self.report.warnings.extend(
+            others
+                .into_iter()
+                .map(|(target, facts)| Warning::OtherTarget { target, facts }),
+        );
     }
 }
 
@@ -464,6 +547,82 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some("1.5"), None]
         );
+    }
+
+    fn targeted_document() -> String {
+        document(&format!(
+            r#"<ix:header>
+            <ix:references><link:schemaRef xlink:type="simple" xlink:href="main.xsd"/></ix:references>
+            <ix:references target="notes"><link:schemaRef xlink:type="simple" xlink:href="notes.xsd"/></ix:references>
+            <ix:resources>{CONTEXT}</ix:resources></ix:header>
+            <ix:nonNumeric name="dei:A" contextRef="c-1">a</ix:nonNumeric>
+            <ix:nonNumeric name="dei:B" contextRef="c-1" target=" notes ">b</ix:nonNumeric>
+            <ix:nonNumeric name="dei:C" contextRef="c-1" target="notes">c</ix:nonNumeric>
+            <ix:nonNumeric name="dei:D" contextRef="c-1" target="other">d</ix:nonNumeric>"#
+        ))
+    }
+
+    fn local_names(report: &Report) -> Vec<&str> {
+        report
+            .facts
+            .iter()
+            .map(|fact| fact.concept.local_name())
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_default_target_document() {
+        let report = read(targeted_document().as_bytes()).unwrap();
+        assert_eq!(local_names(&report), ["A"]);
+        assert_eq!(report.schema_refs, ["main.xsd"]);
+        assert_eq!(
+            report.warnings,
+            [
+                Warning::OtherTarget {
+                    target: Some("notes".to_owned()),
+                    facts: 2
+                },
+                Warning::OtherTarget {
+                    target: Some("other".to_owned()),
+                    facts: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_a_named_target_document() {
+        let report = Reader::default()
+            .with_target("notes")
+            .read(targeted_document().as_bytes())
+            .unwrap();
+        assert_eq!(local_names(&report), ["B", "C"]);
+        assert_eq!(report.schema_refs, ["notes.xsd"]);
+        assert_eq!(
+            report.warnings,
+            [
+                Warning::OtherTarget {
+                    target: None,
+                    facts: 1
+                },
+                Warning::OtherTarget {
+                    target: Some("other".to_owned()),
+                    facts: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn facts_of_other_targets_are_still_checked() {
+        let html = document(&format!(
+            r#"<ix:header><ix:resources>{CONTEXT}</ix:resources></ix:header>
+            <ix:nonNumeric name="dei:A" contextRef="missing" target="notes">a</ix:nonNumeric>"#
+        ));
+        assert!(matches!(
+            read(html.as_bytes()),
+            Err(Error::UnknownContext { .. })
+        ));
     }
 
     #[test]
