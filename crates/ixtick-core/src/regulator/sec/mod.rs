@@ -4,8 +4,8 @@
 //!
 //! The `ixt-sec` transformations follow the SEC transformation registry published with
 //! the EDGAR validation software. Durations are computed with exact decimal arithmetic.
-//! `countrynameen` and `edgarprovcountryen` are not registered yet.
 
+mod countries;
 mod durations;
 mod names;
 mod words;
@@ -35,7 +35,7 @@ pub struct Sec;
 
 type Function = fn(&str) -> Option<String>;
 
-const TRANSFORMS: [(&str, Function); 16] = [
+const TRANSFORMS: [(&str, Function); 18] = [
     ("duryear", durations::years),
     ("durmonth", durations::months),
     ("durweek", durations::weeks),
@@ -50,6 +50,8 @@ const TRANSFORMS: [(&str, Function); 16] = [
     ("boolballotbox", names::ballot_box_boolean),
     ("yesnoballotbox", names::ballot_box_yes_no),
     ("stateprovnameen", names::state_or_province),
+    ("countrynameen", countries::country),
+    ("edgarprovcountryen", countries::edgar_location),
     ("exchnameen", names::exchange),
     ("entityfilercategoryen", names::filer_category),
 ];

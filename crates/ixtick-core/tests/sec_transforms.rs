@@ -94,11 +94,11 @@ fn sec_test_cases_pass() {
         }
     }
     eprintln!("passed: {passed:?}");
-    eprintln!("not registered: {unregistered:?}");
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",
         failures.len(),
         failures.join("\n")
     );
+    assert!(unregistered.is_empty(), "not registered: {unregistered:?}");
 }

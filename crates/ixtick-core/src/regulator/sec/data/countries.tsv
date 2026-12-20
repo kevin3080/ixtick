@@ -1,0 +1,249 @@
+AF	Afghanistan
+AX	[ÅåAa]land Islands
+AL	Albania
+DZ	Algeria
+AS	American Samoa
+AD	Andorra
+AO	Angola
+AI	Anguilla
+AQ	Antarctica
+AG	Antigua And Barbuda
+AR	((The )?Republic Of )?Argentina
+AM	Armenia
+AW	Aruba
+AU	Australia
+AT	Austria
+AZ	Azerbaijan
+BS	Bahamas
+BH	Bahrain
+BD	Bangladesh
+BB	Barbados
+BY	Belarus
+BE	Belgium
+BZ	Belize
+BJ	Benin
+BM	Bermuda
+BT	Bhutan
+BO	Bolivia
+BQ	Bonaire, Sint Eustatius And Saba
+BA	Bosnia And Herzegovina
+BW	Botswana
+BV	Bouvet Island
+BR	((The )?Federative Republic Of )?Bra[sz]il
+IO	British Indian Ocean Territory
+BN	Brunei Darussalam
+BG	Bulgaria
+BF	Burkina Faso
+BI	Burundi
+CV	Cabo Verde
+KH	Cambodia
+CM	Cameroon
+CA	Canada
+KY	Cayman Islands
+CF	Central African Republic
+TD	Chad
+CL	Chile
+CN	((The )?People['’]?s Republic Of )?China
+CX	Christmas Island
+CC	Cocos (.Keeling. )?Islands
+CO	((The )?Republic Of )?Colombia
+KM	Comoros
+CD	Democratic Republic Of (The )?Congo
+CG	Congo
+CK	Cook Islands
+CR	Costa Rica
+CI	C[ôo]te d['’]Ivoire
+HR	Croatia
+CU	Cuba
+CW	Cura[çc]ao
+CY	Cyprus
+CZ	Czechia|Czech Republic
+DK	((The )?Kingdom Of )?Denmark
+DJ	Djibouti
+DM	Dominica
+DO	Dominican Republic
+EC	Ecuador
+EG	Egypt
+SV	El Salvador
+GQ	Equatorial Guinea
+ER	Eritrea
+EE	Estonia
+SZ	Eswatini
+ET	Ethiopia
+FK	(The )?Falkland Islands( .Malvinas.)?|(Islas )?Malvinas( Islands)?
+FO	Faroe Islands
+FJ	Fiji
+FI	Finland
+FR	France
+GF	French Guiana
+PF	French Polynesia
+TF	French Southern Territories
+GA	Gabon
+GM	Gambia
+GE	Georgia
+DE	Germany
+GH	Ghana
+GI	Gibraltar
+GR	Greece
+GL	Greenland
+GD	Grenada
+GP	Guadeloupe
+GU	Guam
+GT	Guatemala
+GG	Guernsey
+GN	Guinea
+GW	Guinea-Bissau
+GY	Guyana
+HT	Haiti
+HM	Heard Island And McDonald Islands
+VA	(The )?Holy See|Vatican City
+HN	Honduras
+HK	Hong Kong
+HU	Hungary
+IS	Iceland
+IN	India
+ID	Indonesia
+IR	((The )?Islamic Republic of )?Iran
+IQ	Iraq
+IE	Ireland
+IM	Isle Of Man
+IL	Israel
+IT	Italy
+JM	Jamaica
+JP	Japan
+JE	Jersey
+JO	Jordan
+KZ	Kazakhstan
+KE	Kenya
+KI	Kiribati
+KP	(North|Democratic People['’]?s Republic Of) Korea
+KR	(South|Republic Of) Korea
+KW	Kuwait
+KG	Kyrgyzstan
+LA	Lao People['’]?s Democratic Republic
+LV	Latvia
+LB	Lebanon
+LS	Lesotho
+LR	Liberia
+LY	((The )?State Of )?Libya
+LI	Liechtenstein
+LT	Lithuania
+LU	((The )?(Grand )?Duchy Of )?Luxembourg
+MO	Maca[ou]
+MG	Madagascar
+MW	Malawi
+MY	Malaysia
+MV	Maldives
+ML	Mali
+MT	Malta
+MH	((The )?Republic Of (The )?)?Marshall Islands
+MQ	Martinique
+MR	Mauritania
+MU	Mauritius
+YT	Mayotte
+MX	Mexico|United Mexican States
+FM	((The )?Federated States Of )?Micronesia
+MD	((The )?Republic Of )?Moldova
+MC	Monaco
+MN	Mongolia
+ME	Montenegro
+MS	Montserrat
+MA	Morocco
+MZ	Mozambique
+MM	Myanmar
+NA	Namibia
+NR	Nauru
+NP	Nepal
+NL	Netherlands
+NC	New Caledonia
+NZ	New Zealand
+NI	Nicaragua
+NE	Niger
+NG	Nigeria
+NU	Niue
+NF	Norfolk Island
+MK	((The )?Republic Of )?North Macedonia
+MP	Northern Mariana Islands
+NO	Norway
+OM	Oman
+PK	Pakistan
+PW	Palau
+PS	((The )?State Of )?Palestine
+PA	Panama
+PG	Papua New Guinea
+PY	Paraguay
+PE	Peru
+PH	Philippines
+PN	Pitcairn
+PL	Poland
+PT	Portugal
+PR	Puerto Rico
+QA	Qatar
+RE	R[ée]union
+RO	Romania
+RU	Russian Federation
+RW	Rwanda
+BL	Saint Barth[ée]lemy
+SH	Saint Helena(, Ascension,? And Tristan( Da Cunha)?)?
+KN	Saint Kitts And Nevis
+LC	Saint Lucia
+MF	Saint Martin
+PM	Saint Pierre And Miquelon
+VC	Saint Vincent( And (The )?Grenadines)?
+WS	Samoa
+SM	San Marino
+ST	Sao Tome And Principe
+SA	Saudi Arabia
+SN	Senegal
+RS	Serbia
+SC	Seychelles
+SL	Sierra Leone
+SG	Singapore
+SX	Sint Maarten
+SK	Slovakia
+SI	Slovenia
+SB	Solomon Islands
+SO	Somalia
+ZA	((The )?Republic Of )?South Africa
+GS	South Georgia And (The )?South Sandwich Islands
+SS	South Sudan
+ES	((The )?Kingdom Of )?Spain|Espa[ñn]a
+LK	Sri Lanka
+SD	Sudan
+SR	Suriname
+SJ	Svalbard And Jan Mayen
+SE	Sweden
+CH	Switzerland
+SY	Syria(n Arab Republic)?
+TW	Taiwan(,? Province Of China)?
+TJ	Tajikistan
+TZ	((The )?United Republic Of )?Tanzania
+TH	Thailand
+TL	Timor-Leste
+TG	Togo
+TK	Tokelau
+TO	Tonga
+TT	Trinidad And Tobago
+TN	Tunisia
+TR	T[uü]rk(ey|iye)
+TM	Turkmenistan
+TC	Turks And Caicos Islands
+TV	Tuvalu
+UG	Uganda
+UA	Ukraine
+AE	\UAE|United Arab Emirates
+GB	\U[.]?\K[.]?|Britain|Great [BBb]ritain|United Kingdom( Of Great Britain And Northern Ireland)?|England( And Wales)?
+UM	United States Minor Outlying Islands
+US	\U[.]?\S[.]?\A[.]?|United States( Of America)?
+UY	Uruguay
+UZ	Uzbekistan
+VU	Vanuatu
+VE	Venezuela
+VN	Viet Nam
+VG	British Virgin Islands
+VI	U[.]?S[.]? Virgin Islands
+WF	Wallis And Futuna
+EH	Western Sahara*
+YE	Yemen
+ZM	Zambia
+ZW	Zimbabwe
