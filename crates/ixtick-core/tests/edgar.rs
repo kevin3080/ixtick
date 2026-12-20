@@ -175,34 +175,75 @@ fn missing(left: &[String], right: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn compare_numeric_facts(
-    name: &str,
-    source: &str,
-    report: &Report,
-    reference: &Map<String, Value>,
-) {
-    let actual = numeric_facts(report);
-    let expected = reference_numeric_facts(reference);
-    let unexpected = missing(&actual, &expected);
-    let absent = missing(&expected, &actual);
+/// The text facts of a report as comparable lines, sorted, duplicates kept. The SEC
+/// normalizes whitespace by each concept's type, which needs the taxonomy, so values
+/// are compared with it trimmed.
+fn text_facts(report: &Report, trim: bool) -> Vec<String> {
+    let mut lines: Vec<String> = report
+        .facts
+        .iter()
+        .filter(|fact| fact.unit_ref.is_none())
+        .map(|fact| {
+            let value = match &fact.value {
+                FactValue::Nil => "nil",
+                FactValue::Text(text) => text.as_str(),
+                FactValue::Numeric(number) => panic!("text fact with numeric value {number}"),
+            };
+            text_line(&canonical(&fact.concept), &fact.context_ref, value, trim)
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn reference_text_facts(reference: &Map<String, Value>, trim: bool) -> Vec<String> {
+    let mut lines: Vec<String> = reference["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fact| fact["is_numeric"] == false)
+        .map(|fact| {
+            let value = if fact["is_nil"] == true {
+                "nil"
+            } else {
+                fact["value"].as_str().unwrap()
+            };
+            text_line(
+                fact["concept"].as_str().unwrap(),
+                fact["context_ref"].as_str().unwrap(),
+                value,
+                trim,
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn text_line(concept: &str, context_ref: &str, value: &str, trim: bool) -> String {
+    let value = if trim { value.trim() } else { value };
+    format!("{concept} {context_ref} {value}")
+}
+
+fn compare(name: &str, source: &str, kind: &str, actual: &[String], expected: &[String]) {
+    let shorten = |lines: Vec<String>| {
+        lines
+            .iter()
+            .take(20)
+            .map(|line| line.chars().take(300).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    };
+    let unexpected = missing(actual, expected);
+    let absent = missing(expected, actual);
     assert!(
         unexpected.is_empty() && absent.is_empty(),
-        "{name}: numeric facts differ from {source}\n\
+        "{name}: {kind} facts differ from {source}\n\
          only in ixtick ({}):\n  {}\nonly in {source} ({}):\n  {}",
         unexpected.len(),
-        unexpected
-            .iter()
-            .take(20)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n  "),
+        shorten(unexpected.clone()),
         absent.len(),
-        absent
-            .iter()
-            .take(20)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n  "),
+        shorten(absent.clone()),
     );
 }
 
@@ -228,13 +269,42 @@ fn reports_match_the_arelle_and_sec_references() {
         let report = ixtick_core::read_inline(&fs::read(document).unwrap())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let checked = check(&name, &report, &arelle);
-        compare_numeric_facts(&name, "Arelle", &report, &arelle);
-        compare_numeric_facts(&name, "the SEC", &report, &sec);
+        let numeric = numeric_facts(&report);
+        compare(
+            &name,
+            "Arelle",
+            "numeric",
+            &numeric,
+            &reference_numeric_facts(&arelle),
+        );
+        compare(
+            &name,
+            "the SEC",
+            "numeric",
+            &numeric,
+            &reference_numeric_facts(&sec),
+        );
+        let text = text_facts(&report, false);
+        compare(
+            &name,
+            "Arelle",
+            "text",
+            &text,
+            &reference_text_facts(&arelle, false),
+        );
+        compare(
+            &name,
+            "the SEC",
+            "text",
+            &text_facts(&report, true),
+            &reference_text_facts(&sec, true),
+        );
         eprintln!(
-            "{name}: {} contexts, {} units, {checked} fact contexts checked, {} numeric facts match, {} warnings",
+            "{name}: {} contexts, {} units, {checked} fact contexts checked, {} numeric and {} text facts match, {} warnings",
             report.contexts.len(),
             report.units.len(),
-            numeric_facts(&report).len(),
+            numeric.len(),
+            text.len(),
             report.warnings.len()
         );
     }

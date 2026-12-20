@@ -63,7 +63,8 @@ pub enum Error {
         position: u64,
     },
 
-    /// Two contexts, two units or two facts share an identifier.
+    /// Two contexts, two units, or two facts, continuations or footnotes share an
+    /// identifier.
     #[error("duplicate identifier `{id}` at byte {position}")]
     DuplicateId {
         /// The repeated identifier.
@@ -187,6 +188,39 @@ pub enum Error {
         /// The referenced identifier.
         id: String,
         /// Byte offset of the fact in the input.
+        position: u64,
+    },
+    /// A `continuedAt` attribute names no `ix:continuation` of the document.
+    #[error("`continuedAt` refers to `{id}`, which is not an ix:continuation, at byte {position}")]
+    DanglingContinuation {
+        /// The referenced identifier.
+        id: String,
+        /// Byte offset of the element carrying the reference.
+        position: u64,
+    },
+    /// An `ix:continuation` is the target of more than one `continuedAt`, which
+    /// includes a chain that loops back on itself.
+    #[error("ix:continuation `{id}` is continued more than once at byte {position}")]
+    ContinuationReused {
+        /// The continuation's identifier.
+        id: String,
+        /// Byte offset of the element where the chain starts.
+        position: u64,
+    },
+    /// An `ix:continuation` is not reached from any fact or footnote.
+    #[error("ix:continuation `{id}` is not continued from any fact or footnote at byte {position}")]
+    UnreferencedContinuation {
+        /// The continuation's identifier.
+        id: String,
+        /// Byte offset of the continuation.
+        position: u64,
+    },
+    /// A part of a continuation chain is nested inside another part of the same chain.
+    #[error("ix:continuation `{id}` is nested inside its own chain at byte {position}")]
+    NestedContinuation {
+        /// The continuation's identifier.
+        id: String,
+        /// Byte offset of the element where the chain starts.
         position: u64,
     },
     /// A `decimals` attribute was neither `INF` nor an integer.

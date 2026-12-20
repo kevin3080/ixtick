@@ -155,6 +155,28 @@ impl<'i> XmlReader<'i> {
         Ok(None)
     }
 
+    /// Every attribute of an element except namespace declarations, as written in the
+    /// input, with values normalized as XML 1.0 requires.
+    pub(crate) fn attributes_as_written(
+        &self,
+        start: &BytesStart<'_>,
+    ) -> Result<Vec<(String, String)>> {
+        let mut attributes = Vec::new();
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|error| self.xml_error(&error.into()))?;
+            let key = attribute.key.as_ref();
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                continue;
+            }
+            let value = attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|error| self.xml_error(&error))?;
+            self.limits.check(Limit::AttributeBytes, value.len())?;
+            attributes.push((key.to_owned(), value.into_owned()));
+        }
+        Ok(attributes)
+    }
+
     /// The value of an attribute whose type collapses whitespace, such as `xs:ID`,
     /// `xs:IDREF` or `xs:NCName`, with leading and trailing whitespace removed.
     pub(crate) fn token_attribute(
