@@ -31,6 +31,8 @@ pub(crate) const PRECISION: Name = unqualified("precision");
 pub(crate) const FORMAT: Name = unqualified("format");
 pub(crate) const SCALE: Name = unqualified("scale");
 pub(crate) const SIGN: Name = unqualified("sign");
+pub(crate) const ESCAPE: Name = unqualified("escape");
+pub(crate) const CONTINUED_AT: Name = unqualified("continuedAt");
 
 pub(crate) mod xbrli {
     use super::{Name, XBRLI};
@@ -105,6 +107,10 @@ pub(crate) mod ix {
     pub(crate) const REFERENCES: Name = name("references");
     pub(crate) const RESOURCES: Name = name("resources");
     pub(crate) const NON_FRACTION: Name = name("nonFraction");
+    pub(crate) const NON_NUMERIC: Name = name("nonNumeric");
+    pub(crate) const CONTINUATION: Name = name("continuation");
+    pub(crate) const EXCLUDE: Name = name("exclude");
+    pub(crate) const FOOTNOTE: Name = name("footnote");
     pub(crate) const FRACTION: Name = name("fraction");
     pub(crate) const TUPLE: Name = name("tuple");
 }

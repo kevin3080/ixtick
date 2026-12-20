@@ -20,7 +20,7 @@ const ELEMENT: &str = "ix:nonFraction";
 /// What a nested `ix:nonFraction` shares with the element around it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Displayed {
-    text: String,
+    pub(super) text: String,
     format: Option<QName>,
     scale: i32,
     unit_ref: String,
@@ -71,8 +71,24 @@ impl ReportBuilder<'_> {
             });
         }
 
-        let index = self.report.facts.len();
-        let content = self.read_content(reader, hidden, position)?;
+        let index = self.begin_fact(
+            reader,
+            Fact {
+                id,
+                concept,
+                context_ref,
+                unit_ref: Some(unit_ref.clone()),
+                value: FactValue::Nil,
+                decimals,
+                inline: Some(InlineSource {
+                    format: format.clone(),
+                    scale,
+                    hidden,
+                }),
+            },
+            position,
+        )?;
+        let content = self.read_numeric_content(reader, hidden, position)?;
         let displayed = Displayed {
             text: String::new(),
             format,
@@ -81,7 +97,7 @@ impl ReportBuilder<'_> {
             nil,
         };
         let text = match content {
-            Content::Text(text)
+            NumericContent::Text(text)
                 if !nil && text.trim_matches([' ', '\t', '\n', '\r']).is_empty() =>
             {
                 return Err(invalid_content(
@@ -89,15 +105,13 @@ impl ReportBuilder<'_> {
                     position,
                 ));
             }
-            Content::Text(text) => text,
-            Content::Nested(nested) => {
+            NumericContent::Text(text) => text,
+            NumericContent::Nested(nested) => {
                 displayed.check_nested(&nested, position)?;
                 nested.text
             }
         };
-        let value = if nil {
-            FactValue::Nil
-        } else {
+        if !nil {
             let presentation = Presentation {
                 format: displayed.format.as_ref(),
                 scale: displayed.scale,
@@ -106,33 +120,21 @@ impl ReportBuilder<'_> {
             let number = presentation
                 .value(&text, self.transforms)
                 .map_err(|error| number_error(error, displayed.scale, position))?;
-            FactValue::Numeric(number)
-        };
-        let fact = Fact {
-            id,
-            concept,
-            context_ref,
-            unit_ref: Some(displayed.unit_ref.clone()),
-            value,
-            decimals,
-            inline: Some(InlineSource {
-                format: displayed.format.clone(),
-                scale,
-                hidden,
-            }),
-        };
-        self.add_fact(reader, index, fact, position)?;
+            if let Some(fact) = self.report.facts.get_mut(index) {
+                fact.value = FactValue::Numeric(number);
+            }
+        }
         Ok(Displayed { text, ..displayed })
     }
 
     /// Reads the content of an `ix:nonFraction`: either text, or exactly one nested
     /// `ix:nonFraction` with nothing else around it, not even whitespace.
-    fn read_content(
+    fn read_numeric_content(
         &mut self,
         reader: &mut XmlReader<'_>,
         hidden: bool,
         position: u64,
-    ) -> Result<Content> {
+    ) -> Result<NumericContent> {
         let depth = reader.depth();
         let mut text = String::new();
         let mut nested = None;
@@ -158,13 +160,13 @@ impl ReportBuilder<'_> {
                 "text is not allowed around a nested ix:nonFraction",
                 position,
             )),
-            Some(nested) => Ok(Content::Nested(nested)),
-            None => Ok(Content::Text(text)),
+            Some(nested) => Ok(NumericContent::Nested(nested)),
+            None => Ok(NumericContent::Text(text)),
         }
     }
 }
 
-enum Content {
+enum NumericContent {
     Text(String),
     Nested(Displayed),
 }

@@ -1,6 +1,9 @@
 //! Reader for Inline XBRL 1.1 documents.
 
+mod content;
+mod continuation;
 mod non_fraction;
+mod non_numeric;
 mod number;
 
 use std::collections::HashSet;
@@ -90,7 +93,7 @@ impl Reader {
     /// XBRL or XBRL rules, uses a format the registry does not know, or exceeds a limit.
     pub fn read(&self, input: &[u8]) -> Result<Report> {
         let mut reader = XmlReader::new(input, self.limits)?;
-        let mut builder = ReportBuilder::new(&self.transforms);
+        let mut builder = ReportBuilder::new(&self.transforms, self.limits);
         builder.read_body(&mut reader, false)?;
         builder.finish()
     }
@@ -98,22 +101,34 @@ impl Reader {
 
 struct ReportBuilder<'t> {
     transforms: &'t TransformRegistry,
+    limits: Limits,
     report: Report,
     context_ids: HashSet<String>,
     unit_ids: HashSet<String>,
-    fact_ids: HashSet<String>,
+    element_ids: HashSet<String>,
     fact_positions: Vec<u64>,
+    text_facts: Vec<non_numeric::TextFact>,
+    continuations: Vec<non_numeric::Continuation>,
+    footnotes: Vec<non_numeric::Chain>,
+    holder_ancestors: Vec<Vec<usize>>,
+    open_holders: Vec<usize>,
 }
 
 impl<'t> ReportBuilder<'t> {
-    fn new(transforms: &'t TransformRegistry) -> Self {
+    fn new(transforms: &'t TransformRegistry, limits: Limits) -> Self {
         Self {
             transforms,
+            limits,
             report: Report::default(),
             context_ids: HashSet::new(),
             unit_ids: HashSet::new(),
-            fact_ids: HashSet::new(),
+            element_ids: HashSet::new(),
             fact_positions: Vec::new(),
+            text_facts: Vec::new(),
+            continuations: Vec::new(),
+            footnotes: Vec::new(),
+            holder_ancestors: Vec::new(),
+            open_holders: Vec::new(),
         }
     }
 
@@ -142,6 +157,18 @@ impl<'t> ReportBuilder<'t> {
             self.read_header(reader)
         } else if reader.is(start, ix::NON_FRACTION) {
             self.read_non_fraction(reader, start, hidden).map(drop)
+        } else if reader.is(start, ix::NON_NUMERIC) {
+            self.read_non_numeric(reader, start, hidden).map(drop)
+        } else if reader.is(start, ix::CONTINUATION) {
+            self.read_continuation(reader, start, hidden).map(drop)
+        } else if reader.is(start, ix::FOOTNOTE) {
+            self.read_footnote(reader, start, hidden).map(drop)
+        } else if reader.is(start, ix::EXCLUDE) {
+            Err(Error::InvalidContent {
+                element: "ix:exclude",
+                reason: "it must be inside ix:nonNumeric, ix:continuation or ix:footnote",
+                position: reader.position(),
+            })
         } else if reader.is(start, ix::FRACTION) {
             self.skip_unsupported(reader, start)
         } else if reader.is(start, ix::TUPLE) {
@@ -210,29 +237,30 @@ impl<'t> ReportBuilder<'t> {
         reader.skip()
     }
 
-    /// Inserts a fact at `index`, which keeps document order when a nested fact was
-    /// added before the fact around it.
-    fn add_fact(
-        &mut self,
-        reader: &XmlReader<'_>,
-        index: usize,
-        fact: Fact,
-        position: u64,
-    ) -> Result<()> {
+    /// Adds a fact whose value is set once its content is read, which keeps facts in
+    /// the order their start tags appear, nested facts after the fact around them.
+    fn begin_fact(&mut self, reader: &XmlReader<'_>, fact: Fact, position: u64) -> Result<usize> {
         if let Some(id) = &fact.id {
-            register(reader, &mut self.fact_ids, id, Limit::Facts)?;
+            self.register_element_id(reader, id)?;
         }
         reader
             .limits()
             .check(Limit::Facts, self.report.facts.len() + 1)?;
-        self.report.facts.insert(index, fact);
-        self.fact_positions.insert(index, position);
-        Ok(())
+        self.report.facts.push(fact);
+        self.fact_positions.push(position);
+        Ok(self.report.facts.len() - 1)
     }
 
-    /// Checks that every fact refers to a context and unit of the report, which may be
-    /// declared after the facts that use them.
-    fn finish(self) -> Result<Report> {
+    /// Registers the identifier of a fact, continuation or footnote, which must be
+    /// unique among them.
+    fn register_element_id(&mut self, reader: &XmlReader<'_>, id: &str) -> Result<()> {
+        register(reader, &mut self.element_ids, id, Limit::Facts)
+    }
+
+    /// Resolves continuation chains and checks that every fact refers to a context and
+    /// unit of the report, all of which may come after the facts that use them.
+    fn finish(mut self) -> Result<Report> {
+        self.resolve_text_facts()?;
         for (fact, &position) in self.report.facts.iter().zip(&self.fact_positions) {
             if !self.context_ids.contains(&fact.context_ref) {
                 return Err(Error::UnknownContext {
@@ -289,7 +317,8 @@ mod tests {
                 xmlns:xbrli="http://www.xbrl.org/2003/instance"
                 xmlns:link="http://www.xbrl.org/2003/linkbase"
                 xmlns:xlink="http://www.w3.org/1999/xlink"
-                xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+                xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+                xmlns:dei="http://xbrl.sec.gov/dei/2025">
             <head><title>10-K</title></head>
             <body><div style="display:none">{header}</div><p>Body &#160;text</p></body>
             </html>"#
@@ -318,7 +347,8 @@ mod tests {
         assert_eq!(report.contexts.len(), 1);
         assert!(report.context("c-1").is_some());
         assert!(report.unit("usd").is_some());
-        assert_eq!(report.facts, []);
+        assert_eq!(report.facts.len(), 1);
+        assert_eq!(report.facts.first().unwrap().value.as_text(), Some("x"));
         assert_eq!(report.warnings, []);
     }
 
