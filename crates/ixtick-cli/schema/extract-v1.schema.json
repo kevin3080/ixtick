@@ -142,9 +142,20 @@
       "required": ["type", "message"],
       "additionalProperties": false,
       "properties": {
-        "type": { "enum": ["unsupported_element", "unsupported_attribute", "other"] },
+        "type": {
+          "enum": ["unsupported_element", "unsupported_attribute", "other_target", "other"]
+        },
         "element": { "type": "string" },
         "attribute": { "type": "string" },
+        "target": {
+          "type": "string",
+          "description": "For other_target: the target document whose facts were left out; absent for the default one."
+        },
+        "facts": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "For other_target: how many facts were left out."
+        },
         "message": { "type": "string" }
       }
     }

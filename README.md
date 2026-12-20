@@ -86,6 +86,10 @@ statement of equity above both report the same equity total.
 
 The same filters are available in the library as `ixtick_core::query::FactFilter`.
 
+A document can address some facts to other target documents with the `target`
+attribute. Each target document is a report of its own: the command reads the default
+one, warns about the facts it leaves out, and reads another with `--target NAME`.
+
 The command exits with 1 and an error on standard error when the document is invalid,
 and with 2 when the options are, for example a `--concept` prefix the document does not
 use.
