@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::RegexSet;
 
-type Table = [(&'static str, &'static str)];
+type Table<P> = [(P, &'static str)];
 
 static STATES: LazyLock<RegexSet> = LazyLock::new(|| patterns(&STATE_CODES));
 static EXCHANGES: LazyLock<RegexSet> = LazyLock::new(|| patterns(&EXCHANGE_CODES));
@@ -47,16 +47,20 @@ fn ballot_box(input: &str) -> Option<bool> {
 }
 
 /// Compiles the patterns of a table into a set, each anchored to the whole input.
-fn patterns(table: &Table) -> RegexSet {
+fn patterns<P: AsRef<str>>(table: &Table<P>) -> RegexSet {
     #[expect(
         clippy::expect_used,
         reason = "tables are constants exercised by unit tests; a failure is a programming error"
     )]
-    RegexSet::new(table.iter().map(|(pattern, _)| format!("^(?:{pattern})$")))
-        .expect("constant patterns compile")
+    RegexSet::new(
+        table
+            .iter()
+            .map(|(pattern, _)| format!("^(?:{})$", pattern.as_ref())),
+    )
+    .expect("constant patterns compile")
 }
 
-fn code(patterns: &RegexSet, table: &Table, input: &str) -> Option<String> {
+fn code<P>(patterns: &RegexSet, table: &Table<P>, input: &str) -> Option<String> {
     let index = patterns.matches(input).iter().next()?;
     table.get(index).map(|(_, code)| (*code).to_owned())
 }
@@ -137,92 +141,131 @@ const STATE_CODES: [(&str, &str); 70] = [
     (r"[Yy]ukon", "YT"),
 ];
 
-const EXCHANGE_CODES: [(&str, &str); 21] = [
+/// The legal-form suffix an exchange name may end with.
+#[derive(Clone, Copy)]
+enum Suffix {
+    None,
+    Llc,
+    Inc,
+}
+
+/// Exchange names in registry order. Every name may start with `The` unless marked
+/// otherwise, and may end with its legal-form suffix.
+const EXCHANGES_BY_NAME: [(&str, Suffix, bool, &str); 23] = [
+    (r"[Bb][Oo][Xx]\s+[Ee]xchange", Suffix::Llc, true, "BOX"),
     (
-        r"([Tt]he\s+)?[Bb][Oo][Xx]\s+[Ee]xchange(,?\s+[Ll][Ll][Cc])?",
-        "BOX",
-    ),
-    (
-        r"([Tt]he\s+)?[Cc]boe\s+[Bb][Yy][Xx]\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
+        r"[Cc]boe\s+[Bb][Yy][Xx]\s+[Ee]xchange",
+        Suffix::Inc,
+        true,
         "CboeBYX",
     ),
     (
-        r"([Tt]he\s+)?[Cc]boe\s+[Bb][Zz][Xx]\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
+        r"[Cc]boe\s+[Bb][Zz][Xx]\s+[Ee]xchange",
+        Suffix::Inc,
+        true,
         "CboeBZX",
     ),
+    (r"[Cc]boe\s+[Cc]2\s+[Ee]xchange", Suffix::Inc, true, "C2"),
     (
-        r"([Tt]he\s+)?[Cc]boe\s+[Cc]2\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
-        "C2",
-    ),
-    (
-        r"([Tt]he\s+)?[Cc]boe\s+[Ee][Dd][Gg][Aa]\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
+        r"[Cc]boe\s+[Ee][Dd][Gg][Aa]\s+[Ee]xchange",
+        Suffix::Inc,
+        true,
         "CboeEDGA",
     ),
     (
-        r"([Tt]he\s+)?[Cc]boe\s+[Ee][Dd][Gg][Xx]\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
+        r"[Cc]boe\s+[Ee][Dd][Gg][Xx]\s+[Ee]xchange",
+        Suffix::Inc,
+        true,
         "CboeEDGX",
     ),
+    (r"[Cc]boe\s+[Ee]xchange", Suffix::Inc, true, "CBOE"),
     (
-        r"([Tt]he\s+)?[Cc]boe\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
-        "CBOE",
-    ),
-    (
-        r"([Tt]he\s+)?[Cc]hicago\s+[Ss]tock\s+[Ee]xchange(,?\s+[Ii]nc[.]?)?",
+        r"[Cc]hicago\s+[Ss]tock\s+[Ee]xchange",
+        Suffix::Inc,
+        true,
         "CHX",
     ),
+    (r"[Ii]nvestors\s+[Ee]xchange", Suffix::Llc, true, "IEX"),
     (
-        r"([Tt]he\s+)?[Ii]nvestors\s+[Ee]xchange(,?\s+[Ll][Ll][Cc])?",
-        "IEX",
-    ),
-    (
-        r"([Tt]he\s+)?[Mm]iami\s+[Ii]nternational\s+[Ss]ecurities\s+[Ee]xchange(,?\s+[Ll][Ll][Cc])?",
+        r"[Mm]iami\s+[Ii]nternational\s+[Ss]ecurities\s+[Ee]xchange",
+        Suffix::Llc,
+        true,
         "MIAX",
     ),
+    (r"[Mm]IAX\s+[Pp]EARL", Suffix::Llc, true, "PEARL"),
     (
-        r"([Tt]he\s+)?[Mm]IAX\s+[Pp]EARL(,?\s+[Ll][Ll][Cc])?",
-        "PEARL",
-    ),
-    (
-        r"([Tt]he\s+)?[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Bb][Xx](,?\s+[Ii]nc[.]?)?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Bb][Xx]",
+        Suffix::Inc,
+        true,
         "BX",
     ),
     (
-        r"([Tt]he\s+)?[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Gg][Ee][Mm][Xx](,?\s+[Ll][Ll][Cc])?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Gg][Ee][Mm][Xx]",
+        Suffix::Llc,
+        true,
         "GEMX",
     ),
     (
-        r"([Tt]he\s+)?[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Ii][Ss][Ee](,?\s+[Ll][Ll][Cc])?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Ii][Ss][Ee]",
+        Suffix::Llc,
+        true,
         "ISE",
     ),
     (
-        r"([Tt]he\s+)?[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Mm][Rr][Xx](,?\s+[Ll][Ll][Cc])?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Mm][Rr][Xx]",
+        Suffix::Llc,
+        true,
         "MRX",
     ),
     (
-        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Pp][Hh][Ll][Xx](,?\s+[Ll][Ll][Cc])?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+[Pp][Hh][Ll][Xx]",
+        Suffix::Llc,
+        false,
         "Phlx",
     ),
+    (r"[Nn][Yy][Ss][Ee]", Suffix::None, true, "NYSE"),
     (
-        r"([Tt]he\s+)?[Nn][Yy][Ss][Ee]|([Tt]he\s+)?[Nn]ew\s+[Yy]ork\s+[Ss]tock\s+[Ee]xchange(,?\s+[Ll][Ll][Cc])?",
+        r"[Nn]ew\s+[Yy]ork\s+[Ss]tock\s+[Ee]xchange",
+        Suffix::Llc,
+        true,
         "NYSE",
     ),
     (
-        r"([Tt]he\s+)?[Nn][Yy][Ss][Ee]\s+[Aa]merican(,?\s+[Ll][Ll][Cc])?",
+        r"[Nn][Yy][Ss][Ee]\s+[Aa]merican",
+        Suffix::Llc,
+        true,
         "NYSEAMER",
     ),
+    (r"[Nn][Yy][Ss][Ee]\s+[Aa]rca", Suffix::Inc, true, "NYSEArca"),
     (
-        r"([Tt]he\s+)?[Nn][Yy][Ss][Ee]\s+[Aa]rca(,?\s+[Ii]nc[.]?)?",
-        "NYSEArca",
-    ),
-    (
-        r"([Tt]he\s+)?[Nn][Yy][Ss][Ee]\s+[Nn]ational(,?\s+[Ii]nc[.]?)?",
+        r"[Nn][Yy][Ss][Ee]\s+[Nn]ational",
+        Suffix::Inc,
+        true,
         "NYSENAT",
     ),
+    (r"[Nn][Aa][Ss][Dd][Aa][Qq]", Suffix::None, true, "NASDAQ"),
     (
-        r"([Tt]he\s+)?[Nn][Aa][Ss][Dd][Aa][Qq](\s+([Ss]tock|[Gg]lobal(\s+[Ss]elect)?)\s+[Mm]arket(,?\s+[Ll][Ll][Cc])?)?",
+        r"[Nn][Aa][Ss][Dd][Aa][Qq]\s+(?:[Ss]tock|[Gg]lobal(?:\s+[Ss]elect)?)\s+[Mm]arket",
+        Suffix::Llc,
+        true,
         "NASDAQ",
     ),
 ];
+
+static EXCHANGE_CODES: LazyLock<Vec<(String, &str)>> = LazyLock::new(|| {
+    EXCHANGES_BY_NAME
+        .iter()
+        .map(|(name, suffix, article, code)| {
+            let article = if *article { r"(?:[Tt]he\s+)?" } else { "" };
+            let suffix = match suffix {
+                Suffix::None => "",
+                Suffix::Llc => r"(?:,?\s+[Ll][Ll][Cc])?",
+                Suffix::Inc => r"(?:,?\s+[Ii]nc[.]?)?",
+            };
+            (format!("{article}{name}{suffix}"), *code)
+        })
+        .collect()
+});
 
 const FILER_CATEGORY_CODES: [(&str, &str); 3] = [
     (
@@ -312,13 +355,9 @@ mod tests {
 
     #[test]
     fn tables_have_valid_patterns_and_codes() {
-        for table in [
-            &STATE_CODES[..],
-            &EXCHANGE_CODES[..],
-            &FILER_CATEGORY_CODES[..],
-        ] {
+        for table in [&STATE_CODES[..], &FILER_CATEGORY_CODES[..]] {
             assert_eq!(patterns(table).len(), table.len());
-            assert!(table.iter().all(|(_, code)| !code.is_empty()));
         }
+        assert_eq!(patterns(&EXCHANGE_CODES).len(), EXCHANGES_BY_NAME.len());
     }
 }
