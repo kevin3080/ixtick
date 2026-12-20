@@ -48,8 +48,12 @@ pub(super) fn month_day(input: &str) -> Option<String> {
 
 /// `date-day-month-year`: `xs:date` such as `31.12.2025`; Devanagari digits allowed.
 pub(super) fn day_month_year(input: &str) -> Option<String> {
-    let input = devanagari_digits(input);
-    let parts = DAY_MONTH_YEAR.captures(&input)?;
+    day_month_year_ascii(&devanagari_digits(input))
+}
+
+/// `datedaymonthyear` of the 2015 registry: as [`day_month_year`], ASCII digits only.
+pub(super) fn day_month_year_ascii(input: &str) -> Option<String> {
+    let parts = DAY_MONTH_YEAR.captures(input)?;
     numeric_date(&parts, 3, 2, 1)
 }
 
@@ -61,8 +65,12 @@ pub(super) fn month_day_year(input: &str) -> Option<String> {
 
 /// `date-month-year`: `xs:gYearMonth` such as `12/2025`; Devanagari digits allowed.
 pub(super) fn month_year(input: &str) -> Option<String> {
-    let input = devanagari_digits(input);
-    let parts = MONTH_YEAR.captures(&input)?;
+    month_year_ascii(&devanagari_digits(input))
+}
+
+/// `datemonthyear` of the 2015 registry: as [`month_year`], ASCII digits only.
+pub(super) fn month_year_ascii(input: &str) -> Option<String> {
+    let parts = MONTH_YEAR.captures(input)?;
     xs_g_year_month(year(group(&parts, 2))?, number(group(&parts, 1))?)
 }
 
@@ -155,6 +163,20 @@ mod tests {
         for input in invalid {
             assert_eq!(transform(input), None, "{input}");
         }
+    }
+
+    #[test]
+    fn ascii_dates_reject_devanagari_digits() {
+        check(
+            day_month_year_ascii,
+            &[("31.12.2025", "2025-12-31"), ("1/2/9", "2009-02-01")],
+            &["३१-१२-२०२५", "30.02.09"],
+        );
+        check(
+            month_year_ascii,
+            &[("12/2025", "2025-12"), ("1 09", "2009-01")],
+            &["१२/२०२५", "13 2008"],
+        );
     }
 
     #[test]
