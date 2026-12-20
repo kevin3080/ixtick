@@ -54,28 +54,26 @@ Measured on 2026-12-20 with Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz, 8 logical 
 
 ### Time
 
-In each pair, the left bar is Arelle and the right bar is ixtick. Lower is better.
+Lower is better.
 
 ```mermaid
 xychart-beta
-    title "Seconds to extract every fact: Arelle (left) vs ixtick (right)"
-    x-axis ["AAPL", "JPM", "EBF", "RIVN"]
-    y-axis "seconds" 0 --> 10.16
-    bar [2.64, 9.23, 3.09, 3.70]
-    bar [0.04, 0.29, 0.07, 0.06]
+    title "Seconds to extract every fact"
+    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
+    y-axis "seconds" 0 --> 10.15
+    bar [2.64, 0.04, 9.23, 0.29, 3.09, 0.07, 3.70, 0.06]
 ```
 
 ### Memory
 
-In each pair, the left bar is Arelle and the right bar is ixtick. Lower is better.
+Lower is better.
 
 ```mermaid
 xychart-beta
-    title "Peak memory in MiB: Arelle (left) vs ixtick (right)"
-    x-axis ["AAPL", "JPM", "EBF", "RIVN"]
+    title "Peak memory in MiB"
+    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
     y-axis "MiB" 0 --> 470.66
-    bar [186.06, 427.87, 206.89, 197.25]
-    bar [12.26, 52.62, 17.57, 12.77]
+    bar [186.06, 12.26, 427.87, 52.62, 206.89, 17.57, 197.25, 12.77]
 ```
 
 ### Speedup
@@ -84,7 +82,7 @@ xychart-beta
 xychart-beta
     title "How many times faster ixtick is than Arelle"
     x-axis ["AAPL", "JPM", "EBF", "RIVN"]
-    y-axis "times faster" 0 --> 69.78
+    y-axis "times faster" 0 --> 69.77
     bar [61.20, 32.09, 46.79, 63.43]
 ```
 
