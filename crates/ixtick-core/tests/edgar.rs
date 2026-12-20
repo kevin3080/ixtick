@@ -12,10 +12,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use ixtick_core::{Context, Dimension, Fact, FactValue, Period, QName, Report, Unit};
+use regex::Regex;
 use serde_json::{Map, Value, json};
+
+static EMPTY_ELEMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<([A-Za-z][\w:.-]*)([^<>]*?)/>").unwrap());
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -180,10 +185,12 @@ fn missing(left: &[String], right: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The text facts of a report as comparable lines, sorted, duplicates kept. The SEC
-/// normalizes whitespace by each concept's type, which needs the taxonomy, so values
-/// are compared with it trimmed.
-fn text_facts(report: &Report, trim: bool) -> Vec<String> {
+/// The text facts of a report as comparable lines, sorted, duplicates kept. With
+/// `like_sec`, values are written as the SEC's instances can differ without changing
+/// their meaning: trimmed, since the SEC normalizes whitespace by each concept's type,
+/// which needs the taxonomy, and with empty elements written as `<td></td>`, since
+/// older SEC instances write them `<td/>`.
+fn text_facts(report: &Report, like_sec: bool) -> Vec<String> {
     let mut lines: Vec<String> = report
         .facts
         .iter()
@@ -194,14 +201,19 @@ fn text_facts(report: &Report, trim: bool) -> Vec<String> {
                 FactValue::Text(text) => text.as_str(),
                 FactValue::Numeric(number) => panic!("text fact with numeric value {number}"),
             };
-            text_line(&canonical(&fact.concept), &fact.context_ref, value, trim)
+            text_line(
+                &canonical(&fact.concept),
+                &fact.context_ref,
+                value,
+                like_sec,
+            )
         })
         .collect();
     lines.sort();
     lines
 }
 
-fn reference_text_facts(reference: &Map<String, Value>, trim: bool) -> Vec<String> {
+fn reference_text_facts(reference: &Map<String, Value>, like_sec: bool) -> Vec<String> {
     let mut lines: Vec<String> = reference["facts"]
         .as_array()
         .unwrap()
@@ -217,7 +229,7 @@ fn reference_text_facts(reference: &Map<String, Value>, trim: bool) -> Vec<Strin
                 fact["concept"].as_str().unwrap(),
                 fact["context_ref"].as_str().unwrap(),
                 value,
-                trim,
+                like_sec,
             )
         })
         .collect();
@@ -225,8 +237,12 @@ fn reference_text_facts(reference: &Map<String, Value>, trim: bool) -> Vec<Strin
     lines
 }
 
-fn text_line(concept: &str, context_ref: &str, value: &str, trim: bool) -> String {
-    let value = if trim { value.trim() } else { value };
+fn text_line(concept: &str, context_ref: &str, value: &str, like_sec: bool) -> String {
+    let value = if like_sec {
+        EMPTY_ELEMENT.replace_all(value.trim(), "<$1$2></$1>")
+    } else {
+        value.into()
+    };
     format!("{concept} {context_ref} {value}")
 }
 
