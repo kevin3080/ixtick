@@ -13,7 +13,7 @@ use crate::{
 
 /// Reads an `xbrli:context` whose start tag was just read.
 pub(crate) fn read_context(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<Context> {
-    let id = reader.required_attribute(start, "xbrli:context", names::ID)?;
+    let id = reader.required_token(start, "xbrli:context", names::ID)?;
     let mut entity = None;
     let mut period = None;
     let mut scenario = Vec::new();

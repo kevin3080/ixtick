@@ -12,7 +12,7 @@ use crate::{
 
 /// Reads an `xbrli:unit` whose start tag was just read.
 pub(crate) fn read_unit(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<Unit> {
-    let id = reader.required_attribute(start, "xbrli:unit", names::ID)?;
+    let id = reader.required_token(start, "xbrli:unit", names::ID)?;
     let mut numerators = Vec::new();
     let mut denominators = Vec::new();
     let mut divided = false;

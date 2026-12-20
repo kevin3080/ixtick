@@ -18,10 +18,19 @@ pub(crate) const XBRLDI: &str = "http://xbrl.org/2006/xbrldi";
 pub(crate) const LINK: &str = "http://www.xbrl.org/2003/linkbase";
 pub(crate) const XLINK: &str = "http://www.w3.org/1999/xlink";
 pub(crate) const IX: &str = "http://www.xbrl.org/2013/inlineXBRL";
+pub(crate) const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 pub(crate) const ID: Name = unqualified("id");
 pub(crate) const SCHEME: Name = unqualified("scheme");
 pub(crate) const DIMENSION: Name = unqualified("dimension");
+pub(crate) const NAME: Name = unqualified("name");
+pub(crate) const CONTEXT_REF: Name = unqualified("contextRef");
+pub(crate) const UNIT_REF: Name = unqualified("unitRef");
+pub(crate) const DECIMALS: Name = unqualified("decimals");
+pub(crate) const PRECISION: Name = unqualified("precision");
+pub(crate) const FORMAT: Name = unqualified("format");
+pub(crate) const SCALE: Name = unqualified("scale");
+pub(crate) const SIGN: Name = unqualified("sign");
 
 pub(crate) mod xbrli {
     use super::{Name, XBRLI};
@@ -95,4 +104,16 @@ pub(crate) mod ix {
     pub(crate) const HIDDEN: Name = name("hidden");
     pub(crate) const REFERENCES: Name = name("references");
     pub(crate) const RESOURCES: Name = name("resources");
+    pub(crate) const NON_FRACTION: Name = name("nonFraction");
+    pub(crate) const FRACTION: Name = name("fraction");
+    pub(crate) const TUPLE: Name = name("tuple");
+}
+
+pub(crate) mod xsi {
+    use super::{Name, XSI};
+
+    pub(crate) const NIL: Name = Name {
+        namespace: XSI,
+        local_name: "nil",
+    };
 }

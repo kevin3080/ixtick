@@ -1,6 +1,6 @@
 //! Errors returned by `ixtick-core`.
 
-use crate::limits::Limit;
+use crate::{limits::Limit, transform::TransformError};
 
 /// Result type used throughout `ixtick-core`.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -63,7 +63,7 @@ pub enum Error {
         position: u64,
     },
 
-    /// Two contexts or two units share an identifier.
+    /// Two contexts, two units or two facts share an identifier.
     #[error("duplicate identifier `{id}` at byte {position}")]
     DuplicateId {
         /// The repeated identifier.
@@ -99,6 +99,96 @@ pub enum Error {
         position: u64,
     },
 
+    /// An attribute has a value its element does not allow.
+    #[error("invalid value `{value}` for attribute `{attribute}` on {element} at byte {position}")]
+    InvalidAttribute {
+        /// The element carrying the attribute.
+        element: &'static str,
+        /// The attribute's local name.
+        attribute: &'static str,
+        /// The value as written in the input.
+        value: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// An element carries two attributes that exclude each other, such as `decimals`
+    /// and `precision`, or `decimals` on a nil fact.
+    #[error(
+        "attributes `{first}` and `{second}` exclude each other on {element} at byte {position}"
+    )]
+    ConflictingAttributes {
+        /// The element carrying the attributes.
+        element: &'static str,
+        /// The first attribute's local name.
+        first: &'static str,
+        /// The second attribute's local name.
+        second: &'static str,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// The content of a fact breaks the Inline XBRL rules, for example a numeric fact
+    /// that is empty or mixes text with a nested fact.
+    #[error("invalid content in {element} at byte {position}: {reason}")]
+    InvalidContent {
+        /// The element with the invalid content.
+        element: &'static str,
+        /// What is wrong.
+        reason: &'static str,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// A nested numeric fact does not match the fact around it in an attribute that
+    /// must be the same, such as `format` or `scale`.
+    #[error("nested ix:nonFraction differs in `{attribute}` from its parent at byte {position}")]
+    NestedMismatch {
+        /// The attribute's local name.
+        attribute: &'static str,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// The displayed value of a fact could not be transformed by its `format`.
+    #[error("{source} at byte {position}")]
+    Transform {
+        /// Why the transformation failed.
+        source: TransformError,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// The value of a numeric fact is not a decimal number; without a `format`, it must
+    /// also be non-negative, since the sign is given by the `sign` attribute.
+    #[error("invalid number `{value}` at byte {position}")]
+    InvalidNumber {
+        /// The value after any transformation.
+        value: String,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// A number cannot be represented exactly once its `scale` is applied.
+    #[error("number `{value}` with scale {scale} cannot be represented exactly at byte {position}")]
+    NumberOutOfRange {
+        /// The value before scaling.
+        value: String,
+        /// The power of ten it was to be multiplied by.
+        scale: i32,
+        /// Byte offset in the input.
+        position: u64,
+    },
+    /// A fact refers to a context that the report does not define.
+    #[error("unknown context `{id}` at byte {position}")]
+    UnknownContext {
+        /// The referenced identifier.
+        id: String,
+        /// Byte offset of the fact in the input.
+        position: u64,
+    },
+    /// A fact refers to a unit that the report does not define.
+    #[error("unknown unit `{id}` at byte {position}")]
+    UnknownUnit {
+        /// The referenced identifier.
+        id: String,
+        /// Byte offset of the fact in the input.
+        position: u64,
+    },
     /// A `decimals` attribute was neither `INF` nor an integer.
     #[error("invalid decimals value `{value}`: expected `INF` or an integer")]
     InvalidDecimals {

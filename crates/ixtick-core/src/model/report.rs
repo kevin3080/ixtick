@@ -52,6 +52,13 @@ pub enum Warning {
         /// The skipped element.
         element: QName,
     },
+    /// An attribute that is valid XBRL but not supported yet was ignored.
+    UnsupportedAttribute {
+        /// The element carrying the attribute.
+        element: QName,
+        /// The ignored attribute's local name.
+        attribute: String,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -59,6 +66,12 @@ impl fmt::Display for Warning {
         match self {
             Self::UnsupportedElement { element } => {
                 write!(f, "unsupported element {element} was skipped")
+            }
+            Self::UnsupportedAttribute { element, attribute } => {
+                write!(
+                    f,
+                    "unsupported attribute `{attribute}` on {element} was ignored"
+                )
             }
         }
     }
@@ -110,6 +123,20 @@ mod tests {
         assert_eq!(
             warning.to_string(),
             "unsupported element ix:tuple was skipped"
+        );
+    }
+
+    #[test]
+    fn unsupported_attribute_warning_names_element_and_attribute() {
+        let element =
+            QName::new("http://www.xbrl.org/2013/inlineXBRL", "nonFraction").with_prefix("ix");
+        let warning = Warning::UnsupportedAttribute {
+            element,
+            attribute: "precision".to_owned(),
+        };
+        assert_eq!(
+            warning.to_string(),
+            "unsupported attribute `precision` on ix:nonFraction was ignored"
         );
     }
 }
