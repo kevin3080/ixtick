@@ -1,7 +1,11 @@
 //! Runs the SEC transformation test cases shipped with the EDGAR plugin for Arelle.
 //! See `scripts/README.md` to install the plugin; without it the test is skipped.
 #![cfg(feature = "sec")]
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test fails loudly on purpose"
+)]
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -13,7 +17,10 @@ use ixtick_core::{
     },
     transform::{TransformError, TransformRegistry},
 };
-use quick_xml::{Reader, XmlVersion, events::Event};
+use quick_xml::{
+    Reader, XmlVersion,
+    events::{BytesStart, Event},
+};
 
 const TESTS: &str = "../../scripts/.vendor/EDGAR/transform/conf/tests.xml";
 
@@ -31,17 +38,7 @@ fn variations(xml: &str) -> Vec<Variation> {
     loop {
         match reader.read_event().unwrap() {
             Event::Start(element) | Event::Empty(element) => {
-                let attribute = |name: &str| {
-                    element
-                        .try_get_attribute(name)
-                        .unwrap()
-                        .map_or_else(String::new, |value| {
-                            value
-                                .normalized_value(XmlVersion::Implicit1_0)
-                                .unwrap()
-                                .into_owned()
-                        })
-                };
+                let attribute = |name: &str| attribute(&element, name);
                 match element.local_name().as_ref() {
                     "transform" => transform = attribute("name"),
                     "variation" => variations.push(Variation {
@@ -57,6 +54,18 @@ fn variations(xml: &str) -> Vec<Variation> {
             _ => {}
         }
     }
+}
+
+fn attribute(element: &BytesStart<'_>, name: &str) -> String {
+    element
+        .try_get_attribute(name)
+        .unwrap()
+        .map_or_else(String::new, |value| {
+            value
+                .normalized_value(XmlVersion::Implicit1_0)
+                .unwrap()
+                .into_owned()
+        })
 }
 
 #[test]

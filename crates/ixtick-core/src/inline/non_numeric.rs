@@ -326,37 +326,54 @@ mod tests {
         assert_eq!(value(body), "one <b>two</b> three");
     }
 
+    fn continued_at(target: &str) -> String {
+        format!(
+            r#"<ix:nonNumeric id="f" name="dei:T" contextRef="c-1" continuedAt="{target}">a</ix:nonNumeric>"#
+        )
+    }
+
     #[test]
-    fn rejects_broken_continuation_chains() {
-        let fact = |continued_at: &str| {
-            format!(
-                r#"<ix:nonNumeric id="f" name="dei:T" contextRef="c-1" continuedAt="{continued_at}">a</ix:nonNumeric>"#
-            )
-        };
+    fn rejects_continuations_that_do_not_exist() {
         assert!(
-            matches!(read(&fact("none")), Err(Error::DanglingContinuation { id, .. }) if id == "none")
+            matches!(read(&continued_at("none")), Err(Error::DanglingContinuation { id, .. }) if id == "none")
         );
         assert!(matches!(
-            read(&fact("f")),
+            read(&continued_at("f")),
             Err(Error::DanglingContinuation { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_continuation_cycles() {
         let cycle = format!(
             r#"{}<ix:continuation id="a" continuedAt="b">1</ix:continuation><ix:continuation id="b" continuedAt="a">2</ix:continuation>"#,
-            fact("a")
+            continued_at("a")
         );
         assert!(matches!(read(&cycle), Err(Error::ContinuationReused { id, .. }) if id == "a"));
+    }
+
+    #[test]
+    fn rejects_unreferenced_continuations() {
         let orphan = r#"<ix:continuation id="o" continuedAt="o">x</ix:continuation>"#;
         assert!(
             matches!(read(orphan), Err(Error::UnreferencedContinuation { id, .. }) if id == "o")
         );
+    }
+
+    #[test]
+    fn rejects_continuations_nested_in_their_fact() {
         let nested = r#"<ix:nonNumeric name="dei:T" contextRef="c-1" continuedAt="n">a<ix:continuation id="n">b</ix:continuation></ix:nonNumeric>"#;
         assert!(matches!(
             read(nested),
             Err(Error::NestedContinuation { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_continuations_that_reuse_an_id() {
         let duplicate = format!(
             r#"{}<ix:continuation id="f">x</ix:continuation>"#,
-            fact("f")
+            continued_at("f")
         );
         assert!(matches!(read(&duplicate), Err(Error::DuplicateId { id, .. }) if id == "f"));
     }

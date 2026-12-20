@@ -72,11 +72,12 @@ mod tests {
         let mut reader = XmlReader::new(document.as_bytes(), Limits::default()).unwrap();
         let mut seen = 0;
         loop {
-            if let Event::Start(start) = reader.next().unwrap() {
-                seen += 1;
-                if seen == 2 {
-                    return read(&mut reader, &start);
-                }
+            let Event::Start(start) = reader.next().unwrap() else {
+                continue;
+            };
+            seen += 1;
+            if seen == 2 {
+                return read(&mut reader, &start);
             }
         }
     }

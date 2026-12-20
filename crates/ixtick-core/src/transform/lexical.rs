@@ -70,7 +70,7 @@ pub(crate) fn canonical_decimal(integer: &str, fraction: &str) -> Option<String>
 pub(crate) fn year(digits: &str) -> Option<i16> {
     let value: i16 = digits.parse().ok()?;
     match digits.len() {
-        1 | 2 => Some(2000 + value),
+        1 | 2 => value.checked_add(2000),
         4 if value > 0 => Some(value),
         _ => None,
     }
@@ -122,7 +122,7 @@ pub(crate) fn english_month(name: &str) -> Option<i8> {
     let index = ABBREVIATIONS
         .iter()
         .position(|candidate| *candidate == abbreviation)?;
-    i8::try_from(index + 1).ok()
+    i8::try_from(index).ok()?.checked_add(1)
 }
 
 #[cfg(test)]

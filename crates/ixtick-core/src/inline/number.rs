@@ -50,12 +50,11 @@ impl Presentation<'_> {
         };
         let number = parse(&lexical).ok_or_else(|| NumberError::Invalid(lexical.clone()))?;
         let scaled = scale(number, self.scale).ok_or(NumberError::OutOfRange(lexical))?;
-        let canonical = scaled.normalize();
-        Ok(if self.negative && !canonical.is_zero() {
-            -canonical
-        } else {
-            canonical
-        })
+        let mut canonical = scaled.normalize();
+        if self.negative && !canonical.is_zero() {
+            canonical.set_sign_negative(!canonical.is_sign_negative());
+        }
+        Ok(canonical)
     }
 }
 
@@ -79,12 +78,12 @@ fn parse(lexical: &str) -> Option<Decimal> {
 /// so the result is exact or absent, never rounded.
 fn scale(number: Decimal, scale: i32) -> Option<Decimal> {
     let mantissa = number.mantissa();
-    let places = i64::from(number.scale()) - i64::from(scale);
+    let places = i64::from(number.scale()).checked_sub(i64::from(scale))?;
     if places >= 0 {
         let places = u32::try_from(places).ok()?;
         Decimal::try_from_i128_with_scale(mantissa, places).ok()
     } else {
-        let factor = 10_i128.checked_pow(u32::try_from(-places).ok()?)?;
+        let factor = 10_i128.checked_pow(u32::try_from(places.unsigned_abs()).ok()?)?;
         Decimal::try_from_i128_with_scale(mantissa.checked_mul(factor)?, 0).ok()
     }
 }

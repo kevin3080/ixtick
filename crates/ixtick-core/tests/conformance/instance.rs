@@ -276,8 +276,7 @@ fn context(reader: &mut NsReader<&[u8]>) -> Context {
 }
 
 fn unit(reader: &mut NsReader<&[u8]>) -> String {
-    let mut numerators = Vec::new();
-    let mut denominators = Vec::new();
+    let mut measures = Vec::new();
     let mut in_denominator = false;
     let mut depth = 1;
     while depth > 0 {
@@ -288,13 +287,7 @@ fn unit(reader: &mut NsReader<&[u8]>) -> String {
                     "unitDenominator" => in_denominator = true,
                     "measure" => {
                         let measure = text(reader);
-                        let measure = resolve(reader, measure.trim());
-                        if in_denominator {
-                            &mut denominators
-                        } else {
-                            &mut numerators
-                        }
-                        .push(measure);
+                        measures.push((in_denominator, resolve(reader, measure.trim())));
                         depth -= 1;
                     }
                     _ => {}
@@ -305,7 +298,14 @@ fn unit(reader: &mut NsReader<&[u8]>) -> String {
             _ => {}
         }
     }
-    unit_text(numerators, denominators)
+    let (denominators, numerators) = measures
+        .into_iter()
+        .partition(|(denominator, _)| *denominator);
+    unit_text(strip(numerators), strip(denominators))
+}
+
+fn strip(measures: Vec<(bool, String)>) -> Vec<String> {
+    measures.into_iter().map(|(_, measure)| measure).collect()
 }
 
 /// The text of the element whose start tag was just read, consuming its end tag.
