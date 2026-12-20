@@ -60,6 +60,26 @@ Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included; validation, footnotes and taxonomies come next. The Rust API
 and the output format may still change.
 
+## Performance
+
+ixtick extracts every fact of a 10-K in milliseconds, well over an order of magnitude
+faster than [Arelle](https://arelle.org) while producing the same facts. In each pair,
+the left bar is Arelle and the right bar is ixtick. Methodology, memory use and how to
+reproduce the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
+
+<!-- results:begin -->
+
+```mermaid
+xychart-beta
+    title "Seconds to extract every fact: Arelle (left) vs ixtick (right)"
+    x-axis ["AAPL", "JPM", "EBF", "RIVN"]
+    y-axis "seconds" 0 --> 10.16
+    bar [2.64, 9.23, 3.09, 3.70]
+    bar [0.04, 0.29, 0.07, 0.06]
+```
+
+<!-- results:end -->
+
 ## Design
 
 Significant design decisions are recorded in [`docs/adr`](docs/adr/README.md).
