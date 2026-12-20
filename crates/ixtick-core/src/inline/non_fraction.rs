@@ -85,6 +85,7 @@ impl ReportBuilder<'_> {
                     format: format.clone(),
                     scale,
                     hidden,
+                    escape: false,
                     offset,
                     displayed: None,
                 }),
