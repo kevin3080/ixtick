@@ -47,7 +47,7 @@ fn ballot_box(input: &str) -> Option<bool> {
 }
 
 /// Compiles the patterns of a table into a set, each anchored to the whole input.
-fn patterns<P: AsRef<str>>(table: &Table<P>) -> RegexSet {
+pub(super) fn patterns<P: AsRef<str>>(table: &Table<P>) -> RegexSet {
     #[expect(
         clippy::expect_used,
         reason = "tables are constants exercised by unit tests; a failure is a programming error"
@@ -60,7 +60,7 @@ fn patterns<P: AsRef<str>>(table: &Table<P>) -> RegexSet {
     .expect("constant patterns compile")
 }
 
-fn code<P>(patterns: &RegexSet, table: &Table<P>, input: &str) -> Option<String> {
+pub(super) fn code<P>(patterns: &RegexSet, table: &Table<P>, input: &str) -> Option<String> {
     let index = patterns.matches(input).iter().next()?;
     table.get(index).map(|(_, code)| (*code).to_owned())
 }
