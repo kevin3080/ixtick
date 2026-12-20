@@ -14,6 +14,13 @@ static COMMA_DECIMAL_APOS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"([.'`´’′ \u{A0}0-9]*)(,[ \u{A0}0-9]+)?"));
 static UNIT_DECIMAL: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"([0-9.,，]+)[^0-9.,，][^0-9]*([0-9]{1,2})[^0-9]*"));
+static GROUPED_DOT_DECIMAL: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"([0-9]{1,3}(?:[, \u{A0}]?[0-9]{3})*)(\.[0-9]+)?"));
+static GROUPED_COMMA_DECIMAL: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"([0-9]{1,3}(?:[. \u{A0}]?[0-9]{3})*)(,[0-9]+)?"));
+static GROUPED_UNIT_DECIMAL: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(0|[1-9][0-9]{0,2}(?:[.,，]?[0-9]{3})*)[^0-9.,，．]+([0-9]{1,2})[^0-9.,，．]*")
+});
 static UNIT_DECIMAL_APOS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"([0-9.,，'`´’′＇]+)[^0-9.,，'`´’′＇][^0-9]*([0-9]{1,2})[^0-9]*"));
 
@@ -50,6 +57,37 @@ pub(super) fn unit_decimal(input: &str) -> Option<String> {
 /// separators.
 pub(super) fn unit_decimal_apos(input: &str) -> Option<String> {
     with_unit(&UNIT_DECIMAL_APOS, input)
+}
+
+/// `numdotdecimal` of the 2015 registry: as [`dot_decimal`], but separators may only
+/// group thousands, and a fraction needs a digit before the dot.
+pub(super) fn grouped_dot_decimal(input: &str) -> Option<String> {
+    separated(&GROUPED_DOT_DECIMAL, input)
+}
+
+/// `numcommadecimal` of the 2015 registry: as [`grouped_dot_decimal`] with the roles
+/// of dot and comma swapped.
+pub(super) fn grouped_comma_decimal(input: &str) -> Option<String> {
+    separated(&GROUPED_COMMA_DECIMAL, input)
+}
+
+/// `numunitdecimal` of the 2015 registry: as [`unit_decimal`], but separators may only
+/// group thousands and the integer has no leading zeros.
+pub(super) fn grouped_unit_decimal(input: &str) -> Option<String> {
+    with_unit(&GROUPED_UNIT_DECIMAL, input)
+}
+
+/// `zerodash` of the 2015 registry: zero from a single dash, such as `-` or `—`.
+pub(super) fn zero_dash(input: &str) -> Option<String> {
+    const DASHES: [char; 12] = [
+        '-', '\u{058A}', '\u{05BE}', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}',
+        '\u{2015}', '\u{FE58}', '\u{FE63}', '\u{FF0D}',
+    ];
+    let mut characters = input.chars();
+    let is_dash = characters
+        .next()
+        .is_some_and(|first| DASHES.contains(&first));
+    (is_dash && characters.next().is_none()).then(|| "0".to_owned())
 }
 
 fn separated(pattern: &Regex, input: &str) -> Option<String> {
@@ -137,6 +175,51 @@ mod tests {
             unit_decimal_apos("1'000 CHF 5 Rp").as_deref(),
             Some("1000.05")
         );
+    }
+
+    #[test]
+    fn grouped_numbers_accept_only_thousands_separators() {
+        let cases = [
+            (grouped_dot_decimal("1,234,567.89"), "1234567.89"),
+            (grouped_dot_decimal("1 234\u{A0}567"), "1234567"),
+            (grouped_dot_decimal("1234"), "1234"),
+            (grouped_dot_decimal("0.50"), "0.5"),
+            (grouped_comma_decimal("1.234.567,8"), "1234567.8"),
+        ];
+        for (output, expected) in cases {
+            assert_eq!(output.as_deref(), Some(expected));
+        }
+        for input in [".5", "1,23", "12,34.5", "1 2", "12.3 4", "1.", ""] {
+            assert_eq!(grouped_dot_decimal(input), None, "{input}");
+        }
+        assert_eq!(grouped_comma_decimal("1.23,4"), None);
+        assert_eq!(dot_decimal(".5").as_deref(), Some("0.5"));
+    }
+
+    #[test]
+    fn grouped_unit_decimal_reads_the_registry_examples() {
+        assert_eq!(
+            grouped_unit_decimal("３，０００円５銭").as_deref(),
+            Some("3000.05")
+        );
+        assert_eq!(
+            grouped_unit_decimal("3.000 euro 5 cent").as_deref(),
+            Some("3000.05")
+        );
+        assert_eq!(grouped_unit_decimal("0 euro 50").as_deref(), Some("0.5"));
+        for input in ["03 euro 5", "3.00 euro 5", "3 euro 123 cent", "euro 5"] {
+            assert_eq!(grouped_unit_decimal(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn zero_dash_accepts_a_single_dash() {
+        for dash in ["-", "\u{2013}", "\u{2014}", "\u{FF0D}"] {
+            assert_eq!(zero_dash(dash).as_deref(), Some("0"), "{dash}");
+        }
+        for input in ["", "--", "0", "n/a", "- -"] {
+            assert_eq!(zero_dash(input), None, "{input}");
+        }
     }
 
     fn group_thousands(integer: u64, separator: char) -> String {
