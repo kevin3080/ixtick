@@ -56,28 +56,31 @@ fn expand(notation: &str) -> String {
     let mut in_class = false;
     let mut characters = notation.chars();
     while let Some(character) = characters.next() {
-        if in_class {
-            in_class = character != ']';
-            pattern.push(character);
-        } else if character == '\\' {
-            let Some(escaped) = characters.next() else {
-                break;
-            };
-            if !escaped.is_ascii_uppercase() {
-                pattern.push('\\');
+        match character {
+            _ if in_class => {
+                in_class = character != ']';
+                pattern.push(character);
             }
-            pattern.push(escaped);
-            previous = escaped;
-            continue;
-        } else if character == '[' {
-            in_class = true;
-            pattern.push(character);
-        } else if character == ' ' {
-            pattern.push_str(r"\s+");
-        } else if character.is_ascii_uppercase() && !previous.is_alphabetic() {
-            pattern.extend(['[', character, character.to_ascii_lowercase(), ']']);
-        } else {
-            pattern.push(character);
+            '\\' => {
+                let Some(escaped) = characters.next() else {
+                    break;
+                };
+                if !escaped.is_ascii_uppercase() {
+                    pattern.push('\\');
+                }
+                pattern.push(escaped);
+                previous = escaped;
+                continue;
+            }
+            '[' => {
+                in_class = true;
+                pattern.push(character);
+            }
+            ' ' => pattern.push_str(r"\s+"),
+            _ if character.is_ascii_uppercase() && !previous.is_alphabetic() => {
+                pattern.extend(['[', character, character.to_ascii_lowercase(), ']']);
+            }
+            _ => pattern.push(character),
         }
         previous = character;
     }
