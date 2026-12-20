@@ -15,6 +15,7 @@ pub mod inline;
 pub mod limits;
 pub mod model;
 mod resources;
+pub mod transform;
 mod xml;
 
 pub use error::{Error, Result};

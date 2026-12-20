@@ -14,11 +14,13 @@ serde = ["dep:serde", "jiff/serde", "rust_decimal/serde-str"]
 [dependencies]
 jiff.workspace = true
 quick-xml.workspace = true
+regex.workspace = true
 rust_decimal.workspace = true
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true
 
 [lints]
