@@ -54,21 +54,21 @@ pub(crate) struct FactOutput<'r> {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<&'r str>,
     #[serde(rename = "type")]
-    kind: &'static str,
-    concept: String,
-    value: Option<Cow<'r, str>>,
+    pub(crate) kind: &'static str,
+    pub(crate) concept: String,
+    pub(crate) value: Option<Cow<'r, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     decimals: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    unit: Option<String>,
+    pub(crate) unit: Option<String>,
     entity: EntityOutput<'r>,
-    period: PeriodOutput,
-    dimensions: BTreeMap<String, String>,
+    pub(crate) period: PeriodOutput,
+    pub(crate) dimensions: BTreeMap<String, String>,
     context: &'r str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    inline: Option<InlineOutput>,
+    pub(crate) inline: Option<InlineOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<SourceOutput<'r>>,
+    pub(crate) source: Option<SourceOutput<'r>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,28 +79,30 @@ struct EntityOutput<'r> {
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum PeriodOutput {
+pub(crate) enum PeriodOutput {
     Instant { instant: String },
     Duration { start: String, end: String },
     Forever { forever: bool },
 }
 
 #[derive(Debug, Serialize)]
-struct InlineOutput {
+pub(crate) struct InlineOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scale: Option<i32>,
     hidden: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub(crate) escape: bool,
 }
 
 #[derive(Debug, Serialize)]
-struct SourceOutput<'r> {
+pub(crate) struct SourceOutput<'r> {
     line: usize,
     column: usize,
     offset: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    displayed: Option<&'r str>,
+    pub(crate) displayed: Option<&'r str>,
 }
 
 /// A condition that did not stop extraction but may affect completeness.
@@ -164,17 +166,18 @@ impl Names {
 }
 
 impl<'r> Extraction<'r> {
-    /// Builds the output for `report`, read from `input` stored as `document`.
+    /// Builds the output for `facts` of `report`, read from `input` stored as
+    /// `document`.
     pub(crate) fn new(
         report: &'r Report,
+        facts: impl IntoIterator<Item = &'r Fact>,
         input: &[u8],
         document: String,
     ) -> Result<Self, OutputError> {
         let mut lines = LineIndex::new(input);
         let mut names = Names::default();
-        let facts = report
-            .facts
-            .iter()
+        let facts = facts
+            .into_iter()
             .map(|fact| fact_output(report, fact, &mut lines, &mut names))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
@@ -232,6 +235,7 @@ fn fact_output<'r>(
                     .transpose()?,
                 scale: inline.scale,
                 hidden: inline.hidden,
+                escape: inline.escape,
             })
         })
         .transpose()?;
@@ -264,6 +268,14 @@ fn fact_output<'r>(
         inline,
         source,
     })
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes fields by reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn period_output(period: &Period) -> PeriodOutput {
@@ -357,7 +369,7 @@ mod tests {
     fn writes_forever_periods_typed_dimensions_and_divided_units() {
         let report = report(DOCUMENT);
         let output = serde_json::to_value(
-            Extraction::new(&report, DOCUMENT.as_bytes(), "d.htm".into()).unwrap(),
+            Extraction::new(&report, &report.facts, DOCUMENT.as_bytes(), "d.htm".into()).unwrap(),
         )
         .unwrap();
         let fact = &output["facts"][0];
@@ -404,10 +416,10 @@ mod tests {
         let mut report = report(DOCUMENT);
         report.facts.truncate(1);
         report.units.clear();
-        let error = Extraction::new(&report, b"", "d.htm".into()).unwrap_err();
+        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown unit `u`");
         report.contexts.clear();
-        let error = Extraction::new(&report, b"", "d.htm".into()).unwrap_err();
+        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown context `c-1`");
     }
 
@@ -416,8 +428,10 @@ mod tests {
         let mut report = report(DOCUMENT);
         report.facts.truncate(1);
         report.facts[0].inline = None;
-        let output =
-            serde_json::to_value(Extraction::new(&report, b"", "d.htm".into()).unwrap()).unwrap();
+        let output = serde_json::to_value(
+            Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(output["facts"][0].get("source"), None);
         assert_eq!(output["facts"][0].get("inline"), None);
     }

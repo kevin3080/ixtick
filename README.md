@@ -49,10 +49,46 @@ a [JSON Schema](crates/ixtick-cli/schema/extract-v1.schema.json). With
 `--format ndjson` each line is one fact, ready for `jq`, DuckDB or Polars:
 
 ```sh
-ixtick extract aapl-20260926.htm --format ndjson | jq -c 'select(.concept == "us-gaap:Assets") | [.period.instant, .value]'
+ixtick extract aapl-20260926.htm --format ndjson | jq -c '[.concept, .period, .value]'
 ```
 
-The command exits with 1 and an error on standard error when the document is invalid.
+Filters select facts in every format, and `--format table` shows them for reading at a
+terminal. The table fits the terminal by wrapping text, never numbers, and shows the
+visible text of XHTML values:
+
+```sh
+ixtick extract aapl-20260926.htm --format table --period 2026-09-26 --no-dimensions \
+  --concept Assets --concept Liabilities --concept StockholdersEquity
+```
+
+```text
+┌────────────────────────────┬──────────────┬─────────────┬────────────┬────────────┬───────────┐
+│ concept                    │ value        │ unit        │ period     │ dimensions │ displayed │
+├────────────────────────────┼──────────────┼─────────────┼────────────┼────────────┼───────────┤
+│ us-gaap:Assets             │ 404548000000 │ iso4217:USD │ 2026-09-26 │            │   404,548 │
+│ us-gaap:Liabilities        │ 292455000000 │ iso4217:USD │ 2026-09-26 │            │   292,455 │
+│ us-gaap:StockholdersEquity │ 112093000000 │ iso4217:USD │ 2026-09-26 │            │   112,093 │
+│ us-gaap:StockholdersEquity │ 112093000000 │ iso4217:USD │ 2026-09-26 │            │   112,093 │
+└────────────────────────────┴──────────────┴─────────────┴────────────┴────────────┴───────────┘
+4 facts
+```
+
+| Option | Keeps facts |
+| --- | --- |
+| `--concept NAME` | of this concept, such as `Assets` or `us-gaap:Assets`; repeat it for several |
+| `--contains TEXT` | whose concept name contains the text, ignoring case |
+| `--period DATE` | at this date, or for a period that ends on it |
+| `--numeric`, `--text` | that are numbers, or text |
+| `--no-dimensions` | without dimensions: the statement totals, not their breakdowns |
+
+A fact appears as many times as the document reports it; the balance sheet and the
+statement of equity above both report the same equity total.
+
+The same filters are available in the library as `ixtick_core::query::FactFilter`.
+
+The command exits with 1 and an error on standard error when the document is invalid,
+and with 2 when the options are, for example a `--concept` prefix the document does not
+use.
 
 ## Status
 

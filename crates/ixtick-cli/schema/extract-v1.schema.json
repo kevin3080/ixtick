@@ -96,7 +96,11 @@
           "properties": {
             "format": { "$ref": "#/$defs/name" },
             "scale": { "type": "integer" },
-            "hidden": { "type": "boolean" }
+            "hidden": { "type": "boolean" },
+            "escape": {
+              "const": true,
+              "description": "Present when the value is XHTML markup (escape=\"true\") rather than plain text."
+            }
           }
         },
         "source": {
