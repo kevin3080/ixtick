@@ -116,6 +116,19 @@ xychart-beta
 
 <!-- results:end -->
 
+## Conformance
+
+ixtick is tested against the official
+[Inline XBRL 1.1 conformance suite](https://specifications.xbrl.org/work-product-index-inline-xbrl-inline-xbrl-1.1.html)
+of XBRL International. Results by group, what is out of scope and what the failures
+mean are in [`docs/conformance.md`](docs/conformance.md).
+
+<!-- conformance:begin -->
+
+ixtick passes **116 of the 203 cases** in scope (57 %). Another 216 cases test features ixtick does not support yet.
+
+<!-- conformance:end -->
+
 ## Design
 
 Significant design decisions are recorded in [`docs/adr`](docs/adr/README.md).
