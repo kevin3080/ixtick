@@ -13,6 +13,15 @@ const fn unqualified(local_name: &'static str) -> Name {
     }
 }
 
+/// The elements of one namespace a reader tells apart, by local name. An element is
+/// resolved once and then matched, since resolving a prefix scans every namespace
+/// declaration in scope.
+pub(crate) trait Elements: Sized {
+    const NAMESPACE: &'static str;
+
+    fn from_local_name(local_name: &str) -> Self;
+}
+
 pub(crate) const XBRLI: &str = "http://www.xbrl.org/2003/instance";
 pub(crate) const XBRLDI: &str = "http://xbrl.org/2006/xbrldi";
 pub(crate) const LINK: &str = "http://www.xbrl.org/2003/linkbase";
@@ -36,43 +45,77 @@ pub(crate) const CONTINUED_AT: Name = unqualified("continuedAt");
 pub(crate) const TARGET: Name = unqualified("target");
 
 pub(crate) mod xbrli {
-    use super::{Name, XBRLI};
+    use super::{Elements, XBRLI};
 
-    const fn name(local_name: &'static str) -> Name {
-        Name {
-            namespace: XBRLI,
-            local_name,
-        }
+    /// An element of the XBRL instance namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        Context,
+        Entity,
+        Identifier,
+        Segment,
+        Period,
+        Instant,
+        StartDate,
+        EndDate,
+        Forever,
+        Scenario,
+        Unit,
+        Measure,
+        Divide,
+        UnitNumerator,
+        UnitDenominator,
+        Other,
     }
 
-    pub(crate) const CONTEXT: Name = name("context");
-    pub(crate) const ENTITY: Name = name("entity");
-    pub(crate) const IDENTIFIER: Name = name("identifier");
-    pub(crate) const SEGMENT: Name = name("segment");
-    pub(crate) const PERIOD: Name = name("period");
-    pub(crate) const INSTANT: Name = name("instant");
-    pub(crate) const START_DATE: Name = name("startDate");
-    pub(crate) const END_DATE: Name = name("endDate");
-    pub(crate) const FOREVER: Name = name("forever");
-    pub(crate) const SCENARIO: Name = name("scenario");
-    pub(crate) const UNIT: Name = name("unit");
-    pub(crate) const MEASURE: Name = name("measure");
-    pub(crate) const DIVIDE: Name = name("divide");
-    pub(crate) const UNIT_NUMERATOR: Name = name("unitNumerator");
-    pub(crate) const UNIT_DENOMINATOR: Name = name("unitDenominator");
+    impl Elements for Element {
+        const NAMESPACE: &'static str = XBRLI;
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "context" => Self::Context,
+                "entity" => Self::Entity,
+                "identifier" => Self::Identifier,
+                "segment" => Self::Segment,
+                "period" => Self::Period,
+                "instant" => Self::Instant,
+                "startDate" => Self::StartDate,
+                "endDate" => Self::EndDate,
+                "forever" => Self::Forever,
+                "scenario" => Self::Scenario,
+                "unit" => Self::Unit,
+                "measure" => Self::Measure,
+                "divide" => Self::Divide,
+                "unitNumerator" => Self::UnitNumerator,
+                "unitDenominator" => Self::UnitDenominator,
+                _ => Self::Other,
+            }
+        }
+    }
 }
 
 pub(crate) mod xbrldi {
-    use super::{Name, XBRLDI};
+    use super::{Elements, XBRLDI};
 
-    pub(crate) const EXPLICIT_MEMBER: Name = Name {
-        namespace: XBRLDI,
-        local_name: "explicitMember",
-    };
-    pub(crate) const TYPED_MEMBER: Name = Name {
-        namespace: XBRLDI,
-        local_name: "typedMember",
-    };
+    /// An element of the XBRL Dimensions instance namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        ExplicitMember,
+        TypedMember,
+        Other,
+    }
+
+    impl Elements for Element {
+        const NAMESPACE: &'static str = XBRLDI;
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "explicitMember" => Self::ExplicitMember,
+                "typedMember" => Self::TypedMember,
+                _ => Self::Other,
+            }
+        }
+    }
 }
 
 pub(crate) mod link {
@@ -94,26 +137,46 @@ pub(crate) mod xlink {
 }
 
 pub(crate) mod ix {
-    use super::{IX, Name};
+    use super::{Elements, IX};
 
-    const fn name(local_name: &'static str) -> Name {
-        Name {
-            namespace: IX,
-            local_name,
-        }
+    /// An element of the Inline XBRL namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        Header,
+        Hidden,
+        References,
+        Resources,
+        NonFraction,
+        NonNumeric,
+        Continuation,
+        Exclude,
+        Footnote,
+        Fraction,
+        Tuple,
+        /// Any other element of the namespace, such as `ix:relationship`.
+        Other,
     }
 
-    pub(crate) const HEADER: Name = name("header");
-    pub(crate) const HIDDEN: Name = name("hidden");
-    pub(crate) const REFERENCES: Name = name("references");
-    pub(crate) const RESOURCES: Name = name("resources");
-    pub(crate) const NON_FRACTION: Name = name("nonFraction");
-    pub(crate) const NON_NUMERIC: Name = name("nonNumeric");
-    pub(crate) const CONTINUATION: Name = name("continuation");
-    pub(crate) const EXCLUDE: Name = name("exclude");
-    pub(crate) const FOOTNOTE: Name = name("footnote");
-    pub(crate) const FRACTION: Name = name("fraction");
-    pub(crate) const TUPLE: Name = name("tuple");
+    impl Elements for Element {
+        const NAMESPACE: &'static str = IX;
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "header" => Self::Header,
+                "hidden" => Self::Hidden,
+                "references" => Self::References,
+                "resources" => Self::Resources,
+                "nonFraction" => Self::NonFraction,
+                "nonNumeric" => Self::NonNumeric,
+                "continuation" => Self::Continuation,
+                "exclude" => Self::Exclude,
+                "footnote" => Self::Footnote,
+                "fraction" => Self::Fraction,
+                "tuple" => Self::Tuple,
+                _ => Self::Other,
+            }
+        }
+    }
 }
 
 pub(crate) mod xsi {

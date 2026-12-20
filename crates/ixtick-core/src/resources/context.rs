@@ -7,7 +7,7 @@ use crate::{
     model::{Context, Dimension, Entity, Period, PeriodDate},
     xml::{
         XmlReader,
-        names::{self, xbrldi, xbrli},
+        names::{self, xbrldi, xbrli::Element},
     },
 };
 
@@ -18,14 +18,11 @@ pub(crate) fn read_context(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -
     let mut period = None;
     let mut scenario = Vec::new();
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::ENTITY) {
-            entity = Some(read_entity(reader)?);
-        } else if reader.is(child, xbrli::PERIOD) {
-            period = Some(read_period(reader)?);
-        } else if reader.is(child, xbrli::SCENARIO) {
-            scenario = read_dimensions(reader)?;
-        } else {
-            return Err(unexpected(reader, "xbrli:context", child));
+        match reader.element(child) {
+            Some(Element::Entity) => entity = Some(read_entity(reader)?),
+            Some(Element::Period) => period = Some(read_period(reader)?),
+            Some(Element::Scenario) => scenario = read_dimensions(reader)?,
+            _ => return Err(unexpected(reader, "xbrli:context", child)),
         }
         Ok(())
     })?;
@@ -41,14 +38,14 @@ fn read_entity(reader: &mut XmlReader<'_>) -> Result<Entity> {
     let mut identifier = None;
     let mut segment = Vec::new();
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::IDENTIFIER) {
-            let scheme = reader.required_attribute(child, "xbrli:identifier", names::SCHEME)?;
-            let value = reader.read_text()?.trim().to_owned();
-            identifier = Some((scheme, value));
-        } else if reader.is(child, xbrli::SEGMENT) {
-            segment = read_dimensions(reader)?;
-        } else {
-            return Err(unexpected(reader, "xbrli:entity", child));
+        match reader.element(child) {
+            Some(Element::Identifier) => {
+                let scheme = reader.required_attribute(child, "xbrli:identifier", names::SCHEME)?;
+                let value = reader.read_text()?.trim().to_owned();
+                identifier = Some((scheme, value));
+            }
+            Some(Element::Segment) => segment = read_dimensions(reader)?,
+            _ => return Err(unexpected(reader, "xbrli:entity", child)),
         }
         Ok(())
     })?;
@@ -67,17 +64,15 @@ fn read_period(reader: &mut XmlReader<'_>) -> Result<Period> {
     let mut end = None;
     let mut forever = false;
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrli::INSTANT) {
-            instant = Some(read_date(reader)?);
-        } else if reader.is(child, xbrli::START_DATE) {
-            start = Some(read_date(reader)?);
-        } else if reader.is(child, xbrli::END_DATE) {
-            end = Some(read_date(reader)?);
-        } else if reader.is(child, xbrli::FOREVER) {
-            forever = true;
-            reader.skip()?;
-        } else {
-            return Err(unexpected(reader, "xbrli:period", child));
+        match reader.element(child) {
+            Some(Element::Instant) => instant = Some(read_date(reader)?),
+            Some(Element::StartDate) => start = Some(read_date(reader)?),
+            Some(Element::EndDate) => end = Some(read_date(reader)?),
+            Some(Element::Forever) => {
+                forever = true;
+                reader.skip()?;
+            }
+            _ => return Err(unexpected(reader, "xbrli:period", child)),
         }
         Ok(())
     })?;
@@ -118,19 +113,21 @@ fn read_date(reader: &mut XmlReader<'_>) -> Result<PeriodDate> {
 fn read_dimensions(reader: &mut XmlReader<'_>) -> Result<Vec<Dimension>> {
     let mut dimensions = Vec::new();
     for_each_child(reader, |reader, child| {
-        if reader.is(child, xbrldi::EXPLICIT_MEMBER) {
-            let dimension = dimension_of(reader, child, "xbrldi:explicitMember")?;
-            let member = reader.read_text()?;
-            dimensions.push(Dimension::Explicit {
-                dimension,
-                member: reader.resolve_qname(&member)?,
-            });
-        } else if reader.is(child, xbrldi::TYPED_MEMBER) {
-            let dimension = dimension_of(reader, child, "xbrldi:typedMember")?;
-            let value = reader.read_text()?.trim().to_owned();
-            dimensions.push(Dimension::Typed { dimension, value });
-        } else {
-            reader.skip()?;
+        match reader.element(child) {
+            Some(xbrldi::Element::ExplicitMember) => {
+                let dimension = dimension_of(reader, child, "xbrldi:explicitMember")?;
+                let member = reader.read_text()?;
+                dimensions.push(Dimension::Explicit {
+                    dimension,
+                    member: reader.resolve_qname(&member)?,
+                });
+            }
+            Some(xbrldi::Element::TypedMember) => {
+                let dimension = dimension_of(reader, child, "xbrldi:typedMember")?;
+                let value = reader.read_text()?.trim().to_owned();
+                dimensions.push(Dimension::Typed { dimension, value });
+            }
+            _ => reader.skip()?,
         }
         Ok(())
     })?;

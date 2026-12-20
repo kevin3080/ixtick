@@ -11,7 +11,7 @@ use crate::{
     model::{Decimals, Fact, FactValue, InlineSource, QName, Warning},
     xml::{
         XmlReader,
-        names::{self, ix, xsi},
+        names::{self, ix::Element, xsi},
     },
 };
 
@@ -150,7 +150,9 @@ impl ReportBuilder<'_> {
         loop {
             let event = reader.next()?;
             match &event {
-                Event::Start(child) if reader.is(child, ix::NON_FRACTION) && nested.is_none() => {
+                Event::Start(child)
+                    if reader.element(child) == Some(Element::NonFraction) && nested.is_none() =>
+                {
                     nested = Some(self.read_non_fraction(reader, child, hidden)?);
                 }
                 Event::Start(_) => {

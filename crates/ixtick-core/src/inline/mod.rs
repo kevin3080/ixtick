@@ -18,7 +18,7 @@ use crate::{
     transform::TransformRegistry,
     xml::{
         XmlReader,
-        names::{self, ix, link, xbrli, xlink},
+        names::{self, ix::Element, link, xbrli, xlink},
     },
 };
 
@@ -197,46 +197,33 @@ impl<'t> ReportBuilder<'t> {
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<()> {
-        if reader.is(start, ix::HEADER) {
-            self.read_header(reader)
-        } else if reader.is(start, ix::NON_FRACTION) {
-            self.read_non_fraction(reader, start, hidden).map(drop)
-        } else if reader.is(start, ix::NON_NUMERIC) {
-            self.read_non_numeric(reader, start, hidden).map(drop)
-        } else if reader.is(start, ix::CONTINUATION) {
-            self.read_continuation(reader, start, hidden).map(drop)
-        } else if reader.is(start, ix::FOOTNOTE) {
-            self.read_footnote(reader, start, hidden).map(drop)
-        } else if reader.is(start, ix::EXCLUDE) {
-            Err(Error::InvalidContent {
+        match reader.element(start) {
+            Some(Element::Header) => self.read_header(reader),
+            Some(Element::NonFraction) => self.read_non_fraction(reader, start, hidden).map(drop),
+            Some(Element::NonNumeric) => self.read_non_numeric(reader, start, hidden).map(drop),
+            Some(Element::Continuation) => self.read_continuation(reader, start, hidden).map(drop),
+            Some(Element::Footnote) => self.read_footnote(reader, start, hidden).map(drop),
+            Some(Element::Exclude) => Err(Error::InvalidContent {
                 element: "ix:exclude",
                 reason: "it must be inside ix:nonNumeric, ix:continuation or ix:footnote",
                 position: reader.position(),
-            })
-        } else if reader.is(start, ix::FRACTION) {
-            self.skip_unsupported(reader, start)
-        } else if reader.is(start, ix::TUPLE) {
-            let element = reader.element_name(start);
-            self.report
-                .warnings
-                .push(Warning::UnsupportedElement { element });
-            Ok(())
-        } else {
-            Ok(())
+            }),
+            Some(Element::Fraction) => self.skip_unsupported(reader, start),
+            Some(Element::Tuple) => {
+                self.warn_unsupported(reader, start);
+                Ok(())
+            }
+            Some(Element::Hidden | Element::References | Element::Resources | Element::Other)
+            | None => Ok(()),
         }
     }
 
     fn read_header(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
-        for_each_child(reader, |reader, child| {
-            if reader.is(child, ix::REFERENCES) {
-                self.read_references(reader, child)
-            } else if reader.is(child, ix::RESOURCES) {
-                self.read_resources(reader)
-            } else if reader.is(child, ix::HIDDEN) {
-                self.read_body(reader, true)
-            } else {
-                self.skip_unsupported(reader, child)
-            }
+        for_each_child(reader, |reader, child| match reader.element(child) {
+            Some(Element::References) => self.read_references(reader, child),
+            Some(Element::Resources) => self.read_resources(reader),
+            Some(Element::Hidden) => self.read_body(reader, true),
+            _ => self.skip_unsupported(reader, child),
         })
     }
     fn read_references(
@@ -259,20 +246,20 @@ impl<'t> ReportBuilder<'t> {
     }
 
     fn read_resources(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
-        for_each_child(reader, |reader, child| {
-            if reader.is(child, xbrli::CONTEXT) {
+        for_each_child(reader, |reader, child| match reader.element(child) {
+            Some(xbrli::Element::Context) => {
                 let context = read_context(reader, child)?;
                 register(reader, &mut self.context_ids, &context.id, Limit::Contexts)?;
                 self.report.contexts.push(context);
                 Ok(())
-            } else if reader.is(child, xbrli::UNIT) {
+            }
+            Some(xbrli::Element::Unit) => {
                 let unit = read_unit(reader, child)?;
                 register(reader, &mut self.unit_ids, &unit.id, Limit::Units)?;
                 self.report.units.push(unit);
                 Ok(())
-            } else {
-                self.skip_unsupported(reader, child)
             }
+            _ => self.skip_unsupported(reader, child),
         })
     }
 
@@ -281,11 +268,15 @@ impl<'t> ReportBuilder<'t> {
         reader: &mut XmlReader<'_>,
         child: &BytesStart<'_>,
     ) -> Result<()> {
-        let element = reader.element_name(child);
+        self.warn_unsupported(reader, child);
+        reader.skip()
+    }
+
+    fn warn_unsupported(&mut self, reader: &XmlReader<'_>, start: &BytesStart<'_>) {
+        let element = reader.element_name(start);
         self.report
             .warnings
             .push(Warning::UnsupportedElement { element });
-        reader.skip()
     }
 
     /// Adds a fact whose value is set once its content is read, which keeps facts in

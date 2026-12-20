@@ -12,7 +12,7 @@ use quick_xml::{
     NsReader, XmlVersion,
     escape::resolve_predefined_entity,
     events::{BytesRef, BytesStart, Event},
-    name::{Namespace, ResolveResult},
+    name::{Namespace, NamespaceError, ResolveResult},
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     limits::{Limit, Limits},
     model::QName,
 };
-use names::Name;
+use names::{Elements, Name};
 
 pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
@@ -33,6 +33,9 @@ impl<'i> XmlReader<'i> {
     pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
         limits.check(Limit::DocumentBytes, input.len())?;
         let mut inner = NsReader::from_reader(input);
+        inner
+            .resolver_mut()
+            .set_max_namespace_bindings(limits.max_namespace_bindings);
         let config = inner.config_mut();
         config.expand_empty_elements = true;
         config.check_end_names = true;
@@ -125,6 +128,14 @@ impl<'i> XmlReader<'i> {
         let (namespace, local_name) = self.inner.resolver().resolve_element(start.name());
         local_name.as_ref() == name.local_name
             && matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == name.namespace)
+    }
+
+    /// The element `start` opens among those of `E`'s namespace, or `None` for an
+    /// element of another namespace.
+    pub(crate) fn element<E: Elements>(&self, start: &BytesStart<'_>) -> Option<E> {
+        let (namespace, local_name) = self.inner.resolver().resolve_element(start.name());
+        matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == E::NAMESPACE)
+            .then(|| E::from_local_name(local_name.as_ref()))
     }
 
     pub(crate) fn element_name(&self, start: &BytesStart<'_>) -> QName {
@@ -277,6 +288,14 @@ impl<'i> XmlReader<'i> {
     }
 
     fn xml_error(&self, error: &quick_xml::Error) -> Error {
+        // The resolver fails as it adds the declaration one past its maximum.
+        if let quick_xml::Error::Namespace(NamespaceError::TooManyBindings(max)) = error {
+            return Error::LimitExceeded {
+                limit: Limit::NamespaceBindings,
+                actual: max.saturating_add(1),
+                max: *max,
+            };
+        }
         Error::Xml {
             message: error.to_string(),
             position: self.inner.error_position(),
@@ -287,7 +306,9 @@ impl<'i> XmlReader<'i> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use names::{XBRLI, xbrli};
+    use std::fmt::Write as _;
+
+    use names::{XBRLI, ix, xbrli};
 
     fn reader(xml: &str) -> XmlReader<'_> {
         XmlReader::new(xml.as_bytes(), Limits::default()).unwrap()
@@ -314,6 +335,43 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn declaring(prefixes: usize) -> String {
+        let mut xml = String::from("<a");
+        for index in 0..prefixes {
+            write!(xml, r#" xmlns:p{index}="urn:example:{index}""#).unwrap();
+        }
+        xml + "><b/></a>"
+    }
+
+    fn read_all(xml: &str, limits: Limits) -> Result<()> {
+        let mut reader = XmlReader::new(xml.as_bytes(), limits)?;
+        while !matches!(reader.next()?, Event::Eof) {}
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_the_namespace_declarations_of_real_filings() {
+        // Apple's 2019 10-K declares 187 namespaces on its root element.
+        assert!(read_all(&declaring(200), Limits::default()).is_ok());
+    }
+
+    #[test]
+    fn rejects_namespace_declarations_above_the_limit() {
+        let limits = Limits {
+            max_namespace_bindings: 3,
+            ..Limits::default()
+        };
+        assert!(read_all(&declaring(3), limits).is_ok());
+        assert_eq!(
+            read_all(&declaring(4), limits),
+            Err(Error::LimitExceeded {
+                limit: Limit::NamespaceBindings,
+                actual: 4,
+                max: 3,
+            })
+        );
     }
 
     #[test]
@@ -415,8 +473,8 @@ mod tests {
         let xml = format!(r#"<x:context xmlns:x="{XBRLI}"/>"#);
         let mut reader = reader(&xml);
         let start = first_start(&mut reader);
-        assert!(reader.is(&start, xbrli::CONTEXT));
-        assert!(!reader.is(&start, xbrli::UNIT));
+        assert_eq!(reader.element(&start), Some(xbrli::Element::Context));
+        assert_eq!(reader.element::<ix::Element>(&start), None);
         assert_eq!(reader.element_name(&start).to_string(), "x:context");
     }
 
