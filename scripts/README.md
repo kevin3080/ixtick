@@ -26,6 +26,9 @@ git clone --depth 1 --branch 26.4 https://github.com/Arelle/EDGAR scripts/.vendo
 `7a95251ef0e9e420be22736e54b44afad4f2bd27`. Arelle's configuration and cache are kept
 in `scripts/.arelle/`, not in your home directory.
 
+The plugin also ships the SEC's transformation test cases. When it is checked out,
+`cargo test` runs them against ixtick's `ixt-sec` transformations.
+
 ## SEC User-Agent
 
 The SEC fair access policy requires every automated request to identify a name and

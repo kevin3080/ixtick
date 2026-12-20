@@ -6,6 +6,8 @@
 //!
 //! # Features
 //!
+//! - `sec` (default): the U.S. Securities and Exchange Commission regulator, with its
+//!   `ixt-sec` transformations.
 //! - `serde`: derives `Serialize` and `Deserialize` for the model. Numeric values are
 //!   serialized as decimal strings so they stay exact.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -14,6 +16,7 @@ pub mod error;
 pub mod inline;
 pub mod limits;
 pub mod model;
+pub mod regulator;
 mod resources;
 pub mod transform;
 mod xml;
