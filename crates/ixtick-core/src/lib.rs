@@ -22,8 +22,77 @@ pub mod transform;
 mod xml;
 
 pub use error::{Error, Result};
+pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
     Context, Decimals, Dimension, Entity, Fact, FactValue, InlineSource, Period, PeriodDate, QName,
     Report, Unit, Warning,
 };
+
+use transform::TransformRegistry;
+
+/// Every transformation available: the XBRL International registries and those of
+/// each regulator enabled by a Cargo feature.
+///
+/// ```
+/// use ixtick_core::QName;
+///
+/// let ixt = "http://www.xbrl.org/inlineXBRL/transformation/2020-02-12";
+/// assert!(ixtick_core::transforms().contains(&QName::new(ixt, "num-dot-decimal")));
+/// ```
+#[must_use]
+pub fn transforms() -> TransformRegistry {
+    #[cfg_attr(
+        not(feature = "sec"),
+        expect(unused_mut, reason = "only regulators add to the registry")
+    )]
+    let mut registry = TransformRegistry::xbrl_international();
+    #[cfg(feature = "sec")]
+    regulator::Regulator::register_transforms(&regulator::sec::Sec, &mut registry);
+    registry
+}
+
+/// Reads an Inline XBRL document with every available transformation and the default
+/// [`Limits`]. Use [`Reader`] to read many documents or to change the limits.
+///
+/// ```
+/// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+///     xmlns:xbrli="http://www.xbrl.org/2003/instance"
+///     xmlns:iso4217="http://www.xbrl.org/2003/iso4217"><body>
+///   <ix:header><ix:resources>
+///     <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+///   </ix:resources></ix:header>
+/// </body></html>"#;
+///
+/// let report = ixtick_core::read_inline(html)?;
+/// assert_eq!(report.unit("usd").map(ToString::to_string).as_deref(), Some("iso4217:USD"));
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// See [`Reader::read`].
+pub fn read_inline(input: &[u8]) -> Result<Report> {
+    Reader::new(transforms()).read(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transforms_include_every_enabled_registry() {
+        let registry = transforms();
+        let ixt = QName::new(transform::ixt::TR4, "num-dot-decimal");
+        assert!(registry.contains(&ixt));
+        #[cfg(feature = "sec")]
+        assert!(registry.contains(&QName::new(regulator::sec::IXT_SEC, "numwordsen")));
+    }
+
+    #[test]
+    fn read_inline_reads_a_document() {
+        let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>"#;
+        assert_eq!(read_inline(html), Ok(Report::default()));
+    }
+}

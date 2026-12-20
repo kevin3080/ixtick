@@ -92,19 +92,25 @@ impl<'i> XmlReader<'i> {
         let depth = self.depth;
         let mut text = String::new();
         while self.depth >= depth {
-            match self.next()? {
-                Event::Text(content) => text.push_str(&content.xml10_content()),
-                Event::CData(content) => text.push_str(&content.xml10_content()),
-                Event::GeneralRef(reference) => {
-                    let resolved = self.resolve_reference(&reference)?;
-                    text.push_str(&resolved);
-                }
-                Event::Eof => return Err(self.unexpected_eof()),
-                _ => {}
+            let event = self.next()?;
+            if let Event::Eof = event {
+                return Err(self.unexpected_eof());
             }
-            self.limits.check(Limit::TextBytes, text.len())?;
+            self.push_text(&mut text, &event)?;
         }
         Ok(text)
+    }
+
+    /// Appends the character data of a text, CDATA or reference event to `text`,
+    /// enforcing the text limit; other events add nothing.
+    pub(crate) fn push_text(&self, text: &mut String, event: &Event<'_>) -> Result<()> {
+        match event {
+            Event::Text(content) => text.push_str(&content.xml10_content()),
+            Event::CData(content) => text.push_str(&content.xml10_content()),
+            Event::GeneralRef(reference) => text.push_str(&self.resolve_reference(reference)?),
+            _ => return Ok(()),
+        }
+        self.limits.check(Limit::TextBytes, text.len())
     }
 
     pub(crate) fn is(&self, start: &BytesStart<'_>, name: Name) -> bool {
@@ -147,6 +153,33 @@ impl<'i> XmlReader<'i> {
             }
         }
         Ok(None)
+    }
+
+    /// The value of an attribute whose type collapses whitespace, such as `xs:ID`,
+    /// `xs:IDREF` or `xs:NCName`, with leading and trailing whitespace removed.
+    pub(crate) fn token_attribute(
+        &self,
+        start: &BytesStart<'_>,
+        name: Name,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .attribute(start, name)?
+            .map(|value| value.trim_matches([' ', '\t', '\n', '\r']).to_owned()))
+    }
+
+    /// Like [`Self::token_attribute`], for a required attribute.
+    pub(crate) fn required_token(
+        &self,
+        start: &BytesStart<'_>,
+        element: &'static str,
+        name: Name,
+    ) -> Result<String> {
+        self.token_attribute(start, name)?
+            .ok_or(Error::MissingAttribute {
+                element,
+                attribute: name.local_name,
+                position: self.position(),
+            })
     }
 
     pub(crate) fn required_attribute(

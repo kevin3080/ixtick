@@ -1,5 +1,8 @@
 //! Reader for Inline XBRL 1.1 documents.
 
+mod non_fraction;
+mod number;
+
 use std::collections::HashSet;
 
 use quick_xml::events::{BytesStart, Event};
@@ -7,78 +10,151 @@ use quick_xml::events::{BytesStart, Event};
 use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
-    model::{Report, Warning},
+    model::{Fact, Report, Warning},
     resources::{for_each_child, read_context, read_unit},
+    transform::TransformRegistry,
     xml::{
         XmlReader,
         names::{ix, link, xbrli, xlink},
     },
 };
 
-/// Reads an Inline XBRL document with the default [`Limits`].
+/// Reads Inline XBRL 1.1 documents.
 ///
-/// The document must be well-formed XHTML. Taxonomy schemas it references are
-/// recorded in [`Report::schema_refs`] and never downloaded.
+/// The reader applies the format transformations of the registry it is given; the
+/// facade's [`transforms`](crate::transforms) returns every transformation available.
+/// Taxonomy schemas a document references are recorded in [`Report::schema_refs`]
+/// and never downloaded.
 ///
 /// ```
+/// use ixtick_core::{FactValue, inline::Reader, transform::TransformRegistry};
+/// use rust_decimal::Decimal;
+///
 /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
 ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+///     xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12"
 ///     xmlns:xbrli="http://www.xbrl.org/2003/instance"
-///     xmlns:iso4217="http://www.xbrl.org/2003/iso4217"><body>
+///     xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+///     xmlns:us-gaap="http://fasb.org/us-gaap/2025"><body>
 ///   <ix:header><ix:resources>
+///     <xbrli:context id="c-1">
+///       <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">1</xbrli:identifier></xbrli:entity>
+///       <xbrli:period><xbrli:instant>2026-09-26</xbrli:instant></xbrli:period>
+///     </xbrli:context>
 ///     <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
 ///   </ix:resources></ix:header>
+///   <p>Total assets: $<ix:nonFraction name="us-gaap:Assets" contextRef="c-1" unitRef="usd"
+///     decimals="-6" scale="6" format="ixt:num-dot-decimal">359,241</ix:nonFraction> million</p>
 /// </body></html>"#;
 ///
-/// let report = ixtick_core::inline::read(html)?;
-/// assert_eq!(report.unit("usd").map(ToString::to_string).as_deref(), Some("iso4217:USD"));
+/// let report = Reader::new(TransformRegistry::xbrl_international()).read(html)?;
+/// assert_eq!(report.facts.first().unwrap().value, FactValue::Numeric(Decimal::new(359_241_000_000, 0)));
 /// # Ok::<(), ixtick_core::Error>(())
 /// ```
-///
-/// # Errors
-///
-/// Returns an [`Error`] when the document is not well-formed, breaks the XBRL rules
-/// for contexts and units, or exceeds a limit.
-pub fn read(input: &[u8]) -> Result<Report> {
-    read_with_limits(input, Limits::default())
+#[derive(Debug, Default)]
+pub struct Reader {
+    transforms: TransformRegistry,
+    limits: Limits,
 }
 
-/// Reads an Inline XBRL document with custom [`Limits`].
-///
-/// ```
-/// use ixtick_core::{Error, Limit, Limits};
-///
-/// let limits = Limits { max_document_bytes: 8, ..Limits::default() };
-/// let result = ixtick_core::inline::read_with_limits(b"<html></html>", limits);
-/// assert!(matches!(result, Err(Error::LimitExceeded { limit: Limit::DocumentBytes, .. })));
-/// ```
-///
-/// # Errors
-///
-/// See [`read`].
-pub fn read_with_limits(input: &[u8], limits: Limits) -> Result<Report> {
-    let mut reader = XmlReader::new(input, limits)?;
-    let mut builder = ReportBuilder::default();
-    loop {
-        match reader.next()? {
-            Event::Start(start) if reader.is(&start, ix::HEADER) => {
-                builder.read_header(&mut reader)?;
-            }
-            Event::Eof => break,
-            _ => {}
+impl Reader {
+    /// A reader applying `transforms`, with the default [`Limits`].
+    #[must_use]
+    pub fn new(transforms: TransformRegistry) -> Self {
+        Self {
+            transforms,
+            limits: Limits::default(),
         }
     }
-    Ok(builder.report)
+
+    /// Replaces the [`Limits`] applied to each document.
+    ///
+    /// ```
+    /// use ixtick_core::{Error, Limit, Limits, inline::Reader};
+    ///
+    /// let reader = Reader::default().with_limits(Limits { max_document_bytes: 8, ..Limits::default() });
+    /// let result = reader.read(b"<html></html>");
+    /// assert!(matches!(result, Err(Error::LimitExceeded { limit: Limit::DocumentBytes, .. })));
+    /// ```
+    #[must_use]
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Reads one Inline XBRL document, which must be well-formed XHTML.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the document is not well-formed, breaks the Inline
+    /// XBRL or XBRL rules, uses a format the registry does not know, or exceeds a limit.
+    pub fn read(&self, input: &[u8]) -> Result<Report> {
+        let mut reader = XmlReader::new(input, self.limits)?;
+        let mut builder = ReportBuilder::new(&self.transforms);
+        builder.read_body(&mut reader, false)?;
+        builder.finish()
+    }
 }
 
-#[derive(Default)]
-struct ReportBuilder {
+struct ReportBuilder<'t> {
+    transforms: &'t TransformRegistry,
     report: Report,
     context_ids: HashSet<String>,
     unit_ids: HashSet<String>,
+    fact_ids: HashSet<String>,
+    fact_positions: Vec<u64>,
 }
 
-impl ReportBuilder {
+impl<'t> ReportBuilder<'t> {
+    fn new(transforms: &'t TransformRegistry) -> Self {
+        Self {
+            transforms,
+            report: Report::default(),
+            context_ids: HashSet::new(),
+            unit_ids: HashSet::new(),
+            fact_ids: HashSet::new(),
+            fact_positions: Vec::new(),
+        }
+    }
+
+    /// Reads elements until the end of the element whose start tag was just read, or
+    /// until the end of the document when called before the root element.
+    fn read_body(&mut self, reader: &mut XmlReader<'_>, hidden: bool) -> Result<()> {
+        let depth = reader.depth();
+        loop {
+            match reader.next()? {
+                Event::Start(start) => self.read_element(reader, &start, hidden)?,
+                Event::End(_) if reader.depth() < depth => return Ok(()),
+                Event::Eof if depth == 0 => return Ok(()),
+                Event::Eof => return Err(reader.unexpected_eof()),
+                _ => {}
+            }
+        }
+    }
+
+    fn read_element(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        start: &BytesStart<'_>,
+        hidden: bool,
+    ) -> Result<()> {
+        if reader.is(start, ix::HEADER) {
+            self.read_header(reader)
+        } else if reader.is(start, ix::NON_FRACTION) {
+            self.read_non_fraction(reader, start, hidden).map(drop)
+        } else if reader.is(start, ix::FRACTION) {
+            self.skip_unsupported(reader, start)
+        } else if reader.is(start, ix::TUPLE) {
+            let element = reader.element_name(start);
+            self.report
+                .warnings
+                .push(Warning::UnsupportedElement { element });
+            Ok(())
+        } else {
+            Ok(())
+        }
+    }
+
     fn read_header(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
         for_each_child(reader, |reader, child| {
             if reader.is(child, ix::REFERENCES) {
@@ -86,13 +162,12 @@ impl ReportBuilder {
             } else if reader.is(child, ix::RESOURCES) {
                 self.read_resources(reader)
             } else if reader.is(child, ix::HIDDEN) {
-                reader.skip()
+                self.read_body(reader, true)
             } else {
                 self.skip_unsupported(reader, child)
             }
         })
     }
-
     fn read_references(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
         for_each_child(reader, |reader, child| {
             if reader.is(child, link::SCHEMA_REF) {
@@ -134,6 +209,48 @@ impl ReportBuilder {
             .push(Warning::UnsupportedElement { element });
         reader.skip()
     }
+
+    /// Inserts a fact at `index`, which keeps document order when a nested fact was
+    /// added before the fact around it.
+    fn add_fact(
+        &mut self,
+        reader: &XmlReader<'_>,
+        index: usize,
+        fact: Fact,
+        position: u64,
+    ) -> Result<()> {
+        if let Some(id) = &fact.id {
+            register(reader, &mut self.fact_ids, id, Limit::Facts)?;
+        }
+        reader
+            .limits()
+            .check(Limit::Facts, self.report.facts.len() + 1)?;
+        self.report.facts.insert(index, fact);
+        self.fact_positions.insert(index, position);
+        Ok(())
+    }
+
+    /// Checks that every fact refers to a context and unit of the report, which may be
+    /// declared after the facts that use them.
+    fn finish(self) -> Result<Report> {
+        for (fact, &position) in self.report.facts.iter().zip(&self.fact_positions) {
+            if !self.context_ids.contains(&fact.context_ref) {
+                return Err(Error::UnknownContext {
+                    id: fact.context_ref.clone(),
+                    position,
+                });
+            }
+            if let Some(unit_ref) = &fact.unit_ref
+                && !self.unit_ids.contains(unit_ref)
+            {
+                return Err(Error::UnknownUnit {
+                    id: unit_ref.clone(),
+                    position,
+                });
+            }
+        }
+        Ok(self.report)
+    }
 }
 
 fn register(
@@ -155,6 +272,14 @@ fn register(
 mod tests {
     use super::*;
     use crate::model::QName;
+
+    fn read(input: &[u8]) -> Result<Report> {
+        Reader::new(TransformRegistry::xbrl_international()).read(input)
+    }
+
+    fn read_with_limits(input: &[u8], limits: Limits) -> Result<Report> {
+        Reader::default().with_limits(limits).read(input)
+    }
 
     fn document(header: &str) -> String {
         format!(
@@ -207,12 +332,15 @@ mod tests {
             </ix:header>"#,
         );
         let report = read(html.as_bytes()).unwrap();
-        let skipped: Vec<String> = report
-            .warnings
-            .iter()
-            .map(|Warning::UnsupportedElement { element }| element.to_string())
-            .collect();
-        assert_eq!(skipped, ["link:linkbaseRef", "link:roleRef", "ix:extra"]);
+        let skipped: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            skipped,
+            [
+                "unsupported element link:linkbaseRef was skipped",
+                "unsupported element link:roleRef was skipped",
+                "unsupported element ix:extra was skipped"
+            ]
+        );
         assert_eq!(
             report.warnings.first(),
             Some(&Warning::UnsupportedElement {
