@@ -59,7 +59,7 @@ impl FilterArgs {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, reason = "a test fails loudly on purpose")]
 
     use clap::Parser;
     use ixtick_core::{Fact, FactValue, QName};

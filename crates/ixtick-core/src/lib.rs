@@ -10,7 +10,21 @@
 //!   `ixt-sec` transformations.
 //! - `serde`: derives `Serialize` and `Deserialize` for the model. Numeric values are
 //!   serialized as decimal strings so they stay exact.
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "a test fails loudly on purpose"
+    )
+)]
+#![forbid(
+    clippy::float_arithmetic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::dbg_macro
+)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod error;
 pub mod inline;

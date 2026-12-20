@@ -1,7 +1,12 @@
 //! Compares reports read from the local EDGAR fixtures with the Arelle and SEC
 //! references. Fixtures are never committed; see `fixtures/README.md` to generate them.
 #![cfg(feature = "sec")]
-#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test fails loudly on purpose"
+)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},

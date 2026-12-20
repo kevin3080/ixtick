@@ -233,7 +233,11 @@ fn write_line(out: &mut impl Write, cells: &[String]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        reason = "a test fails loudly on purpose"
+    )]
 
     use super::*;
 

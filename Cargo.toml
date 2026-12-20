@@ -28,14 +28,30 @@ unused_must_use = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# Never allowed: they break exact values or ship unfinished code. ixtick-core forbids
+# them; clap's derive output allows all restriction lints, so the CLI cannot, and the
+# architecture test rejects any #[allow] of them instead.
+float_arithmetic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Panics and silently lost errors; tests may allow them, always with a reason.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+unreachable = "deny"
 indexing_slicing = "warn"
-float_arithmetic = "deny"
-todo = "deny"
-dbg_macro = "deny"
-print_stdout = "warn"
+string_slice = "deny"
+let_underscore_must_use = "deny"
+map_err_ignore = "deny"
+allow_attributes_without_reason = "deny"
+# Readability thresholds, set in clippy.toml.
 cognitive_complexity = "warn"
+excessive_nesting = "warn"
 too_many_lines = "warn"
+print_stdout = "warn"
 missing_errors_doc = "warn"
+
+[profile.release]
+# Defense in depth: an integer overflow panics instead of producing a wrong value.
+overflow-checks = true

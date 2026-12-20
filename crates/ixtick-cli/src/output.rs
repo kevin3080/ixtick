@@ -349,7 +349,11 @@ fn warning_output(warning: &Warning) -> WarningOutput {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        reason = "a test fails loudly on purpose"
+    )]
 
     use ixtick_core::QName;
     use serde_json::json;
