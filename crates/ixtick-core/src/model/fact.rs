@@ -80,6 +80,9 @@ pub struct InlineSource {
     pub scale: Option<i32>,
     /// Whether the fact was inside `ix:hidden` and therefore not displayed.
     pub hidden: bool,
+    /// Whether a text fact's value is XHTML markup (`escape="true"`) rather than plain
+    /// text.
+    pub escape: bool,
     /// Byte offset of the fact's start tag in the document, to trace the value back
     /// to its source.
     pub offset: u64,

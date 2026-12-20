@@ -1,7 +1,9 @@
 //! Command-line interface for ixtick.
 
+mod filter;
 mod lines;
 mod output;
+mod table;
 
 use std::{
     fs,
@@ -12,6 +14,8 @@ use std::{
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+use filter::FilterArgs;
+use ixtick_core::query::QueryError;
 use output::{Extraction, OutputError};
 
 /// Exact, validated XBRL extraction.
@@ -34,6 +38,8 @@ enum Command {
         /// Indent the JSON output.
         #[arg(long)]
         pretty: bool,
+        #[command(flatten)]
+        filter: FilterArgs,
     },
 }
 
@@ -43,6 +49,9 @@ enum Format {
     Json,
     /// One fact per line; warnings go to standard error.
     Ndjson,
+    /// A table for reading at a terminal; long text is shortened and warnings go to
+    /// standard error.
+    Table,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,6 +62,8 @@ enum CliError {
     Document(#[from] ixtick_core::Error),
     #[error("{0}")]
     Output(#[from] OutputError),
+    #[error("{0}")]
+    Query(#[from] QueryError),
     #[error("cannot write output: {0}")]
     Write(#[from] io::Error),
 }
@@ -68,11 +79,17 @@ fn main() -> ExitCode {
         file,
         format,
         pretty,
+        filter,
     } = Cli::parse().command;
-    match extract(&file, format, pretty) {
+    match extract(&file, format, pretty, &filter) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
+        }
+        Err(error @ CliError::Query(_)) => {
+            eprintln!("error: {error}");
+            // Same status as clap's usage errors: the options, not the document, are wrong.
+            ExitCode::from(2)
         }
         Err(error) => {
             eprintln!("error: {error}");
@@ -81,7 +98,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn extract(file: &PathBuf, format: Format, pretty: bool) -> Result<(), CliError> {
+fn extract(
+    file: &PathBuf,
+    format: Format,
+    pretty: bool,
+    filter: &FilterArgs,
+) -> Result<(), CliError> {
     let input = fs::read(file).map_err(|source| CliError::Read {
         path: file.display().to_string(),
         source,
@@ -91,7 +113,8 @@ fn extract(file: &PathBuf, format: Format, pretty: bool) -> Result<(), CliError>
         || file.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let document = Extraction::new(&report, &input, name)?;
+    let filter = filter.to_filter(&report)?;
+    let document = Extraction::new(&report, filter.select(&report), &input, name)?;
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
         Format::Json if pretty => serde_json::to_writer_pretty(&mut out, &document)?,
@@ -101,9 +124,11 @@ fn extract(file: &PathBuf, format: Format, pretty: bool) -> Result<(), CliError>
                 serde_json::to_writer(&mut out, fact)?;
                 out.write_all(b"\n")?;
             }
-            for warning in &document.warnings {
-                eprintln!("warning: {}", warning.message);
-            }
+            warn(&document);
+        }
+        Format::Table => {
+            table::write_table(&mut out, &document.facts, terminal_width())?;
+            warn(&document);
         }
     }
     if format == Format::Json {
@@ -111,4 +136,15 @@ fn extract(file: &PathBuf, format: Format, pretty: bool) -> Result<(), CliError>
     }
     out.flush()?;
     Ok(())
+}
+
+fn warn(document: &Extraction<'_>) {
+    for warning in &document.warnings {
+        eprintln!("warning: {}", warning.message);
+    }
+}
+
+/// The width of the terminal standard output writes to, if it writes to one.
+fn terminal_width() -> Option<usize> {
+    terminal_size::terminal_size().map(|(terminal_size::Width(width), _)| usize::from(width))
 }

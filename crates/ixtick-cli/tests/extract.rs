@@ -167,6 +167,110 @@ fn rejects_a_prefix_bound_to_two_namespaces() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("prefix `us-gaap` is bound to both"));
 }
 
+fn concepts(path: &Path, filter: &[&str]) -> Vec<String> {
+    let output: Value = serde_json::from_slice(&extract(path, filter).stdout).unwrap();
+    assert_valid(&output);
+    output["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| fact["concept"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn filters_select_facts() {
+    let path = write("filters.htm", DOCUMENT);
+    let all = ["dei:DocumentType", "us-gaap:Assets", "us-gaap:Liabilities"];
+    assert_eq!(concepts(&path, &[]), all);
+    assert_eq!(
+        concepts(&path, &["--concept", "Assets"]),
+        ["us-gaap:Assets"]
+    );
+    assert_eq!(
+        concepts(
+            &path,
+            &["--concept", "us-gaap:Assets", "--concept", "DocumentType"]
+        ),
+        ["dei:DocumentType", "us-gaap:Assets"]
+    );
+    assert_eq!(
+        concepts(&path, &["--contains", "LIAB"]),
+        ["us-gaap:Liabilities"]
+    );
+    assert_eq!(concepts(&path, &["--period", "2026-12-31"]), all);
+    assert_eq!(
+        concepts(&path, &["--period", "2026-01-01"]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        concepts(&path, &["--numeric"]),
+        ["us-gaap:Assets", "us-gaap:Liabilities"]
+    );
+    assert_eq!(concepts(&path, &["--text"]), ["dei:DocumentType"]);
+    assert_eq!(concepts(&path, &["--no-dimensions"]), ["dei:DocumentType"]);
+
+    let ndjson = extract(&path, &["--format", "ndjson", "--concept", "Assets"]).stdout;
+    assert_eq!(String::from_utf8(ndjson).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn filtered_json_lists_only_the_namespaces_it_uses() {
+    let path = write("namespaces.htm", DOCUMENT);
+    let output: Value =
+        serde_json::from_slice(&extract(&path, &["--concept", "DocumentType"]).stdout).unwrap();
+    assert_eq!(
+        output["namespaces"],
+        json!({ "dei": "http://xbrl.sec.gov/dei/2026" })
+    );
+}
+
+#[test]
+fn table_shows_the_selected_facts() {
+    let path = write("table.htm", DOCUMENT);
+    let table = String::from_utf8(
+        extract(&path, &["--format", "table", "--concept", "us-gaap:Assets"]).stdout,
+    )
+    .unwrap();
+    assert!(table.starts_with("┌"), "{table}");
+    assert!(
+        table.contains(" 1234500000 │ iso4217:USD │ 2026-12-31 │"),
+        "{table}"
+    );
+    assert!(table.ends_with("1 fact\n"), "{table}");
+}
+
+#[test]
+fn marks_values_that_are_markup() {
+    let escaped = DOCUMENT.replace(
+        r#"contextRef="c-1">10-K"#,
+        r#"contextRef="c-1" escape="true"><b>10-K</b>"#,
+    );
+    let path = write("escape.htm", &escaped);
+    let output: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+    assert_valid(&output);
+    assert_eq!(output["facts"][0]["value"], "<b>10-K</b>");
+    assert_eq!(
+        output["facts"][0]["inline"],
+        json!({ "hidden": true, "escape": true })
+    );
+    assert_eq!(output["facts"][1]["inline"].get("escape"), None);
+}
+
+#[test]
+fn rejects_an_unknown_prefix_as_a_usage_error() {
+    let path = write("prefix.htm", DOCUMENT);
+    let output = ixtick(&[
+        "extract",
+        path.to_str().unwrap(),
+        "--concept",
+        "ifrs:Assets",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("prefix `ifrs`"));
+}
+
 /// The first `length` characters a reader sees in `html`: markup removed and character
 /// references resolved.
 fn visible_text(html: &[u8], length: usize) -> String {
@@ -337,4 +441,34 @@ fn edgar_output_matches_the_arelle_references() {
         );
         eprintln!("{directory}: {} facts match Arelle", actual.len());
     }
+}
+
+#[test]
+fn edgar_filters_find_the_balance_sheet_totals() {
+    let path = fixtures().join("edgar/aapl-2026-09-26/aapl-20260926.htm");
+    if !path.exists() {
+        eprintln!("skipped: no fixture {}", path.display());
+        return;
+    }
+    let output: Value =
+        serde_json::from_slice(&extract(&path, &["--concept", "Assets", "--no-dimensions"]).stdout)
+            .unwrap();
+    let facts: Vec<(&str, &str)> = output["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| {
+            (
+                fact["period"]["instant"].as_str().unwrap(),
+                fact["value"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("2026-09-26", "404548000000"),
+            ("2025-09-27", "359241000000")
+        ]
+    );
 }
