@@ -1,6 +1,6 @@
 //! Errors returned by `ixtick-core`.
 
-use crate::{limits::Limit, transform::TransformError};
+use crate::{limits::Limit, model::QName};
 
 /// Result type used throughout `ixtick-core`.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -228,6 +228,26 @@ pub enum Error {
     InvalidDecimals {
         /// The attribute value as written in the report.
         value: String,
+    },
+}
+
+/// An error applying a transformation.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TransformError {
+    /// No transformation is registered under the name.
+    #[error("transformation {name} is not registered")]
+    Unknown {
+        /// The requested transformation.
+        name: QName,
+    },
+    /// The input does not match the transformation.
+    #[error("`{input}` is not valid input for transformation {name}")]
+    InvalidInput {
+        /// The transformation.
+        name: QName,
+        /// The input as written in the document.
+        input: String,
     },
 }
 
