@@ -82,6 +82,18 @@ impl TransformRegistry {
         self.transforms.contains_key(name)
     }
 
+    /// The names of the registered transformations, in no particular order.
+    ///
+    /// ```
+    /// use ixtick_core::transform::TransformRegistry;
+    ///
+    /// assert!(TransformRegistry::xbrl_international().names().count() > 20);
+    /// assert_eq!(TransformRegistry::new().names().count(), 0);
+    /// ```
+    pub fn names(&self) -> impl Iterator<Item = &QName> {
+        self.transforms.keys()
+    }
+
     /// Applies the transformation registered under `name` to `input`.
     ///
     /// # Errors
@@ -145,6 +157,14 @@ mod tests {
             error.to_string(),
             "transformation ixt:num-dot-decimal is not registered"
         );
+    }
+
+    #[test]
+    fn names_lists_every_registered_transformation() {
+        let registry = TransformRegistry::xbrl_international();
+        let names: Vec<&QName> = registry.names().collect();
+        assert!(names.iter().all(|name| registry.contains(name)));
+        assert!(names.contains(&&QName::new(ixt::TR5, "num-dot-decimal-apos")));
     }
 
     #[test]

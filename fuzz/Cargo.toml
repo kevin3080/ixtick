@@ -1,0 +1,44 @@
+[package]
+name = "ixtick-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ixtick-core = { path = "../crates/ixtick-core" }
+libfuzzer-sys = "0.4.13"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "inline_document"
+path = "fuzz_targets/inline_document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numeric_fact"
+path = "fuzz_targets/numeric_fact.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transforms"
+path = "fuzz_targets/transforms.rs"
+test = false
+doc = false
+bench = false
