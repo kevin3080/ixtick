@@ -20,6 +20,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -32,7 +33,6 @@ DOCS = REPO_ROOT / "docs" / "benchmarks.md"
 README = REPO_ROOT / "README.md"
 BEGIN_MARKER = "<!-- results:begin -->"
 END_MARKER = "<!-- results:end -->"
-PAIR_LEGEND = "In each pair, the left bar is Arelle and the right bar is ixtick."
 
 
 @dataclass
@@ -179,21 +179,35 @@ def seconds_text(seconds: float | None) -> str:
     return f"{seconds * 1000:.0f} ms" if seconds < 1 else f"{seconds:.2f} s"
 
 
-def bar_chart(title: str, axis: str, results: list[Result], series: list[list[float]]) -> str:
-    # Bars are told apart by position, not color: Mermaid themes and renderers such as
-    # GitHub's override custom bar colors.
-    labels = ", ".join(f'"{result.ticker.upper()}"' for result in results)
-    top = max(max(values) for values in series) * 1.1
-    lines = [
-        "```mermaid",
-        "xychart-beta",
-        f'    title "{title}"',
-        f"    x-axis [{labels}]",
-        f'    y-axis "{axis}" 0 --> {top:.2f}',
+def bar_chart(title: str, axis: str, bars: list[tuple[str, float]]) -> str:
+    # One series with a named bar per tool: renderers draw several bar series
+    # differently (GitHub overlaps them, others place them side by side) and override
+    # custom colors, so neither position nor color can tell the tools apart.
+    labels = ", ".join(f'"{label}"' for label, _ in bars)
+    values = ", ".join(f"{value:.2f}" for _, value in bars)
+    top = max(value for _, value in bars) * 1.1
+    return "\n".join(
+        [
+            "```mermaid",
+            "xychart-beta",
+            f'    title "{title}"',
+            f"    x-axis [{labels}]",
+            f'    y-axis "{axis}" 0 --> {top:.2f}',
+            f"    bar [{values}]",
+            "```",
+        ]
+    )
+
+
+def by_tool(
+    results: list[Result], value: Callable[[Measurement], float]
+) -> list[tuple[str, float]]:
+    """Arelle's and ixtick's bars for each filing, side by side."""
+    return [
+        (f"{result.ticker.upper()} {tool}", value(measurement))
+        for result in results
+        for tool, measurement in (("Arelle", result.arelle), ("ixtick", result.ixtick))
     ]
-    lines += [f"    bar [{', '.join(f'{value:.2f}' for value in values)}]" for values in series]
-    lines.append("```")
-    return "\n".join(lines)
 
 
 def render(results: list[Result], runs: int) -> tuple[str, str]:
@@ -213,22 +227,19 @@ def render(results: list[Result], runs: int) -> tuple[str, str]:
         for r in results
     ]
     time_chart = bar_chart(
-        "Seconds to extract every fact: Arelle (left) vs ixtick (right)",
+        "Seconds to extract every fact",
         "seconds",
-        results,
-        [[r.arelle.seconds for r in results], [r.ixtick.seconds for r in results]],
+        by_tool(results, lambda measurement: measurement.seconds),
     )
     memory_chart = bar_chart(
-        "Peak memory in MiB: Arelle (left) vs ixtick (right)",
+        "Peak memory in MiB",
         "MiB",
-        results,
-        [[r.arelle.peak_mib for r in results], [r.ixtick.peak_mib for r in results]],
+        by_tool(results, lambda measurement: measurement.peak_mib),
     )
     speedup_chart = bar_chart(
         "How many times faster ixtick is than Arelle",
         "times faster",
-        results,
-        [[r.speedup for r in results]],
+        [(r.ticker.upper(), r.speedup) for r in results],
     )
     environment = (
         f"Measured on {time.strftime('%Y-%m-%d')} with {cpu_model()}, "
@@ -239,8 +250,8 @@ def render(results: list[Result], runs: int) -> tuple[str, str]:
     sections = [
         environment,
         "\n".join(rows),
-        f"### Time\n\n{PAIR_LEGEND} Lower is better.\n\n" + time_chart,
-        f"### Memory\n\n{PAIR_LEGEND} Lower is better.\n\n" + memory_chart,
+        "### Time\n\nLower is better.\n\n" + time_chart,
+        "### Memory\n\nLower is better.\n\n" + memory_chart,
         "### Speedup\n\n" + speedup_chart,
     ]
     return "\n\n".join(sections), time_chart

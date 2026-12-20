@@ -99,22 +99,33 @@ and the output format may still change.
 ## Performance
 
 ixtick extracts every fact of a 10-K in milliseconds, well over an order of magnitude
-faster than [Arelle](https://arelle.org) while producing the same facts. In each pair,
-the left bar is Arelle and the right bar is ixtick. Methodology, memory use and how to
-reproduce the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
+faster than [Arelle](https://arelle.org) while producing the same facts. Methodology,
+memory use and how to reproduce the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
 
 <!-- results:begin -->
 
 ```mermaid
 xychart-beta
-    title "Seconds to extract every fact: Arelle (left) vs ixtick (right)"
-    x-axis ["AAPL", "JPM", "EBF", "RIVN"]
-    y-axis "seconds" 0 --> 10.16
-    bar [2.64, 9.23, 3.09, 3.70]
-    bar [0.04, 0.29, 0.07, 0.06]
+    title "Seconds to extract every fact"
+    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
+    y-axis "seconds" 0 --> 10.15
+    bar [2.64, 0.04, 9.23, 0.29, 3.09, 0.07, 3.70, 0.06]
 ```
 
 <!-- results:end -->
+
+## Conformance
+
+ixtick is tested against the official
+[Inline XBRL 1.1 conformance suite](https://specifications.xbrl.org/work-product-index-inline-xbrl-inline-xbrl-1.1.html)
+of XBRL International. Results by group, what is out of scope and what the failures
+mean are in [`docs/conformance.md`](docs/conformance.md).
+
+<!-- conformance:begin -->
+
+ixtick passes **116 of the 203 cases** in scope (57 %). Another 216 cases test features ixtick does not support yet.
+
+<!-- conformance:end -->
 
 ## Design
 
