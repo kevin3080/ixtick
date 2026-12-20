@@ -11,6 +11,7 @@ repository = "https://github.com/kevin3080/ixtick"
 publish = false
 
 [workspace.dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 proptest = "1.12.0"
 quick-xml = "0.42.0"
