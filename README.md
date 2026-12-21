@@ -102,20 +102,27 @@ ixtick validate aapl-20260926.htm
 ```
 
 ```text
-aapl-20260926.htm: valid
+aapl-20260926.htm: warning ConceptsResolvedByConvention: https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd was not supplied: its concepts were identified by the prefix_name convention of their identifiers
+...
+aapl-20260926.htm: valid, 5 warnings
 ```
 
 It checks the XBRL 2.1 rules a document can break on its own too, such as a period
 that ends before it starts, and warns about duplicate facts whose values disagree.
-It exits with 1 when the document breaks a rule, not for warnings; `--format json`
-prints the findings as JSON.
+It also loads the filing's taxonomy from the files next to the document, its
+extension schema and linkbases, and reports the ones that are missing or broken.
+ixtick never downloads anything: the standard taxonomies a filing imports (US GAAP,
+DEI) are left out, and the concepts the filing's linkbases take from them are
+identified by their identifiers, with one warning for each. It exits with 1 when the
+document breaks a rule, not for warnings; `--format json` prints the findings as
+JSON.
 
 ## Status
 
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
-continuations included, with their footnotes, and checks the rules of the Inline XBRL
-specification and the XBRL 2.1 rules a document can break on its own; calculations
-and taxonomies come next. The Rust API
+continuations included, with their footnotes, loads the taxonomy a filing ships with,
+and checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a
+document can break on its own; calculations and labels come next. The Rust API
 and the output format may still change.
 
 ## Performance

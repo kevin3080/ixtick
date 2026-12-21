@@ -679,6 +679,7 @@ dependencies = [
  "terminal_size",
  "thiserror",
  "unicode-width",
+ "url",
 ]
 
 [[package]]
