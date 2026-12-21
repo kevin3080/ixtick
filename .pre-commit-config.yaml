@@ -15,6 +15,12 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
+      - id: pyright
+        name: pyright
+        entry: uv run --project scripts --locked pyright --project scripts
+        language: system
+        files: ^scripts/.*\.py$
+        pass_filenames: false
 
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8 # v4.5.0

@@ -102,3 +102,11 @@ jobs:
           src: scripts
           version-file: scripts/pyproject.toml
           args: format --check
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: scripts/uv.lock
+      # Type checking catches calls that no longer match a function changed in
+      # another script, which ruff does not see.
+      - run: uv run --project scripts --locked pyright
+        working-directory: scripts
