@@ -93,6 +93,12 @@ document (`fixtures/expected/arelle/`) and from the SEC-extracted instance
 role, language and visible text, markup removed and whitespace collapsed, so both
 sources write them alike.
 
+The taxonomy of each filing goes to `fixtures/expected/arelle-taxonomy/`: the concepts
+its own schemas declare, and the arcs between concepts and the labels its own
+linkbases hold, each a sorted list of lines. Arelle also reads the standard
+taxonomies the filing imports; their concepts and linkbases are left out, as ixtick
+does not download them.
+
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
 output does not depend on each document's namespace declarations.
