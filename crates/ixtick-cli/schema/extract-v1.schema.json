@@ -49,6 +49,10 @@
           "type": "string",
           "description": "Measures joined by `*`, with denominators after `/`, such as `iso4217:USD/xbrli:shares`."
         },
+        "language": {
+          "type": "string",
+          "description": "Language of a text fact (`xml:lang`), such as `en-US`, when the document declares one."
+        },
         "entity": {
           "type": "object",
           "required": ["scheme", "identifier"],

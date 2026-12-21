@@ -61,6 +61,8 @@ pub(crate) struct FactOutput<'r> {
     decimals: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<&'r str>,
     entity: EntityOutput<'r>,
     pub(crate) period: PeriodOutput,
     pub(crate) dimensions: BTreeMap<String, String>,
@@ -275,6 +277,7 @@ fn fact_output<'r>(
             Decimals::Places(places) => Value::from(places),
         }),
         unit,
+        language: fact.language.as_deref(),
         entity: EntityOutput {
             scheme: &context.entity.scheme,
             identifier: &context.entity.identifier,

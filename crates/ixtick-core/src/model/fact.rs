@@ -18,6 +18,9 @@ pub struct Fact {
     pub value: FactValue,
     /// The declared accuracy; numeric facts only.
     pub decimals: Option<Decimals>,
+    /// The language of a text fact (`xml:lang`), such as `en-US`, when the report
+    /// declares one; numeric facts have none.
+    pub language: Option<String>,
     /// How the fact appeared in an Inline XBRL document; `None` for other formats.
     pub inline: Option<InlineSource>,
 }

@@ -27,6 +27,8 @@ pub(crate) struct XmlReader<'i> {
     limits: Limits,
     depth: usize,
     event_start: u64,
+    /// The `xml:lang` values in scope, each with the depth of the element declaring it.
+    languages: Vec<(usize, String)>,
 }
 
 impl<'i> XmlReader<'i> {
@@ -44,6 +46,7 @@ impl<'i> XmlReader<'i> {
             limits,
             depth: 0,
             event_start: 0,
+            languages: Vec::new(),
         })
     }
 
@@ -69,11 +72,21 @@ impl<'i> XmlReader<'i> {
             .read_event()
             .map_err(|error| self.xml_error(&error))?;
         match &event {
-            Event::Start(_) => {
+            Event::Start(start) => {
                 self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
+                self.enter_language(start)?;
             }
-            Event::End(_) => self.depth = self.depth.saturating_sub(1),
+            Event::End(_) => {
+                if self
+                    .languages
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == self.depth)
+                {
+                    self.languages.pop();
+                }
+                self.depth = self.depth.saturating_sub(1);
+            }
             Event::GeneralRef(reference) => {
                 self.resolve_reference(reference)?;
             }
@@ -84,6 +97,36 @@ impl<'i> XmlReader<'i> {
 
     pub(crate) fn depth(&self) -> usize {
         self.depth
+    }
+
+    /// The language in scope at the element whose start tag was just read, from its
+    /// own `xml:lang` or its nearest ancestor's. An empty `xml:lang` means none.
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.languages
+            .last()
+            .map(|(_, language)| language.as_str())
+            .filter(|language| !language.is_empty())
+    }
+
+    /// Notes the `xml:lang` of an element just entered. The `xml` prefix is bound to
+    /// its namespace by XML itself and cannot be redeclared, so the name is fixed.
+    fn enter_language(&mut self, start: &BytesStart<'_>) -> Result<()> {
+        // Few elements declare a language: searching the raw attributes is much
+        // cheaper than parsing every attribute of every element.
+        if !start.attributes_raw().contains("xml:lang") {
+            return Ok(());
+        }
+        let attribute = start
+            .try_get_attribute("xml:lang")
+            .map_err(|error| self.xml_error(&error.into()))?;
+        if let Some(attribute) = attribute {
+            let value = attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|error| self.xml_error(&error))?;
+            self.limits.check(Limit::AttributeBytes, value.len())?;
+            self.languages.push((self.depth, value.trim().to_owned()));
+        }
+        Ok(())
     }
 
     /// Skips the rest of the element whose start tag was just read.
@@ -344,6 +387,41 @@ mod tests {
                 return start;
             }
         }
+    }
+
+    /// The language in scope at each start tag, by local name.
+    fn languages(xml: &str) -> Vec<(String, Option<String>)> {
+        let mut reader = reader(xml);
+        let mut languages = Vec::new();
+        loop {
+            match reader.next().unwrap() {
+                Event::Start(start) => languages.push((
+                    start.local_name().as_ref().to_owned(),
+                    reader.language().map(str::to_owned),
+                )),
+                Event::Eof => return languages,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn xml_lang_is_inherited_until_redeclared_or_emptied() {
+        let found = languages(
+            r#"<a xml:lang="en-US"><b><c xml:lang=" es "/></b><d xml:lang=""><e/></d><f/></a>"#,
+        );
+        let expected: Vec<(String, Option<String>)> = [
+            ("a", Some("en-US")),
+            ("b", Some("en-US")),
+            ("c", Some("es")),
+            ("d", None),
+            ("e", None),
+            ("f", Some("en-US")),
+        ]
+        .into_iter()
+        .map(|(name, language)| (name.to_owned(), language.map(str::to_owned)))
+        .collect();
+        assert_eq!(found, expected);
     }
 
     #[test]

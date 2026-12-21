@@ -145,7 +145,7 @@ mean are in [`docs/conformance.md`](docs/conformance.md).
 
 <!-- conformance:begin -->
 
-ixtick passes **141 of the 203 cases** in scope (69 %). Another 216 cases test features ixtick does not support yet.
+ixtick passes **142 of the 203 cases** in scope (70 %). Another 216 cases test features ixtick does not support yet.
 
 <!-- conformance:end -->
 
