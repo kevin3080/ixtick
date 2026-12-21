@@ -99,9 +99,10 @@ linkbases hold, each a sorted list of lines. Arelle also reads the standard
 taxonomies the filing imports; their concepts and linkbases are left out, as ixtick
 does not download them.
 
-The calculation findings of each filing go to `fixtures/expected/arelle-calculations/`:
-Arelle's Calculation 1.1 round-to-nearest results, one `[code, concept, link role,
-context, unit]` row each, sorted.
+The calculation findings of each filing go to `fixtures/expected/arelle-calculations/`
+(Arelle's Calculation 1.1 round-to-nearest mode) and
+`fixtures/expected/arelle-calculations-xbrl21/` (its XBRL 2.1 mode), one `[code,
+concept, link role, context, unit]` row each, sorted.
 
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
