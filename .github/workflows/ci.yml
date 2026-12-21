@@ -108,5 +108,4 @@ jobs:
           cache-dependency-glob: scripts/uv.lock
       # Type checking catches calls that no longer match a function changed in
       # another script, which ruff does not see.
-      - run: uv run --project scripts --locked pyright
-        working-directory: scripts
+      - run: uv run --project scripts --locked pyright --project scripts
