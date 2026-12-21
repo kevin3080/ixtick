@@ -94,6 +94,15 @@ pub enum Rule {
     InconsistentDuplicateFacts,
     /// An `ix:footnote` has no `xml:lang` of its own nor from an ancestor.
     FootnoteWithoutXmlLangInScope,
+    /// An `ix:relationship` starts from an identifier that is not a fact's.
+    DanglingRelationshipFromRef,
+    /// An `ix:relationship` leads to an identifier that is neither a footnote's nor a
+    /// fact's.
+    DanglingRelationshipToRef,
+    /// An `ix:relationship` has the same identifier in `fromRefs` and `toRefs`.
+    RelationshipCrossDuplication,
+    /// An `ix:relationship` leads to footnotes and facts at once.
+    RelationshipMixedToRefs,
 }
 
 impl Rule {
@@ -123,6 +132,10 @@ impl Rule {
             Self::ScenarioXbrliElement => "xbrl.4.7.4:scenarioXbrliElement",
             Self::InconsistentDuplicateFacts => "InconsistentDuplicateFacts",
             Self::FootnoteWithoutXmlLangInScope => "FootnoteWithoutXmlLangInScope",
+            Self::DanglingRelationshipFromRef => "DanglingRelationshipFromRef",
+            Self::DanglingRelationshipToRef => "DanglingRelationshipToRef",
+            Self::RelationshipCrossDuplication => "RelationshipCrossDuplication",
+            Self::RelationshipMixedToRefs => "RelationshipMixedToRefs",
         }
     }
 }
@@ -186,6 +199,16 @@ mod tests {
                 Rule::FootnoteWithoutXmlLangInScope,
                 "FootnoteWithoutXmlLangInScope",
             ),
+            (
+                Rule::DanglingRelationshipFromRef,
+                "DanglingRelationshipFromRef",
+            ),
+            (Rule::DanglingRelationshipToRef, "DanglingRelationshipToRef"),
+            (
+                Rule::RelationshipCrossDuplication,
+                "RelationshipCrossDuplication",
+            ),
+            (Rule::RelationshipMixedToRefs, "RelationshipMixedToRefs"),
         ];
         for (rule, code) in codes {
             assert_eq!(rule.code(), code);

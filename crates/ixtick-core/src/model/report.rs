@@ -1,8 +1,9 @@
 use std::fmt;
 
-use super::{Context, Fact, Finding, QName, Unit};
+use super::{Context, Fact, Finding, Footnote, QName, Relationship, Unit};
 
-/// A complete XBRL report: its taxonomy references, contexts, units and facts.
+/// A complete XBRL report: its taxonomy references, contexts, units, facts and the
+/// footnotes and relationships attached to them.
 ///
 /// ```
 /// use ixtick_core::Report;
@@ -23,6 +24,10 @@ pub struct Report {
     pub units: Vec<Unit>,
     /// Facts in document order, duplicates included.
     pub facts: Vec<Fact>,
+    /// Footnotes some relationship leads to, in document order.
+    pub footnotes: Vec<Footnote>,
+    /// Relationships from facts to footnotes or to other facts, in document order.
+    pub relationships: Vec<Relationship>,
     /// Conditions that did not stop processing but may affect completeness.
     pub warnings: Vec<Warning>,
     /// Rules the document breaks that did not stop reading.
@@ -40,6 +45,57 @@ impl Report {
     #[must_use]
     pub fn unit(&self, id: &str) -> Option<&Unit> {
         self.units.iter().find(|unit| unit.id == id)
+    }
+
+    /// The footnote with the given identifier.
+    #[must_use]
+    pub fn footnote(&self, id: &str) -> Option<&Footnote> {
+        self.footnotes.iter().find(|footnote| footnote.id == id)
+    }
+
+    /// The footnotes attached to a fact, in the order of the relationships that
+    /// attach them. A fact without an identifier has none.
+    ///
+    /// ```
+    /// use ixtick_core::read_inline;
+    ///
+    /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+    ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    ///     xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    ///     xmlns:ex="http://example.com" xml:lang="en"><body>
+    ///   <ix:header>
+    ///     <ix:hidden><ix:footnote id="n1">Restated.</ix:footnote></ix:hidden>
+    ///     <ix:resources>
+    ///       <xbrli:context id="c"><xbrli:entity><xbrli:identifier scheme="s">1</xbrli:identifier>
+    ///       </xbrli:entity><xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period></xbrli:context>
+    ///       <ix:relationship fromRefs="f1" toRefs="n1"/>
+    ///     </ix:resources>
+    ///   </ix:header>
+    ///   <ix:nonNumeric id="f1" name="ex:Policy" contextRef="c">Text</ix:nonNumeric>
+    /// </body></html>"#;
+    /// let report = read_inline(html)?;
+    /// let fact = report.facts.first().unwrap();
+    /// let notes: Vec<&str> = report.footnotes_of(fact).iter().map(|n| n.content.as_str()).collect();
+    /// assert_eq!(notes, ["Restated."]);
+    /// # Ok::<(), ixtick_core::Error>(())
+    /// ```
+    #[must_use]
+    pub fn footnotes_of(&self, fact: &Fact) -> Vec<&Footnote> {
+        let Some(id) = fact.id.as_deref() else {
+            return Vec::new();
+        };
+        let mut footnotes: Vec<&Footnote> = Vec::new();
+        let targets = self
+            .relationships
+            .iter()
+            .filter(|relationship| relationship.from.iter().any(|from| from == id))
+            .flat_map(|relationship| &relationship.to);
+        for footnote in targets.filter_map(|to| self.footnote(to)) {
+            if !footnotes.contains(&footnote) {
+                footnotes.push(footnote);
+            }
+        }
+        footnotes
     }
 }
 

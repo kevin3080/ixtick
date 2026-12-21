@@ -132,10 +132,14 @@ impl ReportBuilder<'_> {
             };
             values.push((text_fact.fact, value, displayed));
         }
-        for footnote in &self.footnotes {
-            chains.resolve(footnote, max_bytes)?;
+        let mut contents = Vec::with_capacity(self.footnotes.len());
+        for (_, chain) in &self.footnotes {
+            contents.push(chains.resolve(chain, max_bytes)?.html);
         }
         chains.check_all_used(&self.continuations)?;
+        for ((footnote, _), content) in self.footnotes.iter_mut().zip(contents) {
+            footnote.content = content;
+        }
         for (index, value, displayed) in values {
             let Some(fact) = self.report.facts.get_mut(index) else {
                 continue;

@@ -5,8 +5,8 @@
 use std::str::FromStr;
 
 use ixtick_core::{
-    Context, Decimals, Entity, Fact, FactValue, InlineSource, Period, PeriodDate, QName, Report,
-    Unit,
+    Context, Decimals, Entity, Fact, FactValue, Footnote, InlineSource, Period, PeriodDate, QName,
+    Relationship, Report, Unit,
 };
 use rust_decimal::Decimal;
 
@@ -43,6 +43,20 @@ fn report_with(value: Decimal) -> Report {
                 scale: Some(6),
                 ..InlineSource::default()
             }),
+        }],
+        footnotes: vec![Footnote {
+            id: "n-1".into(),
+            role: Footnote::DEFAULT_ROLE.into(),
+            language: Some("en-US".into()),
+            title: None,
+            content: "Restated <b>2025</b>.".into(),
+        }],
+        relationships: vec![Relationship {
+            arcrole: Relationship::FACT_FOOTNOTE.into(),
+            link_role: Relationship::DEFAULT_LINK_ROLE.into(),
+            from: vec!["f-1".into()],
+            to: vec!["n-1".into()],
+            order: Some(Decimal::new(250, 2)),
         }],
         warnings: vec![],
         findings: vec![],

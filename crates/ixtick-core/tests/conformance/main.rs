@@ -17,7 +17,7 @@ mod instance;
 mod suite;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
@@ -35,9 +35,7 @@ use quick_xml::{
 use suite::{Case, Expected};
 
 /// Groups that test features ixtick does not support yet, with the reason.
-const OUT_OF_SCOPE: [(&str, &str); 5] = [
-    ("footnotes", "footnotes"),
-    ("relationships", "footnotes"),
+const OUT_OF_SCOPE: [(&str, &str); 3] = [
     ("tuple", "tuples"),
     ("fraction", "ix:fraction"),
     ("multiIO", "document sets"),
@@ -120,7 +118,15 @@ fn run(case: &Case) -> Outcome {
             .iter()
             .map(|(target, output)| {
                 let report = read(target.as_deref()).unwrap();
-                compare(facts(&report), instance::facts(&fs::read(output).unwrap()))
+                let expected = instance::read(&fs::read(output).unwrap());
+                let actual = facts(&report);
+                match compare(actual.clone(), expected.facts) {
+                    Outcome::Pass => compare_relationships(
+                        &relationships(&report, &actual),
+                        &expected.relationships,
+                    ),
+                    failure => failure,
+                }
             })
             .find(|outcome| !matches!(outcome, Outcome::Pass))
             .unwrap_or(Outcome::Pass),
@@ -183,6 +189,63 @@ fn compare(mut actual: Vec<instance::Fact>, mut expected: Vec<instance::Fact>) -
         reason: "extracts different facts".to_owned(),
         detail,
     }
+}
+
+fn compare_relationships(actual: &BTreeSet<String>, expected: &BTreeSet<String>) -> Outcome {
+    if actual == expected {
+        return Outcome::Pass;
+    }
+    let detail = match (
+        expected.difference(actual).next(),
+        actual.difference(expected).next(),
+    ) {
+        (Some(missing), Some(unexpected)) => format!("expected {missing}, got {unexpected}"),
+        (Some(missing), None) => format!("missing {missing}"),
+        (None, Some(unexpected)) => format!("unexpected {unexpected}"),
+        (None, None) => String::new(),
+    };
+    Outcome::Fail {
+        reason: "extracts different relationships".to_owned(),
+        detail,
+    }
+}
+
+/// The relationships of a report in the comparable form of
+/// [`instance::relationship`]; `facts` are the report's facts in that form, in order.
+fn relationships(report: &Report, facts: &[instance::Fact]) -> BTreeSet<String> {
+    let by_id: BTreeMap<&str, String> = report
+        .facts
+        .iter()
+        .zip(facts)
+        .filter_map(|(fact, comparable)| Some((fact.id.as_deref()?, comparable.to_string())))
+        .collect();
+    let end = |id: &str| match report.footnote(id) {
+        Some(footnote) => instance::footnote(
+            &footnote.role,
+            footnote.language.as_deref().unwrap_or_default(),
+            footnote.title.as_deref().unwrap_or_default(),
+            &footnote.content,
+        ),
+        None => by_id.get(id).cloned().unwrap_or_else(|| format!("#{id}")),
+    };
+    let mut relationships = BTreeSet::new();
+    for relationship in &report.relationships {
+        let order = relationship
+            .order
+            .map_or_else(String::new, |order| order.to_string());
+        for from in &relationship.from {
+            for to in &relationship.to {
+                relationships.insert(instance::relationship(
+                    &relationship.link_role,
+                    &relationship.arcrole,
+                    &order,
+                    &end(from),
+                    &end(to),
+                ));
+            }
+        }
+    }
+    relationships
 }
 
 /// Why a valid document is rejected, without the details that differ between cases.

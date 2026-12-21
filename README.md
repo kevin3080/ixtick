@@ -113,9 +113,9 @@ prints the findings as JSON.
 ## Status
 
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
-continuations included, and checks the rules of the Inline XBRL specification;
-validation of the XBRL instance and its calculations, footnotes and taxonomies come
-next. The Rust API
+continuations included, with their footnotes, and checks the rules of the Inline XBRL
+specification and the XBRL 2.1 rules a document can break on its own; calculations
+and taxonomies come next. The Rust API
 and the output format may still change.
 
 ## Performance
@@ -145,7 +145,7 @@ mean are in [`docs/conformance.md`](docs/conformance.md).
 
 <!-- conformance:begin -->
 
-ixtick passes **142 of the 203 cases** in scope (70 %). Another 216 cases test features ixtick does not support yet.
+ixtick passes **195 of the 262 cases** in scope (74 %). Another 157 cases test features ixtick does not support yet.
 
 <!-- conformance:end -->
 

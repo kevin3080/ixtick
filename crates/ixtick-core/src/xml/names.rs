@@ -43,6 +43,13 @@ pub(crate) const SIGN: Name = unqualified("sign");
 pub(crate) const ESCAPE: Name = unqualified("escape");
 pub(crate) const CONTINUED_AT: Name = unqualified("continuedAt");
 pub(crate) const TARGET: Name = unqualified("target");
+pub(crate) const FROM_REFS: Name = unqualified("fromRefs");
+pub(crate) const TO_REFS: Name = unqualified("toRefs");
+pub(crate) const ARCROLE: Name = unqualified("arcrole");
+pub(crate) const LINK_ROLE: Name = unqualified("linkRole");
+pub(crate) const ORDER: Name = unqualified("order");
+pub(crate) const FOOTNOTE_ROLE: Name = unqualified("footnoteRole");
+pub(crate) const TITLE: Name = unqualified("title");
 
 pub(crate) mod xbrli {
     use super::{Elements, XBRLI};
@@ -153,7 +160,8 @@ pub(crate) mod ix {
         Footnote,
         Fraction,
         Tuple,
-        /// Any other element of the namespace, such as `ix:relationship`.
+        Relationship,
+        /// Any other element of the namespace.
         Other,
     }
 
@@ -173,6 +181,7 @@ pub(crate) mod ix {
                 "footnote" => Self::Footnote,
                 "fraction" => Self::Fraction,
                 "tuple" => Self::Tuple,
+                "relationship" => Self::Relationship,
                 _ => Self::Other,
             }
         }

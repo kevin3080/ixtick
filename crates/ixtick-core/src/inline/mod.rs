@@ -5,6 +5,7 @@ mod continuation;
 mod non_fraction;
 mod non_numeric;
 mod number;
+mod relationships;
 mod structure;
 
 use std::collections::{BTreeSet, HashSet};
@@ -16,7 +17,7 @@ use structure::HeaderContent;
 use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
-    model::{Fact, Finding, Report, Rule, Warning},
+    model::{Fact, Finding, Footnote, Report, Rule, Warning},
     resources::{ContextNotes, OtherContent, for_each_child, read_context, read_unit},
     transform::TransformRegistry,
     validate,
@@ -156,7 +157,9 @@ struct ReportBuilder<'t> {
     fact_positions: Vec<u64>,
     text_facts: Vec<non_numeric::TextFact>,
     continuations: Vec<non_numeric::Continuation>,
-    footnotes: Vec<non_numeric::Chain>,
+    footnotes: Vec<(Footnote, non_numeric::Chain)>,
+    relationships: Vec<relationships::PendingRelationship>,
+    unsupported_fact_ids: HashSet<String>,
     holder_ancestors: Vec<Vec<usize>>,
     open_holders: Vec<usize>,
     findings: Vec<Finding>,
@@ -181,6 +184,8 @@ impl<'t> ReportBuilder<'t> {
             text_facts: Vec::new(),
             continuations: Vec::new(),
             footnotes: Vec::new(),
+            relationships: Vec::new(),
+            unsupported_fact_ids: HashSet::new(),
             holder_ancestors: Vec::new(),
             open_holders: Vec::new(),
             findings: Vec::new(),
@@ -223,12 +228,13 @@ impl<'t> ReportBuilder<'t> {
                 position: reader.position(),
             }),
             Some(Element::Fraction) => self.skip_unsupported(reader, start),
-            Some(Element::Tuple) => {
-                self.warn_unsupported(reader, start);
-                Ok(())
-            }
+            Some(Element::Tuple) => self.warn_unsupported(reader, start),
             Some(Element::Hidden | Element::References | Element::Resources) => {
                 self.find_unexpected(reader, start, "the body: it belongs in ix:header");
+                Ok(())
+            }
+            Some(Element::Relationship) => {
+                self.find_unexpected(reader, start, "the body: it belongs in ix:resources");
                 Ok(())
             }
             Some(Element::Other) | None => Ok(()),
@@ -266,11 +272,15 @@ impl<'t> ReportBuilder<'t> {
             }
             match element {
                 Some(Element::Tuple) => {
-                    self.warn_unsupported(reader, child);
+                    self.warn_unsupported(reader, child)?;
                     self.read_body(reader, true)
                 }
                 Some(
-                    Element::Hidden | Element::References | Element::Resources | Element::Other,
+                    Element::Hidden
+                    | Element::References
+                    | Element::Resources
+                    | Element::Relationship
+                    | Element::Other,
                 )
                 | None => self.read_body(reader, true),
                 Some(_) => self.read_element(reader, child, true),
@@ -351,9 +361,10 @@ impl<'t> ReportBuilder<'t> {
                 self.report.units.push(unit);
                 Ok(())
             }
-            _ if is_named(reader, child, LINK, &["roleRef", "arcroleRef"])
-                || is_named(reader, child, IX, &["relationship"]) =>
-            {
+            _ if reader.element::<Element>(child) == Some(Element::Relationship) => {
+                self.read_relationship(reader, child)
+            }
+            _ if is_named(reader, child, LINK, &["roleRef", "arcroleRef"]) => {
                 self.skip_unsupported(reader, child)
             }
             _ => {
@@ -380,15 +391,25 @@ impl<'t> ReportBuilder<'t> {
         reader: &mut XmlReader<'_>,
         child: &BytesStart<'_>,
     ) -> Result<()> {
-        self.warn_unsupported(reader, child);
+        self.warn_unsupported(reader, child)?;
         reader.skip()
     }
 
-    fn warn_unsupported(&mut self, reader: &XmlReader<'_>, start: &BytesStart<'_>) {
+    /// Warns about an element that is not supported yet. The identifier of an
+    /// unsupported fact is kept, so relationships to it do not seem to lead nowhere.
+    fn warn_unsupported(&mut self, reader: &XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
+        if matches!(
+            reader.element::<Element>(start),
+            Some(Element::Fraction | Element::Tuple)
+        ) && let Some(id) = reader.token_attribute(start, names::ID)?
+        {
+            self.unsupported_fact_ids.insert(id);
+        }
         let element = reader.element_name(start);
         self.report
             .warnings
             .push(Warning::UnsupportedElement { element });
+        Ok(())
     }
 
     /// Adds a fact whose value is set once its content is read, which keeps facts in
@@ -454,6 +475,11 @@ impl<'t> ReportBuilder<'t> {
                 });
             }
         }
+        self.report.footnotes = std::mem::take(&mut self.footnotes)
+            .into_iter()
+            .map(|(footnote, _)| footnote)
+            .collect();
+        self.check_relationships();
         self.find_absent_parts();
         self.keep_target_facts();
         self.findings.extend(validate::report(&self.report));
@@ -489,29 +515,6 @@ impl<'t> ReportBuilder<'t> {
             let message = "the document has no ix:resources".to_owned();
             self.find(Rule::ResourcesAbsent, message, None);
         }
-    }
-
-    /// Leaves out the facts of other target documents, once every fact has been
-    /// checked, with one warning per target document.
-    fn keep_target_facts(&mut self) {
-        let mut others: Vec<(Option<String>, usize)> = Vec::new();
-        let mut targets = std::mem::take(&mut self.fact_targets).into_iter();
-        self.report.facts.retain(|_| {
-            let target = targets.next().flatten();
-            if target.as_deref() == self.target {
-                return true;
-            }
-            match others.iter_mut().find(|(other, _)| *other == target) {
-                Some((_, count)) => *count = count.saturating_add(1),
-                None => others.push((target, 1)),
-            }
-            false
-        });
-        self.report.warnings.extend(
-            others
-                .into_iter()
-                .map(|(target, facts)| Warning::OtherTarget { target, facts }),
-        );
     }
 }
 
