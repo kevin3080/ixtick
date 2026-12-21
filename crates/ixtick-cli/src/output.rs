@@ -7,11 +7,11 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
 };
 
 use ixtick_core::{
-    Context, Decimals, Dimension, Fact, FactValue, Period, QName, Report, Unit, Warning,
+    Context, Decimals, Dimension, Fact, FactValue, Footnote, Period, QName, Report, Unit, Warning,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -45,7 +45,21 @@ pub(crate) struct Extraction<'r> {
     schema_refs: &'r [String],
     namespaces: BTreeMap<String, String>,
     pub(crate) facts: Vec<FactOutput<'r>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    footnotes: Vec<FootnoteOutput<'r>>,
     pub(crate) warnings: Vec<WarningOutput>,
+}
+
+/// A footnote attached to at least one fact of the output.
+#[derive(Debug, Serialize)]
+struct FootnoteOutput<'r> {
+    id: &'r str,
+    role: &'r str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<&'r str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'r str>,
+    content: &'r str,
 }
 
 /// One fact, with everything needed to read it on its own.
@@ -71,6 +85,8 @@ pub(crate) struct FactOutput<'r> {
     pub(crate) inline: Option<InlineOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<SourceOutput<'r>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    footnotes: Vec<&'r str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -195,18 +211,76 @@ impl<'r> Extraction<'r> {
     ) -> Result<Self, OutputError> {
         let mut lines = LineIndex::new(input);
         let mut names = Names::default();
+        let footnotes_by_fact = footnotes_by_fact(report);
         let facts = facts
             .into_iter()
-            .map(|fact| fact_output(report, fact, &mut lines, &mut names))
+            .map(|fact| {
+                let mut output = fact_output(report, fact, &mut lines, &mut names)?;
+                if let Some(id) = fact.id.as_deref() {
+                    output.footnotes = footnotes_by_fact.get(id).cloned().unwrap_or_default();
+                }
+                Ok(output)
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let used: BTreeSet<&str> = facts
+            .iter()
+            .flat_map(|fact| fact.footnotes.iter().copied())
+            .collect();
+        let footnotes = report
+            .footnotes
+            .iter()
+            .filter(|footnote| used.contains(footnote.id.as_str()))
+            .map(footnote_output)
+            .collect();
         Ok(Self {
             format_version: FORMAT_VERSION,
             document,
             schema_refs: &report.schema_refs,
             namespaces: names.namespaces,
             facts,
+            footnotes,
             warnings: report.warnings.iter().map(warning_output).collect(),
         })
+    }
+}
+
+/// The identifiers of the footnotes of each fact, built once so that writing many
+/// facts does not search every relationship for each of them.
+fn footnotes_by_fact(report: &Report) -> HashMap<&str, Vec<&str>> {
+    let footnotes: BTreeSet<&str> = report
+        .footnotes
+        .iter()
+        .map(|footnote| footnote.id.as_str())
+        .collect();
+    let pairs = report.relationships.iter().flat_map(|relationship| {
+        relationship
+            .to
+            .iter()
+            .filter(|to| footnotes.contains(to.as_str()))
+            .flat_map(|to| {
+                relationship
+                    .from
+                    .iter()
+                    .map(move |from| (from.as_str(), to.as_str()))
+            })
+    });
+    let mut by_fact: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (from, to) in pairs {
+        let ids = by_fact.entry(from).or_default();
+        if !ids.contains(&to) {
+            ids.push(to);
+        }
+    }
+    by_fact
+}
+
+fn footnote_output(footnote: &Footnote) -> FootnoteOutput<'_> {
+    FootnoteOutput {
+        id: &footnote.id,
+        role: &footnote.role,
+        language: footnote.language.as_deref(),
+        title: footnote.title.as_deref(),
+        content: &footnote.content,
     }
 }
 
@@ -287,6 +361,7 @@ fn fact_output<'r>(
         context: &fact.context_ref,
         inline,
         source,
+        footnotes: Vec::new(),
     })
 }
 

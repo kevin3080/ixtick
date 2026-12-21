@@ -14,12 +14,14 @@ import os
 import subprocess
 import sys
 from decimal import Decimal
+from html.parser import HTMLParser
 from importlib.metadata import version
 from pathlib import Path
 
 from arelle import Cntlr, PluginManager
-from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelUnit
+from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelInlineFootnote, ModelUnit
 from arelle.ModelValue import QName
+from arelle.ModelXbrl import ModelXbrl
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -87,7 +89,48 @@ def value_of(fact: ModelFact) -> str | None:
     return fact.value
 
 
-def normalize(fact: ModelFact) -> dict:
+class _TextCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def visible_text(footnote) -> str:
+    """The text of a footnote with markup removed and whitespace collapsed, the same
+    for an Inline XBRL footnote (whose value is XHTML) and an instance footnote."""
+    if isinstance(footnote, ModelInlineFootnote):
+        collector = _TextCollector()
+        collector.feed(footnote.value)
+        collector.close()
+        text = "".join(collector.parts)
+    else:
+        text = "".join(footnote.itertext())
+    return " ".join(text.split())
+
+
+def footnotes_by_fact(model: ModelXbrl) -> dict[int, list[dict]]:
+    """The footnotes of each fact, keyed by the fact's object id, sorted by text."""
+    footnotes: dict[int, list[dict]] = {}
+    for relationship in model.relationshipSet("XBRL-footnotes").modelRelationships:
+        footnote = relationship.toModelObject
+        if footnote is None or isinstance(footnote, ModelFact):
+            continue
+        footnotes.setdefault(id(relationship.fromModelObject), []).append(
+            {
+                "role": footnote.role,
+                "language": footnote.xmlLang,
+                "text": visible_text(footnote),
+            }
+        )
+    for notes in footnotes.values():
+        notes.sort(key=lambda note: note["text"])
+    return footnotes
+
+
+def normalize(fact: ModelFact, footnotes: list[dict]) -> dict:
     context = fact.context
     return {
         "concept": qname_text(fact.qname),
@@ -102,6 +145,7 @@ def normalize(fact: ModelFact) -> dict:
         "is_nil": fact.isNil,
         "format": format_of(fact),
         "value": value_of(fact),
+        "footnotes": footnotes,
     }
 
 
@@ -121,8 +165,13 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str]]:
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
     try:
+        footnotes = footnotes_by_fact(model)
         facts = sorted(
-            (normalize(fact) for fact in model.factsInInstance if fact.context is not None),
+            (
+                normalize(fact, footnotes.get(id(fact), []))
+                for fact in model.factsInInstance
+                if fact.context is not None
+            ),
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})

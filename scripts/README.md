@@ -84,9 +84,14 @@ document (`fixtures/expected/arelle/`) and from the SEC-extracted instance
   "is_numeric": true,
   "is_nil": false,
   "format": "ixt:num-dot-decimal",
-  "value": "391035000000"
+  "value": "391035000000",
+  "footnotes": []
 }
 ```
+
+`footnotes` lists the footnotes attached to the fact, sorted by text: each with its
+role, language and visible text, markup removed and whitespace collapsed, so both
+sources write them alike.
 
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
