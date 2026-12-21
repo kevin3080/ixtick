@@ -4,11 +4,12 @@ mod filter;
 mod lines;
 mod output;
 mod table;
+mod validate;
 
 use std::{
     fs,
     io::{self, BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -17,6 +18,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use filter::FilterArgs;
 use ixtick_core::{inline::Reader, query::QueryError};
 use output::{Extraction, OutputError};
+use validate::Validation;
 
 /// Exact, validated XBRL extraction.
 #[derive(Debug, Parser)]
@@ -45,6 +47,26 @@ enum Command {
         #[command(flatten)]
         filter: FilterArgs,
     },
+    /// Check an Inline XBRL document against the rules of the specification. Exits
+    /// with status 1 when it breaks any.
+    Validate {
+        /// The Inline XBRL document, such as a 10-K `.htm` file.
+        file: PathBuf,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = ValidateFormat::Text)]
+        format: ValidateFormat,
+        /// Check this target document (`target` attribute) instead of the default one.
+        #[arg(long, value_name = "NAME")]
+        target: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ValidateFormat {
+    /// One line per finding, with its line and column, then a summary.
+    Text,
+    /// One JSON document with the findings.
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -79,19 +101,23 @@ impl From<serde_json::Error> for CliError {
 }
 
 fn main() -> ExitCode {
-    let Command::Extract {
-        file,
-        format,
-        pretty,
-        target,
-        filter,
-    } = Cli::parse().command;
-    let mut reader = Reader::new(ixtick_core::transforms());
-    if let Some(target) = target {
-        reader = reader.with_target(target);
-    }
-    match extract(&reader, &file, format, pretty, &filter) {
-        Ok(()) => ExitCode::SUCCESS,
+    let result = match Cli::parse().command {
+        Command::Extract {
+            file,
+            format,
+            pretty,
+            target,
+            filter,
+        } => extract(&reader(target), &file, format, pretty, &filter).map(|()| true),
+        Command::Validate {
+            file,
+            format,
+            target,
+        } => validate(&reader(target), &file, format),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(CliError::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
         }
@@ -107,22 +133,55 @@ fn main() -> ExitCode {
     }
 }
 
+fn reader(target: Option<String>) -> Reader {
+    let reader = Reader::new(ixtick_core::transforms());
+    match target {
+        Some(target) => reader.with_target(target),
+        None => reader,
+    }
+}
+
+fn read_file(file: &Path) -> Result<Vec<u8>, CliError> {
+    fs::read(file).map_err(|source| CliError::Read {
+        path: file.display().to_string(),
+        source,
+    })
+}
+
+fn file_name(file: &Path) -> String {
+    file.file_name().map_or_else(
+        || file.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Prints the findings of a document and tells whether it is valid.
+fn validate(reader: &Reader, file: &Path, format: ValidateFormat) -> Result<bool, CliError> {
+    let input = read_file(file)?;
+    let report = reader.read(&input)?;
+    let validation = Validation::new(&report, &input);
+    let mut out = BufWriter::new(io::stdout().lock());
+    match format {
+        ValidateFormat::Text => validation.write_text(&mut out, &file_name(file))?,
+        ValidateFormat::Json => {
+            serde_json::to_writer(&mut out, &validation)?;
+            out.write_all(b"\n")?;
+        }
+    }
+    out.flush()?;
+    Ok(validation.valid)
+}
+
 fn extract(
     reader: &Reader,
-    file: &PathBuf,
+    file: &Path,
     format: Format,
     pretty: bool,
     filter: &FilterArgs,
 ) -> Result<(), CliError> {
-    let input = fs::read(file).map_err(|source| CliError::Read {
-        path: file.display().to_string(),
-        source,
-    })?;
+    let input = read_file(file)?;
     let report = reader.read(&input)?;
-    let name = file.file_name().map_or_else(
-        || file.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
+    let name = file_name(file);
     let filter = filter.to_filter(&report)?;
     let document = Extraction::new(&report, filter.select(&report), &input, name)?;
     let mut out = BufWriter::new(io::stdout().lock());

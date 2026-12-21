@@ -94,10 +94,26 @@ The command exits with 1 and an error on standard error when the document is inv
 and with 2 when the options are, for example a `--concept` prefix the document does not
 use.
 
+`ixtick validate` checks a document against the rules of the Inline XBRL
+specification and its schema, and lists every rule it breaks with its line and column:
+
+```sh
+ixtick validate aapl-20260926.htm
+```
+
+```text
+aapl-20260926.htm: valid
+```
+
+It exits with 1 when the document breaks a rule; `--format json` prints the findings
+as JSON.
+
 ## Status
 
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
-continuations included; validation, footnotes and taxonomies come next. The Rust API
+continuations included, and checks the rules of the Inline XBRL specification;
+validation of the XBRL instance and its calculations, footnotes and taxonomies come
+next. The Rust API
 and the output format may still change.
 
 ## Performance
