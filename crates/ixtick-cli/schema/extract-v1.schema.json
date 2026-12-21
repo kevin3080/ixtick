@@ -20,10 +20,31 @@
       "description": "Namespace of every prefix used in names."
     },
     "facts": { "type": "array", "items": { "$ref": "#/$defs/fact" } },
+    "footnotes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/footnote" },
+      "description": "Footnotes attached to at least one fact of the output, in document order. Absent when there are none."
+    },
     "warnings": { "type": "array", "items": { "$ref": "#/$defs/warning" } }
   },
   "$defs": {
     "name": { "type": "string", "minLength": 1 },
+    "footnote": {
+      "type": "object",
+      "required": ["id", "role", "content"],
+      "additionalProperties": false,
+      "description": "A footnote that relationships attach to facts.",
+      "properties": {
+        "id": { "type": "string" },
+        "role": {
+          "type": "string",
+          "description": "The footnote role: http://www.xbrl.org/2003/role/footnote unless the document gives another."
+        },
+        "language": { "type": "string", "description": "Language of the footnote (`xml:lang`)." },
+        "title": { "type": "string" },
+        "content": { "type": "string", "description": "The content as XHTML, continuations included." }
+      }
+    },
     "date": {
       "type": "string",
       "pattern": "^-?[0-9]{4,}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?)?$",
@@ -121,6 +142,12 @@
               "description": "The text as displayed, before any transformation or scale."
             }
           }
+        },
+        "footnotes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "Identifiers of the footnotes attached to the fact, listed in `footnotes`. Absent when it has none."
         }
       },
       "allOf": [

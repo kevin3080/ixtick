@@ -93,7 +93,7 @@ impl ReportBuilder<'_> {
             Some(Element::Footnote) => self.read_footnote(reader, child, hidden)?,
             Some(element) => {
                 if element == Element::Tuple {
-                    self.warn_unsupported(reader, child);
+                    self.warn_unsupported(reader, child)?;
                 }
                 self.read_content(reader, hidden)?
             }

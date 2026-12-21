@@ -6,7 +6,7 @@ use quick_xml::events::BytesStart;
 use super::{ReportBuilder, content::Content};
 use crate::{
     error::{Error, Result},
-    model::{Fact, FactValue, InlineSource, QName, Rule},
+    model::{Fact, FactValue, Footnote, InlineSource, QName, Rule},
     xml::{
         XmlReader,
         names::{self, ix::Element, xsi},
@@ -128,8 +128,8 @@ impl ReportBuilder<'_> {
         Ok(content)
     }
 
-    /// Reads the `ix:footnote` whose start tag was just read. Footnotes are not part
-    /// of the report yet; their continuation chains are still checked.
+    /// Reads the `ix:footnote` whose start tag was just read. Its content is known
+    /// once its continuation chain is resolved.
     pub(super) fn read_footnote(
         &mut self,
         reader: &mut XmlReader<'_>,
@@ -146,17 +146,27 @@ impl ReportBuilder<'_> {
             );
         }
         let position = reader.position();
-        if let Some(id) = reader.token_attribute(start, names::ID)? {
-            self.register_element_id(reader, &id)?;
-        }
+        let id = reader.required_token(start, "ix:footnote", names::ID)?;
+        self.register_element_id(reader, &id)?;
+        let footnote = Footnote {
+            id,
+            role: reader.attribute(start, names::FOOTNOTE_ROLE)?.map_or_else(
+                || Footnote::DEFAULT_ROLE.to_owned(),
+                |role| role.trim().to_owned(),
+            ),
+            language: reader.language().map(str::to_owned),
+            title: reader.attribute(start, names::TITLE)?,
+            content: String::new(),
+        };
         let continued_at = reader.token_attribute(start, names::CONTINUED_AT)?;
         let (holder, content) = self.read_holder(reader, hidden)?;
-        self.footnotes.push(Chain {
+        let chain = Chain {
             holder,
             content: content.clone(),
             continued_at,
             position,
-        });
+        };
+        self.footnotes.push((footnote, chain));
         Ok(content)
     }
 
@@ -439,10 +449,22 @@ mod tests {
     fn footnote_chains_are_checked() {
         let body = r#"<ix:footnote id="fn" continuedAt="more">Note</ix:footnote><ix:continuation id="more">s</ix:continuation>"#;
         assert_eq!(values(&read(body).unwrap()).len(), 1);
-        let dangling = r#"<ix:footnote continuedAt="none">Note</ix:footnote>"#;
+        let dangling = r#"<ix:footnote id="fn" continuedAt="none">Note</ix:footnote>"#;
         assert!(matches!(
             read(dangling),
             Err(Error::DanglingContinuation { .. })
+        ));
+    }
+
+    #[test]
+    fn footnotes_must_have_an_id() {
+        assert!(matches!(
+            read("<ix:footnote>Note</ix:footnote>"),
+            Err(Error::MissingAttribute {
+                element: "ix:footnote",
+                attribute: "id",
+                ..
+            })
         ));
     }
 

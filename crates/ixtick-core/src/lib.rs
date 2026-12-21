@@ -41,8 +41,8 @@ pub use error::{Error, Result};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
-    Context, Decimals, Dimension, Entity, Fact, FactValue, Finding, InlineSource, Period,
-    PeriodDate, QName, Report, Rule, Severity, Unit, Warning,
+    Context, Decimals, Dimension, Entity, Fact, FactValue, Finding, Footnote, InlineSource, Period,
+    PeriodDate, QName, Relationship, Report, Rule, Severity, Unit, Warning,
 };
 
 use transform::TransformRegistry;

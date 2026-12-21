@@ -264,6 +264,37 @@ fn marks_values_that_are_markup() {
 }
 
 #[test]
+fn lists_the_footnotes_of_the_facts_it_writes() {
+    let noted = DOCUMENT
+        .replace(
+            r#"<ix:nonNumeric name="dei:DocumentType""#,
+            r#"<ix:footnote id="n" xml:lang="en">Restated.</ix:footnote><ix:nonNumeric id="t" name="dei:DocumentType""#,
+        )
+        .replace(
+            "</ix:resources>",
+            r#"<ix:relationship fromRefs="t" toRefs="n"/></ix:resources>"#,
+        );
+    let path = write("footnotes.htm", &noted);
+    let output: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+    assert_valid(&output);
+    assert_eq!(output["facts"][0]["footnotes"], json!(["n"]));
+    assert_eq!(output["facts"][1].get("footnotes"), None);
+    assert_eq!(
+        output["footnotes"],
+        json!([{
+            "id": "n",
+            "role": "http://www.xbrl.org/2003/role/footnote",
+            "language": "en",
+            "content": "Restated."
+        }])
+    );
+    let filtered = extract(&path, &["--concept", "Assets"]).stdout;
+    let filtered: Value = serde_json::from_slice(&filtered).unwrap();
+    assert_valid(&filtered);
+    assert_eq!(filtered.get("footnotes"), None);
+}
+
+#[test]
 fn rejects_an_unknown_prefix_as_a_usage_error() {
     let path = write("prefix.htm", DOCUMENT);
     let output = ixtick(&[
@@ -378,6 +409,7 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per compared field")]
 fn line(
     concept: &Value,
     entity: &Value,
@@ -386,11 +418,35 @@ fn line(
     unit: &Value,
     decimals: &Value,
     value: &Value,
+    mut footnotes: Vec<Value>,
 ) -> String {
-    format!("{concept} {entity} {period} {dimensions} {unit} {decimals} {value}")
+    footnotes.sort_by_key(|footnote| footnote["text"].to_string());
+    let footnotes = Value::from(footnotes);
+    format!("{concept} {entity} {period} {dimensions} {unit} {decimals} {value} {footnotes}")
+}
+
+/// The footnotes of the output by identifier, in the form of the Arelle references:
+/// role, language and the visible text with whitespace collapsed.
+fn output_footnotes(output: &Value) -> BTreeMap<String, Value> {
+    let Some(footnotes) = output["footnotes"].as_array() else {
+        return BTreeMap::new();
+    };
+    footnotes
+        .iter()
+        .map(|footnote| {
+            let content = footnote["content"].as_str().unwrap();
+            let text = visible_text(content.as_bytes(), usize::MAX);
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let id = footnote["id"].as_str().unwrap().to_owned();
+            let form =
+                json!({ "role": footnote["role"], "language": footnote["language"], "text": text });
+            (id, form)
+        })
+        .collect()
 }
 
 fn output_lines(output: &Value) -> Vec<String> {
+    let footnotes = output_footnotes(output);
     let mut lines: Vec<String> = output["facts"]
         .as_array()
         .unwrap()
@@ -414,6 +470,12 @@ fn output_lines(output: &Value) -> Vec<String> {
                 &fact["unit"],
                 &decimals,
                 &fact["value"],
+                fact["footnotes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|id| footnotes[id.as_str().unwrap()].clone())
+                    .collect(),
             )
         })
         .collect();
@@ -440,6 +502,7 @@ fn reference_lines(reference: &Value) -> Vec<String> {
                 &fact["unit"],
                 &fact["decimals"],
                 &value,
+                fact["footnotes"].as_array().cloned().unwrap_or_default(),
             )
         })
         .collect();

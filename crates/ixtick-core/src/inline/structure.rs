@@ -68,6 +68,10 @@ fn declared(element: Element) -> Option<(&'static [&'static str], Others)> {
         ),
         Element::Continuation => (&["continuedAt", "id"], Others::None),
         Element::Footnote => (&["continuedAt", "footnoteRole", "id", "title"], Others::Xml),
+        Element::Relationship => (
+            &["arcrole", "fromRefs", "linkRole", "order", "toRefs"],
+            Others::Xml,
+        ),
         Element::Fraction | Element::Tuple | Element::Other => return None,
     })
 }
@@ -76,7 +80,7 @@ fn declared(element: Element) -> Option<(&'static [&'static str], Others)> {
 fn rejects_xbrli_attributes(element: Element) -> bool {
     matches!(
         element,
-        Element::NonFraction | Element::NonNumeric | Element::References
+        Element::NonFraction | Element::NonNumeric | Element::References | Element::Relationship
     )
 }
 

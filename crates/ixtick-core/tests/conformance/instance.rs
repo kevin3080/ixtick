@@ -1,8 +1,14 @@
-//! Reads the facts of an expected XBRL instance, and compares facts in a form that
-//! does not depend on how each side writes them: context and unit identifiers,
-//! prefixes, number formatting and namespace declarations are left out.
+//! Reads the facts and footnote relationships of an expected XBRL instance, and
+//! compares them in a form that does not depend on how each side writes them:
+//! context, unit and fact identifiers, prefixes, number formatting and namespace
+//! declarations are left out.
 
-use std::{collections::BTreeMap, fmt, fmt::Write as _, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    fmt::Write as _,
+    str::FromStr,
+};
 
 use quick_xml::{
     NsReader, XmlVersion,
@@ -16,6 +22,8 @@ const XBRLI: &str = "http://www.xbrl.org/2003/instance";
 const XBRLDI: &str = "http://xbrl.org/2006/xbrldi";
 const LINK: &str = "http://www.xbrl.org/2003/linkbase";
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
+const XLINK: &str = "http://www.w3.org/1999/xlink";
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// One fact with its context and unit resolved, ready to compare.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,6 +144,7 @@ impl Context {
 }
 
 struct RawFact {
+    id: Option<String>,
     concept: String,
     context: String,
     unit: Option<String>,
@@ -144,13 +153,33 @@ struct RawFact {
     text: String,
 }
 
-/// The facts of the XBRL instance `xml`, with tuples and footnotes left out.
-pub fn facts(xml: &[u8]) -> Vec<Fact> {
+/// The facts of an XBRL instance and its footnote relationships.
+pub struct Instance {
+    pub facts: Vec<Fact>,
+    pub relationships: BTreeSet<String>,
+}
+
+/// One end of a footnote arc as written in a `link:footnoteLink`.
+enum Resource {
+    Fact(String),
+    Footnote(String),
+}
+
+#[derive(Default)]
+struct FootnoteLink {
+    role: String,
+    resources: Vec<(String, Resource)>,
+    arcs: Vec<(String, String, String, String)>,
+}
+
+/// The facts and relationships of the XBRL instance `xml`, with tuples left out.
+pub fn read(xml: &[u8]) -> Instance {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut contexts = BTreeMap::new();
     let mut units = BTreeMap::new();
     let mut raw_facts = Vec::new();
+    let mut links = Vec::new();
     let mut depth = 0;
     loop {
         match reader.read_event().unwrap() {
@@ -169,8 +198,13 @@ pub fn facts(xml: &[u8]) -> Vec<Fact> {
                         let id = attribute(&reader, &start, "", "id").unwrap();
                         units.insert(id, unit(&mut reader));
                     }
+                    (LINK, "footnoteLink") => {
+                        let role = attribute(&reader, &start, XLINK, "role").unwrap_or_default();
+                        links.push(footnote_link(&mut reader, xml, role));
+                    }
                     (LINK, _) => skip(&mut reader),
                     _ => raw_facts.push(RawFact {
+                        id: attribute(&reader, &start, "", "id"),
                         concept: clark(&namespace, &local_name),
                         context: attribute(&reader, &start, "", "contextRef").unwrap_or_default(),
                         unit: attribute(&reader, &start, "", "unitRef"),
@@ -191,12 +225,14 @@ pub fn facts(xml: &[u8]) -> Vec<Fact> {
             _ => {}
         }
     }
-    raw_facts
+    let mut by_id = BTreeMap::new();
+    let facts = raw_facts
         .into_iter()
         .filter_map(|fact| {
             let context = contexts.get(&fact.context)?;
             let numeric = fact.unit.is_some();
-            Some(Fact {
+            let id = fact.id;
+            let fact = Fact {
                 concept: fact.concept,
                 entity: context.entity.clone(),
                 period: context.period(),
@@ -206,9 +242,126 @@ pub fn facts(xml: &[u8]) -> Vec<Fact> {
                     .map_or_else(String::new, |id| units.get(&id).cloned().unwrap_or(id)),
                 decimals: fact.decimals.unwrap_or_default(),
                 value: value((!fact.nil).then_some(fact.text.as_str()), numeric),
-            })
+            };
+            if let Some(id) = id {
+                by_id.insert(id, fact.to_string());
+            }
+            Some(fact)
         })
-        .collect()
+        .collect();
+    let relationships = links
+        .iter()
+        .flat_map(|link| link_relationships(link, &by_id))
+        .collect();
+    Instance {
+        facts,
+        relationships,
+    }
+}
+
+/// The comparable form of one relationship from a fact to a footnote or a fact.
+pub fn relationship(link_role: &str, arcrole: &str, order: &str, from: &str, to: &str) -> String {
+    let order = Decimal::from_str(order.trim()).map_or_else(
+        |_| order.trim().to_owned(),
+        |order| order.normalize().to_string(),
+    );
+    format!("{link_role} {arcrole} order={order}: {from} -> {to}")
+}
+
+/// The comparable form of a footnote as the end of a relationship.
+pub fn footnote(role: &str, language: &str, title: &str, content: &str) -> String {
+    format!(
+        "footnote {role} lang={} title={title:?} {:?}",
+        language.to_lowercase(),
+        value(Some(content), false)
+    )
+}
+
+fn link_relationships(link: &FootnoteLink, facts: &BTreeMap<String, String>) -> Vec<String> {
+    let ends = |label: &str| -> Vec<String> {
+        link.resources
+            .iter()
+            .filter(|(resource_label, _)| resource_label == label)
+            .map(|(_, resource)| match resource {
+                Resource::Fact(id) => facts.get(id).map_or_else(|| format!("#{id}"), Clone::clone),
+                Resource::Footnote(footnote) => footnote.clone(),
+            })
+            .collect()
+    };
+    let mut relationships = Vec::new();
+    for (from, to, arcrole, order) in &link.arcs {
+        for source in ends(from) {
+            for destination in ends(to) {
+                relationships.push(relationship(
+                    &link.role,
+                    arcrole,
+                    order,
+                    &source,
+                    &destination,
+                ));
+            }
+        }
+    }
+    relationships
+}
+
+fn footnote_link(reader: &mut NsReader<&[u8]>, xml: &[u8], role: String) -> FootnoteLink {
+    let mut link = FootnoteLink {
+        role,
+        ..FootnoteLink::default()
+    };
+    loop {
+        match reader.read_event().unwrap() {
+            Event::Start(start) => {
+                let (namespace, local_name) = element(reader, &start);
+                let xlink = |name| attribute(reader, &start, XLINK, name).unwrap_or_default();
+                let label = xlink("label");
+                match (namespace.as_str(), local_name.as_str()) {
+                    (LINK, "loc") => {
+                        let href = xlink("href");
+                        let id = href.rsplit('#').next().unwrap_or_default().to_owned();
+                        link.resources.push((label, Resource::Fact(id)));
+                        skip(reader);
+                    }
+                    (LINK, "footnoteArc") => {
+                        let order = attribute(reader, &start, "", "order").unwrap_or_default();
+                        link.arcs
+                            .push((xlink("from"), xlink("to"), xlink("arcrole"), order));
+                        skip(reader);
+                    }
+                    (LINK, "footnote") => {
+                        let role = xlink("role");
+                        let title = xlink("title");
+                        let language = attribute(reader, &start, XML, "lang").unwrap_or_default();
+                        let content = inner_xml(reader, xml);
+                        let footnote = footnote(&role, &language, &title, &content);
+                        link.resources.push((label, Resource::Footnote(footnote)));
+                    }
+                    _ => skip(reader),
+                }
+            }
+            Event::End(_) | Event::Eof => return link,
+            _ => {}
+        }
+    }
+}
+
+/// The content of the element whose start tag was just read, as written, and the
+/// reader moved past its end tag.
+fn inner_xml(reader: &mut NsReader<&[u8]>, xml: &[u8]) -> String {
+    let start = usize::try_from(reader.buffer_position()).unwrap();
+    let mut end = start;
+    let mut depth = 1;
+    while depth > 0 {
+        end = usize::try_from(reader.buffer_position()).unwrap();
+        match reader.read_event().unwrap() {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    String::from_utf8_lossy(&xml[start..end]).into_owned()
 }
 
 pub fn dimensions(dimensions: &BTreeMap<String, String>) -> String {
