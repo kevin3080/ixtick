@@ -53,8 +53,9 @@ impl fmt::Display for Finding {
     }
 }
 
-/// A rule of the Inline XBRL 1.1 specification or its schema. The name of each rule
-/// is the code the XBRL International conformance suite uses for it, where it has one.
+/// A rule a document or its facts may break. The code of each rule is the one the
+/// XBRL International conformance suites use for it, or Arelle's where they have none,
+/// so results can be compared with other processors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -77,13 +78,29 @@ pub enum Rule {
     EmptyElement,
     /// An Inline XBRL element has an attribute its schema does not declare.
     UnexpectedAttribute,
+    /// A duration context does not end after it starts (XBRL 2.1 §4.7.2). A date as
+    /// the end of a period means the end of that day, so a period may start and end on
+    /// the same date.
+    PeriodStartAfterEnd,
+    /// A segment holds an element of the XBRL instance namespace (XBRL 2.1 §4.7.3.2).
+    SegmentXbrliElement,
+    /// A scenario holds an element of the XBRL instance namespace (XBRL 2.1 §4.7.4).
+    ScenarioXbrliElement,
+    /// Numeric facts for the same concept, equivalent contexts and equivalent units
+    /// have values that do not agree within their `decimals`, as the XBRL International
+    /// note *Handling Duplicate Facts in XBRL and Inline XBRL* defines it. XBRL 2.1
+    /// allows them, so this is a warning; some regulators reject them.
+    InconsistentDuplicateFacts,
 }
 
 impl Rule {
     /// How serious breaking the rule is.
     #[must_use]
     pub fn severity(self) -> Severity {
-        Severity::Error
+        match self {
+            Self::InconsistentDuplicateFacts => Severity::Warning,
+            _ => Severity::Error,
+        }
     }
 
     /// The rule's name, as in the conformance suite.
@@ -98,6 +115,10 @@ impl Rule {
             Self::UnexpectedElement => "UnexpectedElement",
             Self::EmptyElement => "EmptyElement",
             Self::UnexpectedAttribute => "UnexpectedAttribute",
+            Self::PeriodStartAfterEnd => "xbrl.4.7.2:periodStartBeforeEnd",
+            Self::SegmentXbrliElement => "xbrl.4.7.3.2:segmentXbrliElement",
+            Self::ScenarioXbrliElement => "xbrl.4.7.4:scenarioXbrliElement",
+            Self::InconsistentDuplicateFacts => "InconsistentDuplicateFacts",
         }
     }
 }
@@ -116,12 +137,15 @@ impl fmt::Display for Rule {
 pub enum Severity {
     /// The document breaks the specification: it is invalid.
     Error,
+    /// The document is valid, but something in it is likely a mistake.
+    Warning,
 }
 
 impl fmt::Display for Severity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Error => "error",
+            Self::Warning => "warning",
         })
     }
 }

@@ -49,8 +49,9 @@ pub enum Period {
 
 /// A date or date-time as written in a period.
 ///
-/// XBRL periods are usually plain dates. The meaning of a date as the end of a period
-/// (the end of that day) is part of the XBRL specification and is left to consumers.
+/// XBRL periods are usually plain dates. A date keeps its form as written;
+/// [`as_start`](Self::as_start) and [`as_end`](Self::as_end) give the point in time it
+/// stands for, as XBRL 2.1 defines it.
 ///
 /// ```
 /// use ixtick_core::PeriodDate;
@@ -65,6 +66,48 @@ pub enum PeriodDate {
     Date(civil::Date),
     /// A date and time (`xs:dateTime`).
     DateTime(civil::DateTime),
+}
+
+impl PeriodDate {
+    /// The point in time this date stands for as the start of a period: a plain date
+    /// means the start of that day.
+    ///
+    /// ```
+    /// use ixtick_core::PeriodDate;
+    /// use jiff::civil::date;
+    ///
+    /// let start = PeriodDate::Date(date(2026, 1, 1)).as_start();
+    /// assert_eq!(start, date(2026, 1, 1).at(0, 0, 0, 0));
+    /// ```
+    #[must_use]
+    pub fn as_start(self) -> civil::DateTime {
+        match self {
+            Self::Date(date) => date.to_datetime(civil::Time::midnight()),
+            Self::DateTime(date_time) => date_time,
+        }
+    }
+
+    /// The point in time this date stands for as an instant or the end of a period: a
+    /// plain date means the end of that day, which is midnight of the next one.
+    ///
+    /// ```
+    /// use ixtick_core::PeriodDate;
+    /// use jiff::civil::date;
+    ///
+    /// let end = PeriodDate::Date(date(2026, 12, 31)).as_end();
+    /// assert_eq!(end, date(2027, 1, 1).at(0, 0, 0, 0));
+    /// ```
+    #[must_use]
+    pub fn as_end(self) -> civil::DateTime {
+        match self {
+            // The last representable day has no next midnight; its last instant is
+            // the closest point in time.
+            Self::Date(date) => date.tomorrow().map_or(civil::DateTime::MAX, |next| {
+                next.to_datetime(civil::Time::midnight())
+            }),
+            Self::DateTime(date_time) => date_time,
+        }
+    }
 }
 
 impl fmt::Display for PeriodDate {
@@ -124,6 +167,17 @@ mod tests {
         assert_eq!(
             PeriodDate::DateTime(date_time).to_string(),
             "2025-12-31T23:59:00"
+        );
+    }
+
+    #[test]
+    fn date_times_stand_for_themselves_and_the_last_day_ends_at_the_maximum() {
+        let date_time = civil::date(2025, 12, 31).at(23, 59, 0, 0);
+        assert_eq!(PeriodDate::DateTime(date_time).as_start(), date_time);
+        assert_eq!(PeriodDate::DateTime(date_time).as_end(), date_time);
+        assert_eq!(
+            PeriodDate::Date(civil::Date::MAX).as_end(),
+            civil::DateTime::MAX
         );
     }
 

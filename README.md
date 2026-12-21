@@ -105,8 +105,10 @@ ixtick validate aapl-20260926.htm
 aapl-20260926.htm: valid
 ```
 
-It exits with 1 when the document breaks a rule; `--format json` prints the findings
-as JSON.
+It checks the XBRL 2.1 rules a document can break on its own too, such as a period
+that ends before it starts, and warns about duplicate facts whose values disagree.
+It exits with 1 when the document breaks a rule, not for warnings; `--format json`
+prints the findings as JSON.
 
 ## Status
 

@@ -17,8 +17,9 @@ use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
     model::{Fact, Finding, Report, Rule, Warning},
-    resources::{OtherContent, for_each_child, read_context, read_unit},
+    resources::{ContextNotes, OtherContent, for_each_child, read_context, read_unit},
     transform::TransformRegistry,
+    validate,
     xml::{
         XmlReader,
         names::{self, IX, LINK, ix::Element, link, xbrli, xlink},
@@ -334,9 +335,10 @@ impl<'t> ReportBuilder<'t> {
         self.check_attributes(reader, start, Element::Resources)?;
         for_each_child(reader, |reader, child| match reader.element(child) {
             Some(xbrli::Element::Context) => {
-                let mut other = Vec::new();
-                let context = read_context(reader, child, &mut other)?;
-                self.find_misplaced(&other);
+                let mut notes = ContextNotes::default();
+                let context = read_context(reader, child, &mut notes)?;
+                self.find_misplaced(&notes.other);
+                self.findings.append(&mut notes.findings);
                 self.claim_id(reader, &context.id)?;
                 register(reader, &mut self.context_ids, &context.id, Limit::Contexts)?;
                 self.report.contexts.push(context);
@@ -454,6 +456,7 @@ impl<'t> ReportBuilder<'t> {
         }
         self.find_absent_parts();
         self.keep_target_facts();
+        self.findings.extend(validate::report(&self.report));
         self.report.findings = self.findings;
         Ok(self.report)
     }
