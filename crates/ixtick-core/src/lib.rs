@@ -34,6 +34,7 @@ pub mod query;
 pub mod regulator;
 mod resources;
 pub mod transform;
+mod validate;
 mod xml;
 
 pub use error::{Error, Result};

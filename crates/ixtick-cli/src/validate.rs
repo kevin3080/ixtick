@@ -122,6 +122,27 @@ mod tests {
     }
 
     #[test]
+    fn warnings_leave_a_document_valid() {
+        let html = r#"<html xmlns="http://www.w3.org/1999/xhtml"
+            xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:xbrli="http://www.xbrl.org/2003/instance"
+            xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"
+            xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:ex="urn:ex"><body>
+            <ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="a.xsd"/></ix:references>
+            <ix:resources><xbrli:context id="c"><xbrli:entity><xbrli:identifier scheme="s">1</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+            <xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit></ix:resources></ix:header>
+            <ix:nonFraction name="ex:A" contextRef="c" unitRef="u" decimals="0">1</ix:nonFraction>
+            <ix:nonFraction name="ex:A" contextRef="c" unitRef="u" decimals="0">2</ix:nonFraction>
+            </body></html>"#;
+        let validation = validation(html);
+        assert!(validation.valid);
+        let mut out = Vec::new();
+        validation.write_text(&mut out, "a.htm").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("warning InconsistentDuplicateFacts: ex:A is reported"));
+    }
+
+    #[test]
     fn serializes_severity_rule_and_place() {
         let json = serde_json::to_value(validation(HTML)).unwrap();
         assert_eq!(json["valid"], false);

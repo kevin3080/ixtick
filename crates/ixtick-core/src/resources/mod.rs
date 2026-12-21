@@ -8,7 +8,7 @@ mod unit;
 
 use quick_xml::events::{BytesStart, Event};
 
-pub(crate) use context::read_context;
+pub(crate) use context::{ContextNotes, read_context};
 pub(crate) use unit::read_unit;
 
 use crate::{
@@ -82,7 +82,7 @@ mod tests {
     use super::*;
     use crate::{
         limits::Limits,
-        model::{Context, Dimension, Period, PeriodDate, QName, Unit},
+        model::{Context, Dimension, Period, PeriodDate, QName, Rule, Unit},
     };
 
     const NAMESPACES: &str = r#"xmlns:xbrli="http://www.xbrl.org/2003/instance"
@@ -106,7 +106,7 @@ mod tests {
 
     fn context(xml: &str) -> Result<Context> {
         with_reader(xml, |reader, start| {
-            read_context(reader, start, &mut Vec::new())
+            read_context(reader, start, &mut ContextNotes::default())
         })
     }
 
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn notes_segment_content_without_dimensional_meaning() {
-        let mut other = Vec::new();
+        let mut notes = ContextNotes::default();
         with_reader(
             &format!(
                 r#"<xbrli:context id="c"><xbrli:entity>
@@ -207,11 +207,62 @@ mod tests {
                 </xbrli:entity>{}</xbrli:context>"#,
                 "<xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>"
             ),
-            |reader, start| read_context(reader, start, &mut other),
+            |reader, start| read_context(reader, start, &mut notes),
         )
         .unwrap();
-        let names: Vec<String> = other.iter().map(|other| other.name.to_string()).collect();
+        let names: Vec<String> = notes
+            .other
+            .iter()
+            .map(|other| other.name.to_string())
+            .collect();
         assert_eq!(names, ["ex:other", "ex:nested"]);
+        assert_eq!(notes.findings, []);
+    }
+
+    fn context_findings(xml: &str) -> Vec<Rule> {
+        let mut notes = ContextNotes::default();
+        with_reader(xml, |reader, start| read_context(reader, start, &mut notes)).unwrap();
+        notes.findings.iter().map(|finding| finding.rule).collect()
+    }
+
+    fn duration(start: &str, end: &str) -> String {
+        format!(
+            r#"<xbrli:context id="c">{ENTITY}<xbrli:period>
+                <xbrli:startDate>{start}</xbrli:startDate><xbrli:endDate>{end}</xbrli:endDate>
+            </xbrli:period></xbrli:context>"#
+        )
+    }
+
+    #[test]
+    fn periods_must_end_after_they_start() {
+        assert_eq!(context_findings(&duration("2025-01-01", "2025-01-01")), []);
+        assert_eq!(
+            context_findings(&duration("2025-01-02", "2025-01-01")),
+            [Rule::PeriodStartAfterEnd]
+        );
+        assert_eq!(
+            context_findings(&duration("2025-01-01T12:00:00", "2025-01-01T12:00:00")),
+            [Rule::PeriodStartAfterEnd]
+        );
+        assert_eq!(
+            context_findings(&duration("2025-01-01T12:00:00", "2025-01-01")),
+            []
+        );
+    }
+
+    #[test]
+    fn segments_and_scenarios_must_not_hold_xbrli_elements() {
+        let xml = r#"<xbrli:context id="c"><xbrli:entity>
+                <xbrli:identifier scheme="s">1</xbrli:identifier>
+                <xbrli:segment><ex:a><xbrli:measure>x</xbrli:measure></ex:a></xbrli:segment>
+            </xbrli:entity>
+            <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>
+            <xbrli:scenario><xbrli:instant>2025-12-31</xbrli:instant></xbrli:scenario>
+        </xbrli:context>"#;
+        assert_eq!(
+            context_findings(xml),
+            [Rule::SegmentXbrliElement, Rule::ScenarioXbrliElement]
+        );
     }
 
     #[test]

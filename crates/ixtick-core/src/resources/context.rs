@@ -4,42 +4,69 @@ use quick_xml::events::BytesStart;
 use super::{OtherContent, for_each_child, missing, skip_noting, unexpected};
 use crate::{
     error::{Error, Result},
-    model::{Context, Dimension, Entity, Period, PeriodDate},
+    model::{Context, Dimension, Entity, Finding, Period, PeriodDate, Rule},
     xml::{
         XmlReader,
-        names::{self, xbrldi, xbrli::Element},
+        names::{self, XBRLI, xbrldi, xbrli::Element},
     },
 };
 
-/// Reads an `xbrli:context` whose start tag was just read, adding to `other` the
-/// segment and scenario content it skips.
+/// What reading contexts noted besides the contexts themselves.
+#[derive(Debug, Default)]
+pub(crate) struct ContextNotes {
+    /// Segment and scenario content without dimensional meaning, for the rules of
+    /// each format.
+    pub(crate) other: Vec<OtherContent>,
+    /// The XBRL 2.1 rules the contexts break.
+    pub(crate) findings: Vec<Finding>,
+}
+
+/// Where a segment or scenario's content is.
+#[derive(Clone, Copy)]
+enum Holder {
+    Segment,
+    Scenario,
+}
+
+/// Reads an `xbrli:context` whose start tag was just read.
 pub(crate) fn read_context(
     reader: &mut XmlReader<'_>,
     start: &BytesStart<'_>,
-    other: &mut Vec<OtherContent>,
+    notes: &mut ContextNotes,
 ) -> Result<Context> {
+    let position = reader.event_start();
     let id = reader.required_token(start, "xbrli:context", names::ID)?;
     let mut entity = None;
     let mut period = None;
     let mut scenario = Vec::new();
     for_each_child(reader, |reader, child| {
         match reader.element(child) {
-            Some(Element::Entity) => entity = Some(read_entity(reader, other)?),
+            Some(Element::Entity) => entity = Some(read_entity(reader, notes)?),
             Some(Element::Period) => period = Some(read_period(reader)?),
-            Some(Element::Scenario) => scenario = read_dimensions(reader, other)?,
+            Some(Element::Scenario) => {
+                scenario = read_dimensions(reader, Holder::Scenario, notes)?;
+            }
             _ => return Err(unexpected(reader, "xbrli:context", child)),
         }
         Ok(())
     })?;
+    let period = period.ok_or_else(|| missing(reader, "xbrli:context", "xbrli:period"))?;
+    if let Period::Duration { start, end } = period
+        && end.as_end() <= start.as_start()
+    {
+        let message = format!("context `{id}` must end after it starts: {start} to {end}");
+        let finding = Finding::new(Rule::PeriodStartAfterEnd, message, Some(position));
+        notes.findings.push(finding);
+    }
     Ok(Context {
         id,
         entity: entity.ok_or_else(|| missing(reader, "xbrli:context", "xbrli:entity"))?,
-        period: period.ok_or_else(|| missing(reader, "xbrli:context", "xbrli:period"))?,
+        period,
         scenario,
     })
 }
 
-fn read_entity(reader: &mut XmlReader<'_>, other: &mut Vec<OtherContent>) -> Result<Entity> {
+fn read_entity(reader: &mut XmlReader<'_>, notes: &mut ContextNotes) -> Result<Entity> {
     let mut identifier = None;
     let mut segment = Vec::new();
     for_each_child(reader, |reader, child| {
@@ -49,7 +76,7 @@ fn read_entity(reader: &mut XmlReader<'_>, other: &mut Vec<OtherContent>) -> Res
                 let value = reader.read_text()?.trim().to_owned();
                 identifier = Some((scheme, value));
             }
-            Some(Element::Segment) => segment = read_dimensions(reader, other)?,
+            Some(Element::Segment) => segment = read_dimensions(reader, Holder::Segment, notes)?,
             _ => return Err(unexpected(reader, "xbrli:entity", child)),
         }
         Ok(())
@@ -114,12 +141,15 @@ fn read_date(reader: &mut XmlReader<'_>) -> Result<PeriodDate> {
 }
 
 /// Reads the dimension members of a segment or scenario. Other content, which XBRL
-/// 2.1 allows there, has no dimensional meaning: it is skipped and noted in `other`.
+/// 2.1 allows there unless it is in the XBRL instance namespace, has no dimensional
+/// meaning: it is skipped and noted.
 fn read_dimensions(
     reader: &mut XmlReader<'_>,
-    other: &mut Vec<OtherContent>,
+    holder: Holder,
+    notes: &mut ContextNotes,
 ) -> Result<Vec<Dimension>> {
     let mut dimensions = Vec::new();
+    let mut other = Vec::new();
     for_each_child(reader, |reader, child| {
         match reader.element(child) {
             Some(xbrldi::Element::ExplicitMember) => {
@@ -135,10 +165,23 @@ fn read_dimensions(
                 let value = reader.read_text()?.trim().to_owned();
                 dimensions.push(Dimension::Typed { dimension, value });
             }
-            _ => skip_noting(reader, child, other)?,
+            _ => skip_noting(reader, child, &mut other)?,
         }
         Ok(())
     })?;
+    let (rule, name) = match holder {
+        Holder::Segment => (Rule::SegmentXbrliElement, "segment"),
+        Holder::Scenario => (Rule::ScenarioXbrliElement, "scenario"),
+    };
+    for content in other
+        .iter()
+        .filter(|content| content.name.namespace() == XBRLI)
+    {
+        let message = format!("a {name} must not hold {}", content.name);
+        let finding = Finding::new(rule, message, Some(content.position));
+        notes.findings.push(finding);
+    }
+    notes.other.append(&mut other);
     Ok(dimensions)
 }
 
