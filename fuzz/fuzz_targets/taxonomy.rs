@@ -1,7 +1,8 @@
 //! Loads a taxonomy of two documents from arbitrary bytes: the schema the report
 //! refers to, and after the first zero byte a linkbase the schema can refer to as
 //! `ex_lab.xml`. Then checks the calculations of the taxonomy, in every mode, over a
-//! fixed report whose facts the seed's calculation arc binds.
+//! fixed report whose facts the seed's calculation arc binds, and looks up the label
+//! of every labelled concept in the languages of its labels.
 #![no_main]
 
 use std::{collections::HashMap, sync::LazyLock};
@@ -42,6 +43,10 @@ fuzz_target!(|input: &[u8]| {
             let _ = Validator::new()
                 .with_calculations(mode)
                 .validate(&FIXED, &taxonomy);
+        }
+        for label in &taxonomy.labels {
+            let labeler = taxonomy.labeler(label.language.as_deref());
+            let _ = labeler.label(&label.concept, Some(&label.role));
         }
     }
 });
