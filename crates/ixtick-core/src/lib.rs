@@ -123,6 +123,59 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
     TaxonomyLoader::new(source).load(&report.schema_refs, base_url)
 }
 
+/// Checks `report` against its `taxonomy`, as [`load_taxonomy`] returns it: every
+/// calculation of the taxonomy whose facts are reported, with Calculation 1.1
+/// semantics. The findings of reading the report and of loading the taxonomy stay in
+/// [`Report::findings`] and [`Taxonomy::findings`].
+///
+/// ```
+/// use ixtick_core::{ConceptArc, QName, Rule, Taxonomy};
+///
+/// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+///     xmlns:xbrli="http://www.xbrl.org/2003/instance"
+///     xmlns:link="http://www.xbrl.org/2003/linkbase"
+///     xmlns:xlink="http://www.w3.org/1999/xlink"
+///     xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+///     xmlns:ex="urn:ex"><body>
+///   <ix:header>
+///     <ix:references><link:schemaRef xlink:type="simple" xlink:href="ex.xsd"/></ix:references>
+///     <ix:resources>
+///       <xbrli:context id="c"><xbrli:entity>
+///         <xbrli:identifier scheme="urn:s">1</xbrli:identifier>
+///       </xbrli:entity><xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period>
+///       </xbrli:context>
+///       <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+///     </ix:resources>
+///   </ix:header>
+///   <ix:nonFraction name="ex:Assets" contextRef="c" unitRef="usd" decimals="0">13</ix:nonFraction>
+///   <ix:nonFraction name="ex:Cash" contextRef="c" unitRef="usd" decimals="0">7</ix:nonFraction>
+///   <ix:nonFraction name="ex:Loans" contextRef="c" unitRef="usd" decimals="0">4</ix:nonFraction>
+/// </body></html>"#;
+/// let report = ixtick_core::read_inline(html)?;
+///
+/// let arc = |to| ConceptArc {
+///     link_role: "urn:ex:balance".into(),
+///     arcrole: ConceptArc::SUMMATION_ITEM_11.into(),
+///     from: QName::new("urn:ex", "Assets"),
+///     to: QName::new("urn:ex", to),
+///     order: 1.into(),
+///     weight: Some(1.into()),
+///     priority: 0,
+///     prohibited: false,
+///     preferred_label: None,
+/// };
+/// let taxonomy = Taxonomy { arcs: vec![arc("Cash"), arc("Loans")], ..Taxonomy::default() };
+///
+/// let findings = ixtick_core::validate(&report, &taxonomy);
+/// assert_eq!(findings.first().map(|finding| finding.rule), Some(Rule::InconsistentCalculation));
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+#[must_use]
+pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
+    validate::with_taxonomy(report, taxonomy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
