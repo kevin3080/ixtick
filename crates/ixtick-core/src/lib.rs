@@ -44,8 +44,8 @@ pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
     Balance, Concept, ConceptArc, Context, Decimals, Dimension, Entity, Fact, FactValue, Finding,
-    Footnote, InlineSource, Label, Period, PeriodDate, PeriodType, QName, Relationship, Report,
-    RoleType, Rule, Severity, Taxonomy, Unit, Warning,
+    Footnote, InlineSource, Label, Labeler, Period, PeriodDate, PeriodType, QName, Relationship,
+    Report, RoleType, Rule, Severity, Taxonomy, Unit, Warning,
 };
 pub use validate::{CalculationMode, Validator};
 

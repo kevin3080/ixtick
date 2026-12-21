@@ -104,6 +104,10 @@ The calculation findings of each filing go to `fixtures/expected/arelle-calculat
 `fixtures/expected/arelle-calculations-xbrl21/` (its XBRL 2.1 mode), one `[code,
 concept, link role, context, unit]` row each, sorted.
 
+The labels of each filing go to `fixtures/expected/arelle-labels/`: the standard and
+terse label in `en-US` Arelle gives every concept, dimension and member the facts use,
+one `[concept, standard, terse]` row each, with null where it finds none.
+
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
 output does not depend on each document's namespace declarations.

@@ -5,8 +5,9 @@ XML instance the SEC extracted from it. Both outputs share one format so they ca
 compared with each other and with ixtick. SEC-specific transformations (ixt-sec) come
 from the Arelle EDGAR plugin, pinned to a known commit. The taxonomy of the Inline
 XBRL document is written too: the concepts the filing declares, and the arcs and
-labels of its linkbases; and so are the findings of its calculations, checked with
-Calculation 1.1 in round-to-nearest mode and with XBRL 2.1.
+labels of its linkbases; the standard and terse label of every name the facts use;
+and the findings of its calculations, checked with Calculation 1.1 in round-to-nearest
+mode and with XBRL 2.1.
 """
 
 from __future__ import annotations
@@ -237,7 +238,6 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
     return {"concepts": concepts, "arcs": sorted(arcs), "labels": sorted(labels)}
 
 
-Calculations = dict[str, list[list[str | None]]]
 CALCULATION_MODES = {
     "arelle-calculations": ValidateXbrlCalcs.ValidateCalcsMode.ROUND_TO_NEAREST,
     "arelle-calculations-xbrl21": ValidateXbrlCalcs.ValidateCalcsMode.XBRL_v2_1,
@@ -271,7 +271,35 @@ def calculations_of(model: ModelXbrl, mode: int) -> list[list[str | None]]:
     return [list(row) for row in sorted(rows, key=lambda row: [part or "" for part in row])]
 
 
-def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict, Calculations]:
+LABEL_LANGUAGE = "en-US"
+
+
+def labels_of(model: ModelXbrl) -> list[list[str | None]]:
+    """The standard and terse label in LABEL_LANGUAGE of every concept, dimension and
+    member the facts use, as [concept, standard, terse] rows; null where there is none."""
+    names = set()
+    for fact in model.factsInInstance:
+        if fact.context is None:
+            continue
+        names.add(fact.qname)
+        for dimension in fact.context.qnameDims.values():
+            names.add(dimension.dimensionQname)
+            if dimension.isExplicit:
+                names.add(dimension.memberQname)
+    rows = []
+    for name in names:
+        concept = model.qnameConcepts.get(name)
+        if concept is None:
+            continue
+
+        def label(role: str, concept=concept) -> str | None:
+            return concept.label(role, fallbackToQname=False, lang=LABEL_LANGUAGE)
+
+        rows.append([clark(name), label(XbrlConst.standardLabel), label(XbrlConst.terseLabel)])
+    return sorted(rows, key=lambda row: row[0] or "")
+
+
+def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict[str, object]]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
@@ -286,10 +314,13 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], 
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})
-        calculations = {
-            folder: calculations_of(model, mode) for folder, mode in CALCULATION_MODES.items()
+        references: dict[str, object] = {
+            "arelle-taxonomy": taxonomy_of(model, document.parent),
+            "arelle-labels": labels_of(model),
         }
-        return facts, errors, taxonomy_of(model, document.parent), calculations
+        for folder, mode in CALCULATION_MODES.items():
+            references[folder] = calculations_of(model, mode)
+        return facts, errors, references
     finally:
         cntlr.modelManager.close(model)
 
@@ -349,9 +380,9 @@ def main() -> int:
         stem = Path(filing["primary_document"]).stem
         for source, pattern in SOURCES.items():
             document = args.edgar / filing["directory"] / pattern.format(stem=stem)
-            facts, errors, taxonomy, calculations = extract(cntlr, document)
+            facts, errors, references = extract(cntlr, document)
             if source == "arelle":
-                for folder, content in [("arelle-taxonomy", taxonomy), *calculations.items()]:
+                for folder, content in references.items():
                     path = args.out / folder / f"{filing['directory']}.json"
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(json.dumps(content, indent=1, ensure_ascii=False) + "\n")

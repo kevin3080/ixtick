@@ -86,6 +86,15 @@ statement of equity above both report the same equity total.
 
 The same filters are available in the library as `ixtick_core::query::FactFilter`.
 
+`--labels` adds the label of each concept, dimension and member, read from the
+taxonomy files next to the document (see `ixtick validate` below); the table gets a
+`label` column. `--label-role` chooses `terse`, `verbose`, `total`, `documentation`
+or any role URI, and concepts without a label in it get their standard label.
+`--language` chooses the language, such as `en-US`. Concepts of the standard
+taxonomies the filing does not ship, such as the cybersecurity (`cyd`) ones, have no
+label, and one warning says how many. In the library,
+`Taxonomy::labeler(language)` looks labels up.
+
 A document can address some facts to other target documents with the `target`
 attribute. Each target document is a report of its own: the command reads the default
 one, warns about the facts it leaves out, and reads another with `--target NAME`.
@@ -127,7 +136,7 @@ JSON.
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included, with their footnotes, loads the taxonomy a filing ships with,
 checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a document
-can break on its own, and checks its calculations; labels come next. The Rust API
+can break on its own, and checks its calculations, and reads the labels of its concepts. The Rust API
 and the output format may still change.
 
 ## Performance

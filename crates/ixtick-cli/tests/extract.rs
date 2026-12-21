@@ -66,6 +66,10 @@ fn extract(path: &Path, extra: &[&str]) -> Output {
     output
 }
 
+fn output_json(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 fn assert_valid(output: &Value) {
     let schema: Value =
         serde_json::from_str(include_str!("../schema/extract-v1.schema.json")).unwrap();
@@ -679,4 +683,55 @@ fn validate_checks_calculations_in_the_chosen_mode() {
     assert_eq!(rules(&["--calc", "c11"]), rules(&[]));
     // XBRL 2.1 does not know the Calculation 1.1 arcrole.
     assert_eq!(rules(&["--calc", "xbrl21"]), Vec::<String>::new());
+}
+
+#[test]
+fn labels_come_from_the_taxonomy_in_the_folder_of_the_document() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("labels");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("r.htm");
+    fs::write(&path, DOCUMENT).unwrap();
+    let us_gaap = "https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd";
+    let label = |concept: &str, role: &str, text: &str| {
+        format!(
+            r#"<link:loc xlink:type="locator" xlink:href="{us_gaap}#us-gaap_{concept}" xlink:label="{concept}{role}"/>
+      <link:label xlink:type="resource" xlink:label="l{concept}{role}" xml:lang="en-US"
+        xlink:role="http://www.xbrl.org/2003/role/{role}">{text}</link:label>
+      <link:labelArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/concept-label"
+        xlink:from="{concept}{role}" xlink:to="l{concept}{role}"/>"#
+        )
+    };
+    let labels = [
+        label("Assets", "label", "Assets"),
+        label("Assets", "terseLabel", "Total"),
+        label("StatementBusinessSegmentsAxis", "label", "Segments [Axis]"),
+    ]
+    .concat();
+    let appinfo = format!(
+        r#"<link:linkbase><link:labelLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">{labels}</link:labelLink></link:linkbase>"#
+    );
+    let import = format!(
+        r#"<xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="{us_gaap}"/><xs:annotation>"#
+    );
+    let schema = schema(&appinfo).replacen("<xs:annotation>", &import, 1);
+    fs::write(folder.join("t.xsd"), schema).unwrap();
+
+    let output = output_json(&extract(&path, &["--labels"]));
+    assert_valid(&output);
+    let assets = &output["facts"][1];
+    assert_eq!(assets["label"], "Assets");
+    assert_eq!(
+        assets["dimension_labels"],
+        json!({"us-gaap:StatementBusinessSegmentsAxis": {"dimension": "Segments [Axis]"}})
+    );
+    assert!(output["facts"][0].get("label").is_none());
+    let warning = &output["warnings"][0];
+    assert_eq!(warning["type"], "missing_labels");
+    assert_eq!(warning["concepts"], 2);
+
+    let output = output_json(&extract(&path, &["--labels", "--label-role", "terse"]));
+    assert_eq!(output["facts"][1]["label"], "Total");
+    let output = output_json(&extract(&path, &[]));
+    assert!(output["facts"][1].get("label").is_none());
+    assert_eq!(output["warnings"], json!([]));
 }

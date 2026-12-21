@@ -212,6 +212,47 @@ fn edgar_taxonomies_match_the_arelle_references() {
     }
 }
 
+#[test]
+fn edgar_labels_match_the_arelle_references() {
+    for (directory, _, taxonomy) in filings() {
+        let labeler = taxonomy.labeler(Some("en-US"));
+        let mut found = 0;
+        let mut differences = Vec::new();
+        for row in reference("arelle-labels", &directory).as_array().unwrap() {
+            let (namespace, local) = row[0]
+                .as_str()
+                .unwrap()
+                .strip_prefix('{')
+                .unwrap()
+                .split_once('}')
+                .unwrap();
+            let name = QName::new(namespace, local);
+            let standard = row[1].as_str();
+            let terse = row[2].as_str().or(standard);
+            let Some(ours) = labeler.text(&name, None) else {
+                // The standard labels of the taxonomies Arelle loads are not in the folder.
+                let local = taxonomy.labels_of(&name);
+                assert!(
+                    local
+                        .into_iter()
+                        .all(|label| label.role != Label::STANDARD_ROLE),
+                    "{directory} {name}"
+                );
+                continue;
+            };
+            found += 1;
+            let ours_terse = labeler.text(&name, Some(Label::TERSE_ROLE));
+            if (Some(ours), ours_terse) != (standard, terse) {
+                differences.push(format!(
+                    "{name}: {ours:?} {ours_terse:?} != {standard:?} {terse:?}"
+                ));
+            }
+        }
+        assert_eq!(differences, Vec::<String>::new(), "{directory}");
+        eprintln!("{directory}: the labels of {found} concepts match Arelle");
+    }
+}
+
 /// A calculation finding as `code concept context unit`: the fact a finding points
 /// to identifies it, the link role aside, so a total inconsistent in two link roles
 /// counts twice.

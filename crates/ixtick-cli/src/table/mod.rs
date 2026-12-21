@@ -17,8 +17,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::output::{FactOutput, PeriodOutput};
 use text::{clean, shorten, visible_text, wrap};
 
-const HEADERS: [&str; 6] = [
+const HEADERS: [&str; 7] = [
     "concept",
+    "label",
     "value",
     "unit",
     "period",
@@ -26,7 +27,7 @@ const HEADERS: [&str; 6] = [
     "displayed",
 ];
 /// Columns shown even when empty.
-const ALWAYS_SHOWN: [usize; 2] = [0, 1];
+const ALWAYS_SHOWN: [usize; 2] = [0, 2];
 const MAX_TEXT_WIDTH: usize = 60;
 /// Text columns are not narrowed below this width to fit the terminal.
 const MIN_TEXT_WIDTH: usize = 10;
@@ -44,7 +45,7 @@ pub(crate) fn write_table(
     facts: &[FactOutput<'_>],
     max_width: Option<usize>,
 ) -> io::Result<()> {
-    let rows: Vec<[Cell; 6]> = facts.iter().map(row).collect();
+    let rows: Vec<[Cell; 7]> = facts.iter().map(row).collect();
     if !rows.is_empty() {
         let columns: Vec<usize> = (0..HEADERS.len())
             .filter(|column| {
@@ -96,7 +97,7 @@ pub(crate) fn write_table(
     writeln!(out, "{} {noun}", rows.len())
 }
 
-fn row(fact: &FactOutput<'_>) -> [Cell; 6] {
+fn row(fact: &FactOutput<'_>) -> [Cell; 7] {
     let numeric = fact.kind == "numeric";
     let escaped = fact.inline.as_ref().is_some_and(|inline| inline.escape);
     let value = match &fact.value {
@@ -116,6 +117,10 @@ fn row(fact: &FactOutput<'_>) -> [Cell; 6] {
     };
     [
         text(clean(&fact.concept)),
+        text(shorten(
+            &clean(fact.label.unwrap_or_default()),
+            MAX_TEXT_WIDTH,
+        )),
         Cell {
             text: value,
             number: numeric,
@@ -267,9 +272,14 @@ mod tests {
 
     fn render(document: &str, max_width: Option<usize>) -> String {
         let report = ixtick_core::read_inline(document.as_bytes()).unwrap();
-        let extraction =
-            crate::output::Extraction::new(&report, &report.facts, document.as_bytes(), "d".into())
-                .unwrap();
+        let extraction = crate::output::Extraction::new(
+            &report,
+            &report.facts,
+            document.as_bytes(),
+            "d".into(),
+            None,
+        )
+        .unwrap();
         let mut out = Vec::new();
         write_table(&mut out, &extraction.facts, max_width).unwrap();
         String::from_utf8(out).unwrap()
@@ -336,7 +346,8 @@ mod tests {
             .filter(|fact| fact.concept.local_name() == "Note")
             .collect();
         let extraction =
-            crate::output::Extraction::new(&report, note, document.as_bytes(), "d".into()).unwrap();
+            crate::output::Extraction::new(&report, note, document.as_bytes(), "d".into(), None)
+                .unwrap();
         let mut out = Vec::new();
         write_table(&mut out, &extraction.facts, None).unwrap();
         let expected = "\

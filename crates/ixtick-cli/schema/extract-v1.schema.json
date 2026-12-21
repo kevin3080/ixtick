@@ -58,6 +58,10 @@
         "id": { "type": "string" },
         "type": { "enum": ["numeric", "text", "nil"] },
         "concept": { "$ref": "#/$defs/name" },
+        "label": {
+          "type": "string",
+          "description": "With --labels: the label of the concept in the role and language asked, or its standard label. Absent when the taxonomy has none."
+        },
         "value": {
           "type": ["string", "null"],
           "description": "The exact value: a canonical decimal for numeric facts, text or escaped XHTML for text facts, null for nil facts."
@@ -112,6 +116,18 @@
           "type": "object",
           "additionalProperties": { "type": "string" },
           "description": "Member of each explicit dimension, or value of each typed dimension, by dimension name."
+        },
+        "dimension_labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dimension": { "type": "string" },
+              "member": { "type": "string" }
+            }
+          },
+          "description": "With --labels: the standard labels of each dimension and of its explicit member, by dimension name, for the dimensions that have any."
         },
         "context": { "type": "string", "description": "Identifier of the fact's context in the document." },
         "inline": {
@@ -174,7 +190,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["unsupported_element", "unsupported_attribute", "other_target", "other"]
+          "enum": ["unsupported_element", "unsupported_attribute", "other_target", "missing_labels", "other"]
         },
         "element": { "type": "string" },
         "attribute": { "type": "string" },
@@ -186,6 +202,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "For other_target: how many facts were left out."
+        },
+        "concepts": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "For missing_labels: how many concepts of the output have no label."
         },
         "message": { "type": "string" }
       }
