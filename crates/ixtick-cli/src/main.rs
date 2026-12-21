@@ -2,6 +2,7 @@
 
 mod filter;
 mod folder;
+mod labels;
 mod lines;
 mod output;
 mod table;
@@ -17,7 +18,10 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 
 use filter::FilterArgs;
-use ixtick_core::{CalculationMode, Validator, inline::Reader, query::QueryError};
+use ixtick_core::{
+    CalculationMode, Report, Taxonomy, Validator, inline::Reader, query::QueryError,
+};
+use labels::LabelArgs;
 use output::{Extraction, OutputError};
 use validate::Validation;
 
@@ -47,6 +51,8 @@ enum Command {
         target: Option<String>,
         #[command(flatten)]
         filter: FilterArgs,
+        #[command(flatten)]
+        labels: LabelArgs,
     },
     /// Check an Inline XBRL document against the rules of the specification, with
     /// the taxonomy files of its folder. Exits with status 1 when it breaks any.
@@ -129,7 +135,8 @@ fn main() -> ExitCode {
             pretty,
             target,
             filter,
-        } => extract(&reader(target), &file, format, pretty, &filter).map(|()| true),
+            labels,
+        } => extract(&reader(target), &file, format, pretty, &filter, &labels).map(|()| true),
         Command::Validate {
             file,
             format,
@@ -189,11 +196,7 @@ fn validate(
 ) -> Result<bool, CliError> {
     let input = read_file(file)?;
     let report = reader.read(&input)?;
-    let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
-        path: file.display().to_string(),
-        source,
-    })?;
-    let taxonomy = ixtick_core::load_taxonomy(&report, &url, &folder)?;
+    let taxonomy = taxonomy(file, &report)?;
     let checks = validator.validate(&report, &taxonomy);
     let validation = Validation::new(&report, &checks, &taxonomy, &input);
     let mut out = BufWriter::new(io::stdout().lock());
@@ -208,18 +211,40 @@ fn validate(
     Ok(validation.valid)
 }
 
+/// The taxonomy of `report`, from the files in the folder of `file`.
+fn taxonomy(file: &Path, report: &Report) -> Result<Taxonomy, CliError> {
+    let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
+        path: file.display().to_string(),
+        source,
+    })?;
+    Ok(ixtick_core::load_taxonomy(report, &url, &folder)?)
+}
+
 fn extract(
     reader: &Reader,
     file: &Path,
     format: Format,
     pretty: bool,
     filter: &FilterArgs,
+    label_args: &LabelArgs,
 ) -> Result<(), CliError> {
     let input = read_file(file)?;
     let report = reader.read(&input)?;
     let name = file_name(file);
     let filter = filter.to_filter(&report)?;
-    let document = Extraction::new(&report, filter.select(&report), &input, name)?;
+    let taxonomy = if label_args.wanted() {
+        taxonomy(file, &report)?
+    } else {
+        Taxonomy::default()
+    };
+    let labels = label_args.wanted().then(|| label_args.of(&taxonomy));
+    let document = Extraction::new(
+        &report,
+        filter.select(&report),
+        &input,
+        name,
+        labels.as_ref(),
+    )?;
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
         Format::Json if pretty => serde_json::to_writer_pretty(&mut out, &document)?,

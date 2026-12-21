@@ -16,7 +16,7 @@ use ixtick_core::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::lines::LineIndex;
+use crate::{labels::Labels, lines::LineIndex};
 
 /// The version of this output format; it changes only when a change could break a
 /// consumer.
@@ -70,6 +70,8 @@ pub(crate) struct FactOutput<'r> {
     #[serde(rename = "type")]
     pub(crate) kind: &'static str,
     pub(crate) concept: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<&'r str>,
     pub(crate) value: Option<Cow<'r, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     decimals: Option<Value>,
@@ -80,6 +82,8 @@ pub(crate) struct FactOutput<'r> {
     entity: EntityOutput<'r>,
     pub(crate) period: PeriodOutput,
     pub(crate) dimensions: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    dimension_labels: BTreeMap<String, DimensionLabels<'r>>,
     context: &'r str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) inline: Option<InlineOutput>,
@@ -87,6 +91,15 @@ pub(crate) struct FactOutput<'r> {
     pub(crate) source: Option<SourceOutput<'r>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     footnotes: Vec<&'r str>,
+}
+
+/// The labels of a dimension and of its member; typed members have none.
+#[derive(Debug, Serialize)]
+struct DimensionLabels<'r> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimension: Option<&'r str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member: Option<&'r str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +149,8 @@ pub(crate) struct WarningOutput {
     target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     facts: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    concepts: Option<usize>,
     pub(crate) message: String,
 }
 
@@ -147,6 +162,7 @@ impl WarningOutput {
             attribute: None,
             target: None,
             facts: None,
+            concepts: None,
             message,
         }
     }
@@ -202,12 +218,13 @@ impl Names {
 
 impl<'r> Extraction<'r> {
     /// Builds the output for `facts` of `report`, read from `input` stored as
-    /// `document`.
+    /// `document`, with `labels` when given.
     pub(crate) fn new(
         report: &'r Report,
         facts: impl IntoIterator<Item = &'r Fact>,
         input: &[u8],
         document: String,
+        labels: Option<&Labels<'r>>,
     ) -> Result<Self, OutputError> {
         let mut lines = LineIndex::new(input);
         let mut names = Names::default();
@@ -216,6 +233,9 @@ impl<'r> Extraction<'r> {
             .into_iter()
             .map(|fact| {
                 let mut output = fact_output(report, fact, &mut lines, &mut names)?;
+                if let Some(labels) = labels {
+                    add_labels(&mut output, fact, report, labels, &mut names)?;
+                }
                 if let Some(id) = fact.id.as_deref() {
                     output.footnotes = footnotes_by_fact.get(id).cloned().unwrap_or_default();
                 }
@@ -232,6 +252,10 @@ impl<'r> Extraction<'r> {
             .filter(|footnote| used.contains(footnote.id.as_str()))
             .map(footnote_output)
             .collect();
+        let mut warnings: Vec<WarningOutput> = report.warnings.iter().map(warning_output).collect();
+        if labels.is_some() {
+            warnings.extend(unlabelled(&facts));
+        }
         Ok(Self {
             format_version: FORMAT_VERSION,
             document,
@@ -239,9 +263,54 @@ impl<'r> Extraction<'r> {
             namespaces: names.namespaces,
             facts,
             footnotes,
-            warnings: report.warnings.iter().map(warning_output).collect(),
+            warnings,
         })
     }
+}
+
+fn add_labels<'r>(
+    output: &mut FactOutput<'r>,
+    fact: &Fact,
+    report: &Report,
+    labels: &Labels<'r>,
+    names: &mut Names,
+) -> Result<(), OutputError> {
+    output.label = labels.concept(&fact.concept);
+    let Some(context) = report.context(&fact.context_ref) else {
+        return Ok(());
+    };
+    for dimension in context.entity.segment.iter().chain(&context.scenario) {
+        let (axis, member) = match dimension {
+            Dimension::Explicit { dimension, member } => (dimension, Some(member)),
+            Dimension::Typed { dimension, .. } => (dimension, None),
+        };
+        let found = DimensionLabels {
+            dimension: labels.standard(axis),
+            member: member.and_then(|member| labels.standard(member)),
+        };
+        if found.dimension.is_some() || found.member.is_some() {
+            output.dimension_labels.insert(names.name(axis)?, found);
+        }
+    }
+    Ok(())
+}
+
+/// One warning naming how many concepts of the output have no label.
+fn unlabelled(facts: &[FactOutput<'_>]) -> Option<WarningOutput> {
+    let concepts: BTreeSet<&str> = facts
+        .iter()
+        .filter(|fact| fact.label.is_none())
+        .map(|fact| fact.concept.as_str())
+        .collect();
+    let first = concepts.first()?;
+    let message = match concepts.len() {
+        1 => format!("concept {first} has no label in the taxonomy"),
+        count => format!("{count} concepts have no label in the taxonomy, such as {first}"),
+    };
+    Some(WarningOutput {
+        concepts: Some(concepts.len()),
+        ..WarningOutput::new("missing_labels", message)
+    })
 }
 
 /// The identifiers of the footnotes of each fact, built once so that writing many
@@ -345,6 +414,7 @@ fn fact_output<'r>(
         id: fact.id.as_deref(),
         kind,
         concept: names.name(&fact.concept)?,
+        label: None,
         value,
         decimals: fact.decimals.map(|decimals| match decimals {
             Decimals::Infinite => Value::from("INF"),
@@ -358,6 +428,7 @@ fn fact_output<'r>(
         },
         period: period_output(&context.period),
         dimensions: dimensions(context, names)?,
+        dimension_labels: BTreeMap::new(),
         context: &fact.context_ref,
         inline,
         source,
@@ -465,7 +536,14 @@ mod tests {
     fn writes_forever_periods_typed_dimensions_and_divided_units() {
         let report = report(DOCUMENT);
         let output = serde_json::to_value(
-            Extraction::new(&report, &report.facts, DOCUMENT.as_bytes(), "d.htm".into()).unwrap(),
+            Extraction::new(
+                &report,
+                &report.facts,
+                DOCUMENT.as_bytes(),
+                "d.htm".into(),
+                None,
+            )
+            .unwrap(),
         )
         .unwrap();
         let fact = &output["facts"][0];
@@ -512,10 +590,10 @@ mod tests {
         let mut report = report(DOCUMENT);
         report.facts.truncate(1);
         report.units.clear();
-        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap_err();
+        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown unit `u`");
         report.contexts.clear();
-        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap_err();
+        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown context `c-1`");
     }
 
@@ -525,7 +603,7 @@ mod tests {
         report.facts.truncate(1);
         report.facts[0].inline = None;
         let output = serde_json::to_value(
-            Extraction::new(&report, &report.facts, b"", "d.htm".into()).unwrap(),
+            Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap(),
         )
         .unwrap();
         assert_eq!(output["facts"][0].get("source"), None);
