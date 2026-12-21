@@ -174,6 +174,30 @@ impl<'i> XmlReader<'i> {
         Ok(None)
     }
 
+    /// The names of an element's attributes, namespace declarations aside, with the
+    /// prefix they are written with. An unprefixed attribute has no namespace.
+    pub(crate) fn attribute_names(&self, start: &BytesStart<'_>) -> Result<Vec<QName>> {
+        let mut names = Vec::new();
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|error| self.xml_error(&error.into()))?;
+            let key = attribute.key.as_ref();
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                continue;
+            }
+            let (namespace, local_name) = self.inner.resolver().resolve_attribute(attribute.key);
+            let namespace = match namespace {
+                ResolveResult::Bound(Namespace(uri)) => uri,
+                ResolveResult::Unbound | ResolveResult::Unknown(_) => "",
+            };
+            let name = QName::new(namespace, local_name.as_ref());
+            names.push(match attribute.key.prefix() {
+                Some(prefix) => name.with_prefix(prefix.as_ref()),
+                None => name,
+            });
+        }
+        Ok(names)
+    }
+
     /// Every attribute of an element except namespace declarations, as written in the
     /// input, with values normalized as XML 1.0 requires.
     pub(crate) fn attributes_as_written(

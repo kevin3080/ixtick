@@ -9,7 +9,7 @@ use crate::{
     model::{Fact, FactValue, InlineSource, QName},
     xml::{
         XmlReader,
-        names::{self, xsi},
+        names::{self, ix::Element, xsi},
     },
 };
 
@@ -51,6 +51,7 @@ impl ReportBuilder<'_> {
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<Content> {
+        self.check_attributes(reader, start, Element::NonNumeric)?;
         let position = reader.position();
         let offset = reader.event_start();
         let concept =
@@ -108,6 +109,7 @@ impl ReportBuilder<'_> {
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<Content> {
+        self.check_attributes(reader, start, Element::Continuation)?;
         let position = reader.position();
         let id = reader.required_token(start, "ix:continuation", names::ID)?;
         self.register_element_id(reader, &id)?;
@@ -133,6 +135,7 @@ impl ReportBuilder<'_> {
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<Content> {
+        self.check_attributes(reader, start, Element::Footnote)?;
         let position = reader.position();
         if let Some(id) = reader.token_attribute(start, names::ID)? {
             self.register_element_id(reader, &id)?;

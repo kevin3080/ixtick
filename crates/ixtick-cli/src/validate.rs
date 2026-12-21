@@ -1,0 +1,133 @@
+//! Output of `ixtick validate`: the rules a document breaks.
+
+use std::io::{self, Write};
+
+use ixtick_core::{Finding, Report, Severity};
+use serde::Serialize;
+
+use crate::lines::LineIndex;
+
+/// The findings of one document, as `--format json` prints them.
+#[derive(Debug, Serialize)]
+pub(crate) struct Validation {
+    pub(crate) valid: bool,
+    pub(crate) findings: Vec<FindingOutput>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FindingOutput {
+    severity: String,
+    rule: &'static str,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<Place>,
+}
+
+#[derive(Debug, Serialize)]
+struct Place {
+    line: usize,
+    column: usize,
+    offset: u64,
+}
+
+impl Validation {
+    pub(crate) fn new(report: &Report, input: &[u8]) -> Self {
+        let mut lines = LineIndex::new(input);
+        Self {
+            valid: !report
+                .findings
+                .iter()
+                .any(|finding| finding.severity() == Severity::Error),
+            findings: report
+                .findings
+                .iter()
+                .map(|finding| output(finding, &mut lines))
+                .collect(),
+        }
+    }
+
+    /// One line per finding, then a summary line.
+    pub(crate) fn write_text(&self, out: &mut impl Write, name: &str) -> io::Result<()> {
+        for finding in &self.findings {
+            write!(out, "{name}")?;
+            if let Some(place) = &finding.source {
+                write!(out, ":{}:{}", place.line, place.column)?;
+            }
+            writeln!(
+                out,
+                ": {} {}: {}",
+                finding.severity, finding.rule, finding.message
+            )?;
+        }
+        match self.findings.len() {
+            0 => writeln!(out, "{name}: valid"),
+            1 => writeln!(out, "{name}: 1 finding"),
+            count => writeln!(out, "{name}: {count} findings"),
+        }
+    }
+}
+
+fn output(finding: &Finding, lines: &mut LineIndex<'_>) -> FindingOutput {
+    FindingOutput {
+        severity: finding.severity().to_string(),
+        rule: finding.rule.code(),
+        message: finding.message.clone(),
+        source: finding.position.map(|offset| {
+            let (line, column) = lines.position(offset);
+            Place {
+                line,
+                column,
+                offset,
+            }
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::indexing_slicing,
+        reason = "a test fails loudly on purpose"
+    )]
+
+    use super::*;
+
+    const HTML: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"
+    xmlns:ix="http://www.xbrl.org/2013/inlineXBRL">
+<body><ix:header><ix:hidden/></ix:header></body></html>"#;
+
+    fn validation(html: &str) -> Validation {
+        let report = ixtick_core::read_inline(html.as_bytes()).unwrap();
+        Validation::new(&report, html.as_bytes())
+    }
+
+    #[test]
+    fn writes_one_line_per_finding_with_its_place() {
+        let validation = validation(HTML);
+        assert!(!validation.valid);
+        let mut out = Vec::new();
+        validation.write_text(&mut out, "a.htm").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "a.htm:3:18: error EmptyElement: ix:hidden must contain at least one fact",
+                "a.htm: error ReferencesAbsent: the document has no ix:references",
+                "a.htm: error ResourcesAbsent: the document has no ix:resources",
+                "a.htm: 3 findings",
+            ]
+        );
+    }
+
+    #[test]
+    fn serializes_severity_rule_and_place() {
+        let json = serde_json::to_value(validation(HTML)).unwrap();
+        assert_eq!(json["valid"], false);
+        assert_eq!(json["findings"][0]["severity"], "error");
+        assert_eq!(json["findings"][0]["rule"], "EmptyElement");
+        assert_eq!(json["findings"][0]["source"]["line"], 3);
+        assert!(json["findings"][1].get("source").is_none());
+    }
+}

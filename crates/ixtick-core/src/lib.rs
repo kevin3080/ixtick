@@ -40,8 +40,8 @@ pub use error::{Error, Result};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
-    Context, Decimals, Dimension, Entity, Fact, FactValue, InlineSource, Period, PeriodDate, QName,
-    Report, Unit, Warning,
+    Context, Decimals, Dimension, Entity, Fact, FactValue, Finding, InlineSource, Period,
+    PeriodDate, QName, Report, Rule, Severity, Unit, Warning,
 };
 
 use transform::TransformRegistry;
@@ -108,6 +108,8 @@ mod tests {
     #[test]
     fn read_inline_reads_a_document() {
         let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>"#;
-        assert_eq!(read_inline(html), Ok(Report::default()));
+        let report = read_inline(html).unwrap();
+        assert_eq!(report.facts, []);
+        assert_eq!(report.findings.len(), 3);
     }
 }

@@ -11,3 +11,4 @@ one instead of editing it.
 | [0003](0003-transformation-registry.md) | Extensible transformation registry | Accepted |
 | [0004](0004-multi-regulator-architecture.md) | Multi-regulator layered architecture | Accepted |
 | [0005](0005-code-rules.md) | Code rules: few hard limits, written reasons for exceptions | Accepted |
+| [0006](0006-validation-findings.md) | Validation reports findings instead of stopping | Accepted |

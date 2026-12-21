@@ -13,8 +13,30 @@ pub(crate) use unit::read_unit;
 
 use crate::{
     error::{Error, Result},
+    model::QName,
     xml::XmlReader,
 };
+
+/// An element of segment or scenario content without dimensional meaning, which XBRL
+/// 2.1 allows and a format may restrict.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OtherContent {
+    pub(crate) name: QName,
+    pub(crate) position: u64,
+}
+
+/// Skips the element whose start tag was just read, noting it and each descendant.
+fn skip_noting(
+    reader: &mut XmlReader<'_>,
+    element: &BytesStart<'_>,
+    other: &mut Vec<OtherContent>,
+) -> Result<()> {
+    other.push(OtherContent {
+        name: reader.element_name(element),
+        position: reader.event_start(),
+    });
+    for_each_child(reader, |reader, child| skip_noting(reader, child, other))
+}
 
 /// Calls `visit` for each child element of the element whose start tag was just
 /// read, then consumes its end tag. `visit` must consume the child entirely.
@@ -83,7 +105,9 @@ mod tests {
     }
 
     fn context(xml: &str) -> Result<Context> {
-        with_reader(xml, read_context)
+        with_reader(xml, |reader, start| {
+            read_context(reader, start, &mut Vec::new())
+        })
     }
 
     fn unit(xml: &str) -> Result<Unit> {
@@ -145,7 +169,7 @@ mod tests {
                         <xbrldi:explicitMember dimension="us-gaap:StatementClassOfStockAxis">
                             us-gaap:CommonStockMember
                         </xbrldi:explicitMember>
-                        <ex:other>ignored</ex:other>
+                        <ex:other>ignored <ex:nested/></ex:other>
                     </xbrli:segment>
                 </xbrli:entity>
                 <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>
@@ -170,6 +194,24 @@ mod tests {
                 value: "A-1".into(),
             }]
         );
+    }
+
+    #[test]
+    fn notes_segment_content_without_dimensional_meaning() {
+        let mut other = Vec::new();
+        with_reader(
+            &format!(
+                r#"<xbrli:context id="c"><xbrli:entity>
+                    <xbrli:identifier scheme="s">1</xbrli:identifier>
+                    <xbrli:segment><ex:other>a <ex:nested/></ex:other></xbrli:segment>
+                </xbrli:entity>{}</xbrli:context>"#,
+                "<xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>"
+            ),
+            |reader, start| read_context(reader, start, &mut other),
+        )
+        .unwrap();
+        let names: Vec<String> = other.iter().map(|other| other.name.to_string()).collect();
+        assert_eq!(names, ["ex:other", "ex:nested"]);
     }
 
     #[test]

@@ -36,6 +36,7 @@ impl ReportBuilder<'_> {
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<Displayed> {
+        self.check_attributes(reader, start, Element::NonFraction)?;
         let position = reader.position();
         let offset = reader.event_start();
         let attribute = |name| reader.attribute(start, name);

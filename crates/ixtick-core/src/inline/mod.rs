@@ -5,20 +5,23 @@ mod continuation;
 mod non_fraction;
 mod non_numeric;
 mod number;
+mod structure;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use quick_xml::events::{BytesStart, Event};
+
+use structure::HeaderContent;
 
 use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
-    model::{Fact, Report, Warning},
-    resources::{for_each_child, read_context, read_unit},
+    model::{Fact, Finding, Report, Rule, Warning},
+    resources::{OtherContent, for_each_child, read_context, read_unit},
     transform::TransformRegistry,
     xml::{
         XmlReader,
-        names::{self, ix::Element, link, xbrli, xlink},
+        names::{self, IX, LINK, ix::Element, link, xbrli, xlink},
     },
 };
 
@@ -148,12 +151,17 @@ struct ReportBuilder<'t> {
     context_ids: HashSet<String>,
     unit_ids: HashSet<String>,
     element_ids: HashSet<String>,
+    ids: HashSet<String>,
     fact_positions: Vec<u64>,
     text_facts: Vec<non_numeric::TextFact>,
     continuations: Vec<non_numeric::Continuation>,
     footnotes: Vec<non_numeric::Chain>,
     holder_ancestors: Vec<Vec<usize>>,
     open_holders: Vec<usize>,
+    findings: Vec<Finding>,
+    has_header: bool,
+    has_resources: bool,
+    reference_targets: HashSet<Option<String>>,
 }
 
 impl<'t> ReportBuilder<'t> {
@@ -167,12 +175,17 @@ impl<'t> ReportBuilder<'t> {
             context_ids: HashSet::new(),
             unit_ids: HashSet::new(),
             element_ids: HashSet::new(),
+            ids: HashSet::new(),
             fact_positions: Vec::new(),
             text_facts: Vec::new(),
             continuations: Vec::new(),
             footnotes: Vec::new(),
             holder_ancestors: Vec::new(),
             open_holders: Vec::new(),
+            findings: Vec::new(),
+            has_header: false,
+            has_resources: false,
+            reference_targets: HashSet::new(),
         }
     }
 
@@ -198,7 +211,7 @@ impl<'t> ReportBuilder<'t> {
         hidden: bool,
     ) -> Result<()> {
         match reader.element(start) {
-            Some(Element::Header) => self.read_header(reader),
+            Some(Element::Header) => self.read_header(reader, start),
             Some(Element::NonFraction) => self.read_non_fraction(reader, start, hidden).map(drop),
             Some(Element::NonNumeric) => self.read_non_numeric(reader, start, hidden).map(drop),
             Some(Element::Continuation) => self.read_continuation(reader, start, hidden).map(drop),
@@ -213,18 +226,60 @@ impl<'t> ReportBuilder<'t> {
                 self.warn_unsupported(reader, start);
                 Ok(())
             }
-            Some(Element::Hidden | Element::References | Element::Resources | Element::Other)
-            | None => Ok(()),
+            Some(Element::Hidden | Element::References | Element::Resources) => {
+                self.find_unexpected(reader, start, "the body: it belongs in ix:header");
+                Ok(())
+            }
+            Some(Element::Other) | None => Ok(()),
         }
     }
 
-    fn read_header(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
-        for_each_child(reader, |reader, child| match reader.element(child) {
-            Some(Element::References) => self.read_references(reader, child),
-            Some(Element::Resources) => self.read_resources(reader),
-            Some(Element::Hidden) => self.read_body(reader, true),
-            _ => self.skip_unsupported(reader, child),
+    fn read_header(&mut self, reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
+        self.has_header = true;
+        self.check_attributes(reader, start, Element::Header)?;
+        let mut content = HeaderContent::default();
+        for_each_child(reader, |reader, child| {
+            let element = reader.element(child);
+            if !content.accepts(element) {
+                self.find_unexpected(reader, child, "ix:header");
+            }
+            match element {
+                Some(Element::References) => self.read_references(reader, child),
+                Some(Element::Resources) => self.read_resources(reader, child),
+                Some(Element::Hidden) => self.read_hidden(reader, child),
+                _ => reader.skip(),
+            }
         })
+    }
+
+    /// Reads `ix:hidden`, whose children must be facts or footnotes.
+    fn read_hidden(&mut self, reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
+        self.check_attributes(reader, start, Element::Hidden)?;
+        let position = reader.event_start();
+        let mut empty = true;
+        for_each_child(reader, |reader, child| {
+            empty = false;
+            let element = reader.element(child);
+            if !structure::allowed_in_hidden(element) {
+                self.find_unexpected(reader, child, "ix:hidden");
+            }
+            match element {
+                Some(Element::Tuple) => {
+                    self.warn_unsupported(reader, child);
+                    self.read_body(reader, true)
+                }
+                Some(
+                    Element::Hidden | Element::References | Element::Resources | Element::Other,
+                )
+                | None => self.read_body(reader, true),
+                Some(_) => self.read_element(reader, child, true),
+            }
+        })?;
+        if empty {
+            let message = "ix:hidden must contain at least one fact".to_owned();
+            self.find(Rule::EmptyElement, message, Some(position));
+        }
+        Ok(())
     }
 
     fn read_references(
@@ -232,35 +287,90 @@ impl<'t> ReportBuilder<'t> {
         reader: &mut XmlReader<'_>,
         start: &BytesStart<'_>,
     ) -> Result<()> {
-        let selected = reader.token_attribute(start, names::TARGET)?.as_deref() == self.target;
+        self.check_attributes(reader, start, Element::References)?;
+        if let Some(id) = reader.token_attribute(start, names::ID)? {
+            self.claim_id(reader, &id)?;
+        }
+        let target = reader.token_attribute(start, names::TARGET)?;
+        let selected = target.as_deref() == self.target;
+        self.reference_targets.insert(target);
+        let position = reader.event_start();
+        let mut empty = true;
         for_each_child(reader, |reader, child| {
-            if !reader.is(child, link::SCHEMA_REF) {
-                return self.skip_unsupported(reader, child);
-            }
+            empty = false;
+            self.read_reference(reader, child, selected)
+        })?;
+        if empty {
+            let message = "ix:references must contain a schemaRef or linkbaseRef".to_owned();
+            self.find(Rule::EmptyElement, message, Some(position));
+        }
+        Ok(())
+    }
+
+    /// Reads a child of `ix:references`, keeping its schema reference when the
+    /// references are for the target document being read.
+    fn read_reference(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        child: &BytesStart<'_>,
+        selected: bool,
+    ) -> Result<()> {
+        if reader.is(child, link::SCHEMA_REF) {
             let href = reader.required_attribute(child, "link:schemaRef", xlink::HREF)?;
             if selected {
                 self.report.schema_refs.push(href);
             }
-            reader.skip()
-        })
+            return reader.skip();
+        }
+        if is_named(reader, child, LINK, &["linkbaseRef"]) {
+            return self.skip_unsupported(reader, child);
+        }
+        self.find_unexpected(reader, child, "ix:references");
+        reader.skip()
     }
 
-    fn read_resources(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
+    fn read_resources(&mut self, reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
+        self.has_resources = true;
+        self.check_attributes(reader, start, Element::Resources)?;
         for_each_child(reader, |reader, child| match reader.element(child) {
             Some(xbrli::Element::Context) => {
-                let context = read_context(reader, child)?;
+                let mut other = Vec::new();
+                let context = read_context(reader, child, &mut other)?;
+                self.find_misplaced(&other);
+                self.claim_id(reader, &context.id)?;
                 register(reader, &mut self.context_ids, &context.id, Limit::Contexts)?;
                 self.report.contexts.push(context);
                 Ok(())
             }
             Some(xbrli::Element::Unit) => {
                 let unit = read_unit(reader, child)?;
+                self.claim_id(reader, &unit.id)?;
                 register(reader, &mut self.unit_ids, &unit.id, Limit::Units)?;
                 self.report.units.push(unit);
                 Ok(())
             }
-            _ => self.skip_unsupported(reader, child),
+            _ if is_named(reader, child, LINK, &["roleRef", "arcroleRef"])
+                || is_named(reader, child, IX, &["relationship"]) =>
+            {
+                self.skip_unsupported(reader, child)
+            }
+            _ => {
+                self.find_unexpected(reader, child, "ix:resources");
+                reader.skip()
+            }
         })
+    }
+
+    /// Records the Inline XBRL elements among the content a context skipped: no
+    /// descendant of `xbrli:context` may be one.
+    fn find_misplaced(&mut self, other: &[OtherContent]) {
+        for content in other
+            .iter()
+            .filter(|content| content.name.namespace() == IX)
+        {
+            let message = format!("{} must not be inside xbrli:context", content.name);
+            self.find(Rule::MisplacedIxElement, message, Some(content.position));
+        }
     }
 
     fn skip_unsupported(
@@ -305,7 +415,21 @@ impl<'t> ReportBuilder<'t> {
     /// Registers the identifier of a fact, continuation or footnote, which must be
     /// unique among them.
     fn register_element_id(&mut self, reader: &XmlReader<'_>, id: &str) -> Result<()> {
+        self.claim_id(reader, id)?;
         register(reader, &mut self.element_ids, id, Limit::Facts)
+    }
+
+    /// Claims an identifier, which must be unique among every element of the document
+    /// that has one: facts, continuations, footnotes, references, contexts and units.
+    fn claim_id(&mut self, reader: &XmlReader<'_>, id: &str) -> Result<()> {
+        if self.ids.insert(id.to_owned()) {
+            Ok(())
+        } else {
+            Err(Error::DuplicateId {
+                id: id.to_owned(),
+                position: reader.position(),
+            })
+        }
     }
 
     /// Resolves continuation chains and checks that every fact refers to a context and
@@ -328,8 +452,40 @@ impl<'t> ReportBuilder<'t> {
                 });
             }
         }
+        self.find_absent_parts();
         self.keep_target_facts();
+        self.report.findings = self.findings;
         Ok(self.report)
+    }
+
+    /// Records the parts the specification requires at least one of: a header, its
+    /// resources, and references for each target document that has facts.
+    fn find_absent_parts(&mut self) {
+        if !self.has_header {
+            let message = "the document has no ix:header".to_owned();
+            self.find(Rule::HeaderAbsent, message, None);
+        }
+        if self.reference_targets.is_empty() {
+            let message = "the document has no ix:references".to_owned();
+            self.find(Rule::ReferencesAbsent, message, None);
+        } else {
+            let fact_targets: BTreeSet<&Option<String>> = self.fact_targets.iter().collect();
+            let missing: Vec<String> = fact_targets
+                .into_iter()
+                .filter(|target| !self.reference_targets.contains(*target))
+                .map(|target| match target {
+                    Some(target) => format!("target document `{target}` has no ix:references"),
+                    None => "the default target document has no ix:references".to_owned(),
+                })
+                .collect();
+            for message in missing {
+                self.find(Rule::ReferencesAbsent, message, None);
+            }
+        }
+        if !self.has_resources {
+            let message = "the document has no ix:resources".to_owned();
+            self.find(Rule::ResourcesAbsent, message, None);
+        }
     }
 
     /// Leaves out the facts of other target documents, once every fact has been
@@ -356,6 +512,16 @@ impl<'t> ReportBuilder<'t> {
     }
 }
 
+fn is_named(
+    reader: &XmlReader<'_>,
+    start: &BytesStart<'_>,
+    namespace: &str,
+    names: &[&str],
+) -> bool {
+    let name = reader.element_name(start);
+    name.namespace() == namespace && names.contains(&name.local_name())
+}
+
 fn register(
     reader: &XmlReader<'_>,
     ids: &mut HashSet<String>,
@@ -378,6 +544,16 @@ mod tests {
 
     fn read(input: &[u8]) -> Result<Report> {
         Reader::new(TransformRegistry::xbrl_international()).read(input)
+    }
+
+    fn rules(report: &Report) -> Vec<Rule> {
+        report.findings.iter().map(|finding| finding.rule).collect()
+    }
+
+    const REFERENCES: &str = r#"<ix:references><link:schemaRef xlink:type="simple" xlink:href="a.xsd"/></ix:references>"#;
+
+    fn rules_of(header: &str, body: &str) -> Vec<Rule> {
+        rules(&read(document(&format!("{header}{body}")).as_bytes()).unwrap())
     }
 
     fn read_with_limits(input: &[u8], limits: Limits) -> Result<Report> {
@@ -433,7 +609,6 @@ mod tests {
             r#"<ix:header>
                 <ix:references><link:linkbaseRef xlink:href="x.xml"/></ix:references>
                 <ix:resources><link:roleRef roleURI="urn:role"/></ix:resources>
-                <ix:extra/>
             </ix:header>"#,
         );
         let report = read(html.as_bytes()).unwrap();
@@ -443,15 +618,159 @@ mod tests {
             [
                 "unsupported element link:linkbaseRef was skipped",
                 "unsupported element link:roleRef was skipped",
-                "unsupported element ix:extra was skipped"
             ]
         );
+        assert_eq!(report.findings, []);
         assert_eq!(
             report.warnings.first(),
             Some(&Warning::UnsupportedElement {
                 element: QName::new("http://www.xbrl.org/2003/linkbase", "linkbaseRef")
             })
         );
+    }
+
+    #[test]
+    fn valid_headers_have_no_findings() {
+        let header = format!(
+            r#"<ix:header>
+                <ix:hidden><ix:nonNumeric name="dei:X" contextRef="c-1" xml:lang="en">x</ix:nonNumeric></ix:hidden>
+                {REFERENCES}{REFERENCES}
+                <ix:resources>{CONTEXT}{UNIT}</ix:resources>
+            </ix:header>"#
+        );
+        let body = r#"<ix:nonFraction name="dei:N" contextRef="c-1" unitRef="usd" decimals="0" xsi:nil="false" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ex="urn:ex" ex:note="kept">1</ix:nonFraction>"#;
+        assert_eq!(rules_of(&header, body), []);
+    }
+
+    #[test]
+    fn header_content_must_follow_the_schema_order() {
+        let header = format!(
+            "<ix:header><ix:resources>{CONTEXT}</ix:resources>{REFERENCES}<p/></ix:header>"
+        );
+        assert_eq!(
+            rules_of(&header, ""),
+            [Rule::UnexpectedElement, Rule::UnexpectedElement]
+        );
+    }
+
+    #[test]
+    fn hidden_must_hold_facts_inside_the_header() {
+        let empty = format!(
+            "<ix:header><ix:hidden/>{REFERENCES}<ix:resources>{CONTEXT}</ix:resources></ix:header>"
+        );
+        assert_eq!(rules_of(&empty, ""), [Rule::EmptyElement]);
+        let nested = format!(
+            r#"<ix:header><ix:hidden><ix:hidden><ix:nonNumeric name="dei:X" contextRef="c-1">x</ix:nonNumeric></ix:hidden></ix:hidden>{REFERENCES}<ix:resources>{CONTEXT}</ix:resources></ix:header>"#
+        );
+        let report = read(document(&nested).as_bytes()).unwrap();
+        assert_eq!(rules(&report), [Rule::UnexpectedElement]);
+        assert_eq!(report.facts.len(), 1);
+        let outside =
+            format!("<ix:header>{REFERENCES}<ix:resources>{CONTEXT}</ix:resources></ix:header>");
+        assert_eq!(
+            rules_of(
+                &outside,
+                r#"<ix:hidden><ix:nonNumeric name="dei:X" contextRef="c-1">x</ix:nonNumeric></ix:hidden>"#
+            ),
+            [Rule::UnexpectedElement]
+        );
+    }
+
+    #[test]
+    fn references_must_hold_taxonomy_references() {
+        let resources = format!("<ix:resources>{CONTEXT}{UNIT}</ix:resources>");
+        assert_eq!(
+            rules_of(
+                &format!("<ix:header><ix:references/>{resources}</ix:header>"),
+                ""
+            ),
+            [Rule::EmptyElement]
+        );
+        assert_eq!(
+            rules_of(
+                &format!("<ix:header><ix:references>{UNIT}</ix:references>{resources}</ix:header>"),
+                ""
+            ),
+            [Rule::UnexpectedElement]
+        );
+    }
+
+    #[test]
+    fn each_target_document_needs_references() {
+        let header = format!(
+            r#"<ix:header><ix:references target="notes"><link:schemaRef xlink:type="simple" xlink:href="a.xsd"/></ix:references><ix:resources>{CONTEXT}</ix:resources></ix:header>"#
+        );
+        let body = r#"<ix:nonNumeric name="dei:X" contextRef="c-1">x</ix:nonNumeric>
+            <ix:nonNumeric name="dei:Y" contextRef="c-1" target="notes">y</ix:nonNumeric>"#;
+        let report = read(document(&format!("{header}{body}")).as_bytes()).unwrap();
+        assert_eq!(rules(&report), [Rule::ReferencesAbsent]);
+        assert_eq!(
+            report.findings.first().unwrap().message,
+            "the default target document has no ix:references"
+        );
+    }
+
+    #[test]
+    fn inline_elements_must_not_be_inside_contexts() {
+        let context = r#"<xbrli:context id="c-1">
+            <xbrli:entity><xbrli:identifier scheme="s">1</xbrli:identifier>
+                <xbrli:segment><ix:continuation id="k">x</ix:continuation></xbrli:segment>
+            </xbrli:entity>
+            <xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period>
+        </xbrli:context>"#;
+        let header =
+            format!("<ix:header>{REFERENCES}<ix:resources>{context}</ix:resources></ix:header>");
+        assert_eq!(rules_of(&header, ""), [Rule::MisplacedIxElement]);
+    }
+
+    #[test]
+    fn inline_elements_accept_only_their_attributes() {
+        let header = format!(
+            r#"<ix:header><ix:hidden xml:lang="en"><ix:nonNumeric name="dei:X" contextRef="c-1">x</ix:nonNumeric></ix:hidden>{REFERENCES}<ix:resources>{CONTEXT}</ix:resources></ix:header>"#
+        );
+        let body = r#"<ix:nonNumeric name="dei:Y" contextRef="c-1" bar="1" ix:bar="2" xbrli:bar="3">y</ix:nonNumeric>"#;
+        let report = read(document(&format!("{header}{body}")).as_bytes()).unwrap();
+        assert_eq!(
+            rules(&report),
+            [
+                Rule::UnexpectedAttribute,
+                Rule::UnexpectedAttribute,
+                Rule::UnexpectedAttribute,
+                Rule::InvalidAttributeContent
+            ]
+        );
+        let messages: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|finding| finding.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "ix:hidden does not allow attribute xml:lang",
+                "ix:nonNumeric does not allow attribute bar",
+                "ix:nonNumeric does not allow attribute ix:bar",
+                "ix:nonNumeric has attribute xbrli:bar of the XBRL instance namespace"
+            ]
+        );
+    }
+
+    #[test]
+    fn identifiers_are_unique_across_every_element() {
+        let header = format!(
+            r#"<ix:header><ix:references id="c-1"><link:schemaRef xlink:type="simple" xlink:href="a.xsd"/></ix:references><ix:resources>{CONTEXT}</ix:resources></ix:header>"#
+        );
+        assert!(matches!(
+            read(document(&header).as_bytes()),
+            Err(Error::DuplicateId { id, .. }) if id == "c-1"
+        ));
+        let header =
+            format!("<ix:header>{REFERENCES}<ix:resources>{CONTEXT}</ix:resources></ix:header>");
+        let body = r#"<ix:nonNumeric id="c-1" name="dei:X" contextRef="c-1">x</ix:nonNumeric>"#;
+        assert!(matches!(
+            read(document(&format!("{header}{body}")).as_bytes()),
+            Err(Error::DuplicateId { .. })
+        ));
     }
 
     #[test]
@@ -618,7 +937,16 @@ mod tests {
     }
 
     #[test]
-    fn documents_without_header_produce_an_empty_report() {
-        assert_eq!(read(document("").as_bytes()).unwrap(), Report::default());
+    fn documents_without_header_have_no_facts_and_findings_for_each_part() {
+        let report = read(document("").as_bytes()).unwrap();
+        assert_eq!(report.facts, []);
+        assert_eq!(
+            rules(&report),
+            [
+                Rule::HeaderAbsent,
+                Rule::ReferencesAbsent,
+                Rule::ResourcesAbsent
+            ]
+        );
     }
 }

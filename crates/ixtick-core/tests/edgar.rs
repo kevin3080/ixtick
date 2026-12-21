@@ -289,6 +289,11 @@ fn reports_match_the_arelle_and_sec_references() {
         let document = filing.path().join(arelle["document"].as_str().unwrap());
         let report = ixtick_core::read_inline(&fs::read(document).unwrap())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            report.findings.is_empty(),
+            "{name}: findings on a filing the SEC accepted: {:?}",
+            report.findings
+        );
         let checked = check(&name, &report, &arelle);
         let numeric = numeric_facts(&report);
         compare(

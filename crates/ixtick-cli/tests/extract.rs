@@ -309,6 +309,30 @@ fn reads_one_target_document_at_a_time() {
     assert!(notes["warnings"][0].get("target").is_none());
 }
 
+#[test]
+fn validate_lists_findings_and_fails_on_errors() {
+    let valid = DOCUMENT.replace(
+        "</ix:resources><ix:hidden><ix:nonNumeric name=\"dei:DocumentType\" contextRef=\"c-1\">10-K</ix:nonNumeric></ix:hidden>",
+        "</ix:resources>",
+    );
+    let path = write("valid.htm", &valid);
+    let output = ixtick(&["validate", path.to_str().unwrap()]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "valid.htm: valid\n"
+    );
+
+    // The test document puts ix:hidden after ix:resources, which the schema forbids.
+    let path = write("out-of-order.htm", DOCUMENT);
+    let output = ixtick(&["validate", path.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["valid"], false);
+    assert_eq!(json["findings"][0]["rule"], "UnexpectedElement");
+    assert_eq!(json["findings"][0]["source"]["line"], 19);
+}
+
 fn visible_text(html: &[u8], length: usize) -> String {
     let html = String::from_utf8_lossy(&html[..html.len().min(65_536)]);
     let mut text = String::new();

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{Context, Fact, QName, Unit};
+use super::{Context, Fact, Finding, QName, Unit};
 
 /// A complete XBRL report: its taxonomy references, contexts, units and facts.
 ///
@@ -25,6 +25,8 @@ pub struct Report {
     pub facts: Vec<Fact>,
     /// Conditions that did not stop processing but may affect completeness.
     pub warnings: Vec<Warning>,
+    /// Rules the document breaks that did not stop reading.
+    pub findings: Vec<Finding>,
 }
 
 impl Report {
