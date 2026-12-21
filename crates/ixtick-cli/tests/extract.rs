@@ -347,6 +347,7 @@ fn validate_lists_findings_and_fails_on_errors() {
         "</ix:resources>",
     );
     let path = write("valid.htm", &valid);
+    write("t.xsd", &schema(""));
     let output = ixtick(&["validate", path.to_str().unwrap()]);
     assert!(output.status.success());
     assert_eq!(
@@ -362,6 +363,37 @@ fn validate_lists_findings_and_fails_on_errors() {
     assert_eq!(json["valid"], false);
     assert_eq!(json["findings"][0]["rule"], "UnexpectedElement");
     assert_eq!(json["findings"][0]["source"]["line"], 19);
+}
+
+/// A schema whose annotation holds `appinfo`.
+fn schema(appinfo: &str) -> String {
+    format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"
+    targetNamespace="urn:t"><xs:annotation><xs:appinfo>{appinfo}</xs:appinfo></xs:annotation>
+    </xs:schema>"#
+    )
+}
+
+#[test]
+fn validate_reads_the_taxonomy_in_the_folder_of_the_document() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("taxonomy");
+    fs::create_dir_all(&folder).unwrap();
+    let document = DOCUMENT.replace(
+        "</ix:resources><ix:hidden><ix:nonNumeric name=\"dei:DocumentType\" contextRef=\"c-1\">10-K</ix:nonNumeric></ix:hidden>",
+        "</ix:resources>",
+    );
+    let path = folder.join("r.htm");
+    fs::write(&path, document).unwrap();
+    let linkbase_ref = r#"<link:linkbaseRef xlink:type="simple" xlink:href="t_lab.xml"/>"#;
+    fs::write(folder.join("t.xsd"), schema(linkbase_ref)).unwrap();
+    let output = ixtick(&["validate", path.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["findings"][0]["rule"], "TaxonomyDocumentUnreadable");
+    assert!(json["findings"][0].get("source").is_none());
+    let message = json["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("t_lab.xml"), "{message}");
 }
 
 fn visible_text(html: &[u8], length: usize) -> String {

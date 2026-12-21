@@ -103,6 +103,17 @@ pub enum Rule {
     RelationshipCrossDuplication,
     /// An `ix:relationship` leads to footnotes and facts at once.
     RelationshipMixedToRefs,
+    /// A taxonomy document the report refers to cannot be read: it was not found,
+    /// or it is not well-formed.
+    TaxonomyDocumentUnreadable,
+    /// A locator points to an element a schema that was read does not declare.
+    UnresolvedLocator,
+    /// Locators point to a schema that was not supplied, and the concepts were
+    /// identified by the `prefix_name` convention of their identifiers.
+    ConceptsResolvedByConvention,
+    /// Locators point to a schema that was not supplied and whose namespace is
+    /// unknown, so their concepts cannot be identified.
+    LocatorOutsideTaxonomy,
 }
 
 impl Rule {
@@ -110,7 +121,9 @@ impl Rule {
     #[must_use]
     pub fn severity(self) -> Severity {
         match self {
-            Self::InconsistentDuplicateFacts => Severity::Warning,
+            Self::InconsistentDuplicateFacts
+            | Self::ConceptsResolvedByConvention
+            | Self::LocatorOutsideTaxonomy => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -136,6 +149,10 @@ impl Rule {
             Self::DanglingRelationshipToRef => "DanglingRelationshipToRef",
             Self::RelationshipCrossDuplication => "RelationshipCrossDuplication",
             Self::RelationshipMixedToRefs => "RelationshipMixedToRefs",
+            Self::TaxonomyDocumentUnreadable => "TaxonomyDocumentUnreadable",
+            Self::UnresolvedLocator => "UnresolvedLocator",
+            Self::ConceptsResolvedByConvention => "ConceptsResolvedByConvention",
+            Self::LocatorOutsideTaxonomy => "LocatorOutsideTaxonomy",
         }
     }
 }
@@ -209,6 +226,16 @@ mod tests {
                 "RelationshipCrossDuplication",
             ),
             (Rule::RelationshipMixedToRefs, "RelationshipMixedToRefs"),
+            (
+                Rule::TaxonomyDocumentUnreadable,
+                "TaxonomyDocumentUnreadable",
+            ),
+            (Rule::UnresolvedLocator, "UnresolvedLocator"),
+            (
+                Rule::ConceptsResolvedByConvention,
+                "ConceptsResolvedByConvention",
+            ),
+            (Rule::LocatorOutsideTaxonomy, "LocatorOutsideTaxonomy"),
         ];
         for (rule, code) in codes {
             assert_eq!(rule.code(), code);

@@ -10,6 +10,7 @@ a panic, an infinite loop or unbounded memory use.
 | `header` | Text placed inside `ix:resources`, to reach contexts and units directly |
 | `numeric_fact` | The content of an `ix:nonFraction`, with a format and scale picked by the first two bytes; values must stay in canonical form |
 | `transforms` | Text given to every registered transformation |
+| `taxonomy` | A schema and, after the first zero byte, a linkbase it can refer to as `ex_lab.xml`, loaded as a taxonomy |
 
 ## Running
 

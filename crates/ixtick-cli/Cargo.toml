@@ -20,6 +20,7 @@ serde_json = { workspace = true }
 terminal_size = "0.4.4"
 thiserror = { workspace = true }
 unicode-width = { version = "0.2.3", default-features = false }
+url = { workspace = true }
 
 [dev-dependencies]
 jsonschema = { version = "0.66.1", default-features = false }

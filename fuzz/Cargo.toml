@@ -42,3 +42,9 @@ path = "fuzz_targets/transforms.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "taxonomy"
+path = "fuzz_targets/taxonomy.rs"
+test = false
+doc = false

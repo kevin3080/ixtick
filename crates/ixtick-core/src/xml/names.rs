@@ -125,24 +125,6 @@ pub(crate) mod xbrldi {
     }
 }
 
-pub(crate) mod link {
-    use super::{LINK, Name};
-
-    pub(crate) const SCHEMA_REF: Name = Name {
-        namespace: LINK,
-        local_name: "schemaRef",
-    };
-}
-
-pub(crate) mod xlink {
-    use super::{Name, XLINK};
-
-    pub(crate) const HREF: Name = Name {
-        namespace: XLINK,
-        local_name: "href",
-    };
-}
-
 pub(crate) mod ix {
     use super::{Elements, IX};
 
@@ -195,4 +177,119 @@ pub(crate) mod xsi {
         namespace: XSI,
         local_name: "nil",
     };
+}
+
+pub(crate) const XS: &str = "http://www.w3.org/2001/XMLSchema";
+
+pub(crate) const TARGET_NAMESPACE: Name = unqualified("targetNamespace");
+pub(crate) const SCHEMA_LOCATION: Name = unqualified("schemaLocation");
+pub(crate) const NAMESPACE: Name = unqualified("namespace");
+pub(crate) const TYPE: Name = unqualified("type");
+pub(crate) const SUBSTITUTION_GROUP: Name = unqualified("substitutionGroup");
+pub(crate) const ABSTRACT: Name = unqualified("abstract");
+pub(crate) const NILLABLE: Name = unqualified("nillable");
+pub(crate) const ROLE_URI: Name = unqualified("roleURI");
+pub(crate) const ARCROLE_URI: Name = unqualified("arcroleURI");
+pub(crate) const WEIGHT: Name = unqualified("weight");
+pub(crate) const PRIORITY: Name = unqualified("priority");
+pub(crate) const USE: Name = unqualified("use");
+pub(crate) const PREFERRED_LABEL: Name = unqualified("preferredLabel");
+pub(crate) const PERIOD_TYPE: Name = Name {
+    namespace: XBRLI,
+    local_name: "periodType",
+};
+pub(crate) const BALANCE: Name = Name {
+    namespace: XBRLI,
+    local_name: "balance",
+};
+
+/// The `XLink` attributes that give linkbase elements their meaning.
+pub(crate) mod xlink {
+    use super::{Name, XLINK};
+
+    const fn xlink(local_name: &'static str) -> Name {
+        Name {
+            namespace: XLINK,
+            local_name,
+        }
+    }
+
+    pub(crate) const TYPE: Name = xlink("type");
+    pub(crate) const HREF: Name = xlink("href");
+    pub(crate) const LABEL: Name = xlink("label");
+    pub(crate) const FROM: Name = xlink("from");
+    pub(crate) const TO: Name = xlink("to");
+    pub(crate) const ARCROLE: Name = xlink("arcrole");
+    pub(crate) const ROLE: Name = xlink("role");
+}
+
+pub(crate) mod xs {
+    use super::{Elements, XS};
+
+    /// An element of the XML Schema namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        Schema,
+        Import,
+        Include,
+        Declaration,
+        Annotation,
+        Appinfo,
+        Other,
+    }
+
+    impl Elements for Element {
+        const NAMESPACE: &'static str = XS;
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "schema" => Self::Schema,
+                "import" => Self::Import,
+                "include" => Self::Include,
+                "element" => Self::Declaration,
+                "annotation" => Self::Annotation,
+                "appinfo" => Self::Appinfo,
+                _ => Self::Other,
+            }
+        }
+    }
+}
+
+pub(crate) mod link {
+    use super::{Elements, LINK, Name};
+
+    pub(crate) const SCHEMA_REF: Name = Name {
+        namespace: LINK,
+        local_name: "schemaRef",
+    };
+
+    /// An element of the XBRL linkbase namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        Linkbase,
+        LinkbaseRef,
+        RoleType,
+        ArcroleType,
+        Definition,
+        UsedOn,
+        Label,
+        Other,
+    }
+
+    impl Elements for Element {
+        const NAMESPACE: &'static str = LINK;
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "linkbase" => Self::Linkbase,
+                "linkbaseRef" => Self::LinkbaseRef,
+                "roleType" => Self::RoleType,
+                "arcroleType" => Self::ArcroleType,
+                "definition" => Self::Definition,
+                "usedOn" => Self::UsedOn,
+                "label" => Self::Label,
+                _ => Self::Other,
+            }
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! Command-line interface for ixtick.
 
 mod filter;
+mod folder;
 mod lines;
 mod output;
 mod table;
@@ -47,8 +48,8 @@ enum Command {
         #[command(flatten)]
         filter: FilterArgs,
     },
-    /// Check an Inline XBRL document against the rules of the specification. Exits
-    /// with status 1 when it breaks any.
+    /// Check an Inline XBRL document against the rules of the specification, with
+    /// the taxonomy files of its folder. Exits with status 1 when it breaks any.
     Validate {
         /// The Inline XBRL document, such as a 10-K `.htm` file.
         file: PathBuf,
@@ -159,7 +160,12 @@ fn file_name(file: &Path) -> String {
 fn validate(reader: &Reader, file: &Path, format: ValidateFormat) -> Result<bool, CliError> {
     let input = read_file(file)?;
     let report = reader.read(&input)?;
-    let validation = Validation::new(&report, &input);
+    let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
+        path: file.display().to_string(),
+        source,
+    })?;
+    let taxonomy = ixtick_core::load_taxonomy(&report, &url, &folder)?;
+    let validation = Validation::new(&report, &taxonomy, &input);
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
         ValidateFormat::Text => validation.write_text(&mut out, &file_name(file))?,

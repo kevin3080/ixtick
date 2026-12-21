@@ -20,6 +20,13 @@ pub enum Error {
         max: usize,
     },
 
+    /// A URL given to locate a document is not a valid absolute URL.
+    #[error("invalid URL `{url}`")]
+    InvalidUrl {
+        /// The URL as given.
+        url: String,
+    },
+
     /// The input is not well-formed XML, or uses an entity that is neither predefined
     /// nor a character reference.
     #[error("malformed XML at byte {position}: {message}")]

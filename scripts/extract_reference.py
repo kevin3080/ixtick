@@ -3,7 +3,9 @@
 Each filing is read twice with Arelle: from the Inline XBRL document, and from the
 XML instance the SEC extracted from it. Both outputs share one format so they can be
 compared with each other and with ixtick. SEC-specific transformations (ixt-sec) come
-from the Arelle EDGAR plugin, pinned to a known commit.
+from the Arelle EDGAR plugin, pinned to a known commit. The taxonomy of the Inline
+XBRL document is written too: the concepts the filing declares, and the arcs and
+labels of its linkbases.
 """
 
 from __future__ import annotations
@@ -18,7 +20,8 @@ from html.parser import HTMLParser
 from importlib.metadata import version
 from pathlib import Path
 
-from arelle import Cntlr, PluginManager
+from arelle import Cntlr, PluginManager, XbrlConst
+from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelInlineFootnote, ModelUnit
 from arelle.ModelValue import QName
 from arelle.ModelXbrl import ModelXbrl
@@ -160,7 +163,73 @@ def sort_key(fact: dict) -> tuple:
     )
 
 
-def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str]]:
+def clark(qname: QName | None) -> str | None:
+    return None if qname is None else f"{{{qname.namespaceURI}}}{qname.localName}"
+
+
+def concept_of(concept: ModelConcept) -> dict:
+    return {
+        "name": clark(concept.qname),
+        "id": concept.id,
+        "type": clark(concept.typeQname),
+        "substitution_group": clark(concept.substitutionGroupQname),
+        "period_type": concept.periodType,
+        "balance": concept.balance,
+        "abstract": concept.isAbstract,
+        "nillable": concept.isNillable,
+    }
+
+
+def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
+    """The concepts the filing's own schemas declare, and the arcs between concepts
+    and the labels its linkbases hold, each as a sorted list of comparable lines."""
+    roots = (folder.resolve().as_uri(), str(folder.resolve()), str(folder))
+
+    def is_local(element) -> bool:
+        return element.modelDocument.uri.startswith(roots)
+
+    concepts = sorted(
+        (concept_of(concept) for concept in model.qnameConcepts.values() if is_local(concept)),
+        key=lambda concept: concept["name"],
+    )
+    # Arelle also groups arcs under pseudo-arcroles such as XBRL-dimensions; only
+    # real arcroles are URIs.
+    arcroles = sorted(
+        {key[0] for key in model.baseSets if key[0] and key[1] is None and ":" in key[0]}
+    )
+    arcs, labels = [], []
+    for arcrole in arcroles:
+        for relationship in model.relationshipSet(arcrole).modelRelationships:
+            source, target = relationship.fromModelObject, relationship.toModelObject
+            if not isinstance(source, ModelConcept) or not is_local(relationship.arcElement):
+                continue
+            if isinstance(target, ModelConcept):
+                weight = relationship.weightDecimal
+                arcs.append(
+                    " ".join(
+                        [
+                            relationship.linkrole,
+                            arcrole,
+                            clark(source.qname),
+                            clark(target.qname),
+                            f"order={canonical_decimal(relationship.orderDecimal)}",
+                            f"weight={'' if weight is None else canonical_decimal(weight)}",
+                            f"preferred={relationship.preferredLabel or ''}",
+                        ]
+                    )
+                )
+            elif arcrole == XbrlConst.conceptLabel and target is not None:
+                role = target.role or XbrlConst.standardLabel
+                labels.append(
+                    json.dumps(
+                        [clark(source.qname), role, target.xmlLang, target.stringValue],
+                        ensure_ascii=False,
+                    )
+                )
+    return {"concepts": concepts, "arcs": sorted(arcs), "labels": sorted(labels)}
+
+
+def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
@@ -175,7 +244,7 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str]]:
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})
-        return facts, errors
+        return facts, errors, taxonomy_of(model, document.parent)
     finally:
         cntlr.modelManager.close(model)
 
@@ -235,7 +304,13 @@ def main() -> int:
         stem = Path(filing["primary_document"]).stem
         for source, pattern in SOURCES.items():
             document = args.edgar / filing["directory"] / pattern.format(stem=stem)
-            facts, errors = extract(cntlr, document)
+            facts, errors, taxonomy = extract(cntlr, document)
+            if source == "arelle":
+                taxonomy_output = args.out / "arelle-taxonomy" / f"{filing['directory']}.json"
+                taxonomy_output.parent.mkdir(parents=True, exist_ok=True)
+                taxonomy_output.write_text(
+                    json.dumps(taxonomy, indent=1, ensure_ascii=False) + "\n"
+                )
             output = args.out / source / f"{filing['directory']}.json"
             output.parent.mkdir(parents=True, exist_ok=True)
             payload = {

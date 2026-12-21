@@ -14,7 +14,7 @@ use std::{
 /// Each top-level module of `ixtick-core`, with its layer and the layer's rank. A
 /// module may use its own layer and layers of lower rank, never one of equal or
 /// higher rank: `query` and `transform` are independent of each other.
-const MODULES: [(&str, &str, u8); 10] = [
+const MODULES: [(&str, &str, u8); 11] = [
     ("error", "model", 1),
     ("limits", "model", 1),
     ("model", "model", 1),
@@ -24,6 +24,7 @@ const MODULES: [(&str, &str, u8); 10] = [
     ("xml", "reader", 3),
     ("resources", "reader", 3),
     ("inline", "reader", 3),
+    ("dts", "reader", 3),
     ("regulator", "regulator", 4),
 ];
 

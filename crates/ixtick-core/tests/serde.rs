@@ -91,3 +91,25 @@ fn findings_round_trip_through_json() {
     );
     assert_eq!(serde_json::from_value::<Report>(json).unwrap(), report);
 }
+
+#[test]
+fn taxonomy_round_trips_through_json() {
+    let source = std::collections::HashMap::from([(
+        "file:///f/ex.xsd".to_owned(),
+        br#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+            xmlns:xbrli="http://www.xbrl.org/2003/instance" targetNamespace="urn:ex">
+          <xs:element name="A" id="ex_A" xbrli:periodType="instant" xbrli:balance="debit"/>
+        </xs:schema>"#
+            .to_vec(),
+    )]);
+    let report = Report {
+        schema_refs: vec!["ex.xsd".into()],
+        ..Report::default()
+    };
+    let taxonomy = ixtick_core::load_taxonomy(&report, "file:///f/r.htm", &source).unwrap();
+    let json = serde_json::to_string(&taxonomy).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ixtick_core::Taxonomy>(&json).unwrap(),
+        taxonomy
+    );
+}

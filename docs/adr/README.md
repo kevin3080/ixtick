@@ -12,3 +12,4 @@ one instead of editing it.
 | [0004](0004-multi-regulator-architecture.md) | Multi-regulator layered architecture | Accepted |
 | [0005](0005-code-rules.md) | Code rules: few hard limits, written reasons for exceptions | Accepted |
 | [0006](0006-validation-findings.md) | Validation reports findings instead of stopping | Accepted |
+| [0007](0007-taxonomy-loading.md) | Taxonomies load from supplied documents, without downloads | Accepted |

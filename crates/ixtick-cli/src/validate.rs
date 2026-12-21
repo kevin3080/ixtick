@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use ixtick_core::{Finding, Report, Severity};
+use ixtick_core::{Finding, Report, Severity, Taxonomy};
 use serde::Serialize;
 
 use crate::lines::LineIndex;
@@ -31,18 +31,27 @@ struct Place {
 }
 
 impl Validation {
-    pub(crate) fn new(report: &Report, input: &[u8]) -> Self {
+    /// The findings of `report`, read from `input`, and of its taxonomy, whose
+    /// findings name the taxonomy document they are in rather than a place in
+    /// `input`.
+    pub(crate) fn new(report: &Report, taxonomy: &Taxonomy, input: &[u8]) -> Self {
         let mut lines = LineIndex::new(input);
+        let mut findings: Vec<FindingOutput> = report
+            .findings
+            .iter()
+            .map(|finding| output(finding, &mut lines))
+            .collect();
+        findings.extend(taxonomy.findings.iter().map(|finding| FindingOutput {
+            source: None,
+            ..output(finding, &mut lines)
+        }));
         Self {
-            valid: !report
+            valid: report
                 .findings
                 .iter()
-                .any(|finding| finding.severity() == Severity::Error),
-            findings: report
-                .findings
-                .iter()
-                .map(|finding| output(finding, &mut lines))
-                .collect(),
+                .chain(&taxonomy.findings)
+                .all(|finding| finding.severity() != Severity::Error),
+            findings,
         }
     }
 
@@ -59,10 +68,26 @@ impl Validation {
                 finding.severity, finding.rule, finding.message
             )?;
         }
-        match self.findings.len() {
-            0 => writeln!(out, "{name}: valid"),
-            1 => writeln!(out, "{name}: 1 finding"),
-            count => writeln!(out, "{name}: {count} findings"),
+        let errors = self
+            .findings
+            .iter()
+            .filter(|finding| finding.severity == "error")
+            .count();
+        let warnings = self.findings.len().saturating_sub(errors);
+        let count = |count: usize, noun: &str| match count {
+            1 => format!("1 {noun}"),
+            count => format!("{count} {noun}s"),
+        };
+        match (errors, warnings) {
+            (0, 0) => writeln!(out, "{name}: valid"),
+            (0, warnings) => writeln!(out, "{name}: valid, {}", count(warnings, "warning")),
+            (errors, 0) => writeln!(out, "{name}: {}", count(errors, "error")),
+            (errors, warnings) => writeln!(
+                out,
+                "{name}: {}, {}",
+                count(errors, "error"),
+                count(warnings, "warning")
+            ),
         }
     }
 }
@@ -99,7 +124,7 @@ mod tests {
 
     fn validation(html: &str) -> Validation {
         let report = ixtick_core::read_inline(html.as_bytes()).unwrap();
-        Validation::new(&report, html.as_bytes())
+        Validation::new(&report, &Taxonomy::default(), html.as_bytes())
     }
 
     #[test]
@@ -116,7 +141,7 @@ mod tests {
                 "a.htm:3:18: error EmptyElement: ix:hidden must contain at least one fact",
                 "a.htm: error ReferencesAbsent: the document has no ix:references",
                 "a.htm: error ResourcesAbsent: the document has no ix:resources",
-                "a.htm: 3 findings",
+                "a.htm: 3 errors",
             ]
         );
     }
