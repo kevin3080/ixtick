@@ -6,7 +6,7 @@ use quick_xml::events::BytesStart;
 use super::{ReportBuilder, content::Content};
 use crate::{
     error::{Error, Result},
-    model::{Fact, FactValue, InlineSource, QName},
+    model::{Fact, FactValue, InlineSource, QName, Rule},
     xml::{
         XmlReader,
         names::{self, ix::Element, xsi},
@@ -75,6 +75,7 @@ impl ReportBuilder<'_> {
                 unit_ref: None,
                 value: FactValue::Nil,
                 decimals: None,
+                language: reader.language().map(str::to_owned),
                 inline: Some(InlineSource {
                     format: format.clone(),
                     scale: None,
@@ -136,6 +137,14 @@ impl ReportBuilder<'_> {
         hidden: bool,
     ) -> Result<Content> {
         self.check_attributes(reader, start, Element::Footnote)?;
+        if reader.language().is_none() {
+            let message = "ix:footnote must have a language: no xml:lang is in scope".to_owned();
+            self.find(
+                Rule::FootnoteWithoutXmlLangInScope,
+                message,
+                Some(reader.event_start()),
+            );
+        }
         let position = reader.position();
         if let Some(id) = reader.token_attribute(start, names::ID)? {
             self.register_element_id(reader, &id)?;
@@ -379,6 +388,51 @@ mod tests {
             continued_at("f")
         );
         assert!(matches!(read(&duplicate), Err(Error::DuplicateId { id, .. }) if id == "f"));
+    }
+
+    #[test]
+    fn text_facts_take_the_language_in_scope() {
+        let body = r#"<div xml:lang="en-US"><ix:nonNumeric name="dei:A" contextRef="c-1">a</ix:nonNumeric>
+            <ix:nonNumeric name="dei:B" contextRef="c-1" xml:lang="es">b</ix:nonNumeric></div>
+            <ix:nonNumeric name="dei:C" contextRef="c-1">c</ix:nonNumeric>
+            <ix:nonFraction name="dei:D" contextRef="c-1" unitRef="usd" decimals="0" xml:lang="en">1</ix:nonFraction>"#;
+        let report = read(body).unwrap();
+        let languages: Vec<(&str, Option<&str>)> = report
+            .facts
+            .iter()
+            .map(|fact| (fact.concept.local_name(), fact.language.as_deref()))
+            .collect();
+        assert_eq!(
+            languages,
+            [
+                ("A", Some("en-US")),
+                ("B", Some("es")),
+                ("C", None),
+                ("D", None),
+                ("Hidden", None)
+            ]
+        );
+    }
+
+    #[test]
+    fn footnotes_need_a_language_in_scope() {
+        let rules = |body: &str| -> Vec<crate::Rule> {
+            read(body)
+                .unwrap()
+                .findings
+                .iter()
+                .map(|finding| finding.rule)
+                .filter(|rule| *rule == crate::Rule::FootnoteWithoutXmlLangInScope)
+                .collect()
+        };
+        assert_eq!(
+            rules(r#"<ix:footnote id="f">Note</ix:footnote>"#),
+            [crate::Rule::FootnoteWithoutXmlLangInScope]
+        );
+        assert_eq!(
+            rules(r#"<div xml:lang="en"><ix:footnote id="f">Note</ix:footnote></div>"#),
+            []
+        );
     }
 
     #[test]

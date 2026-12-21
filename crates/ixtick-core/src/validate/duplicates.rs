@@ -1,5 +1,5 @@
-//! Duplicate numeric facts whose values disagree, as the XBRL International note
-//! *Handling Duplicate Facts in XBRL and Inline XBRL* defines them.
+//! Duplicate facts whose values disagree, as the XBRL International note *Handling
+//! Duplicate Facts in XBRL and Inline XBRL* defines them.
 
 use std::collections::HashMap;
 
@@ -35,7 +35,8 @@ struct UnitKey<'r> {
     denominators: Vec<&'r QName>,
 }
 
-/// One finding for each set of numeric duplicates that are not consistent.
+/// One finding for each set of duplicates that are not consistent. Text facts are
+/// duplicates only in the same language, compared ignoring case.
 pub(super) fn inconsistent(report: &Report) -> Vec<Finding> {
     let contexts: HashMap<&str, ContextKey<'_>> = report
         .contexts
@@ -50,14 +51,19 @@ pub(super) fn inconsistent(report: &Report) -> Vec<Finding> {
     let mut indexes = HashMap::new();
     let mut sets: Vec<Vec<&Fact>> = Vec::new();
     for fact in &report.facts {
-        let Some(unit) = fact.unit_ref.as_deref().and_then(|unit| units.get(unit)) else {
-            continue;
+        let unit = match fact.unit_ref.as_deref() {
+            Some(unit) => match units.get(unit) {
+                Some(unit) => Some(unit),
+                None => continue,
+            },
+            None => None,
         };
         let Some(context) = contexts.get(fact.context_ref.as_str()) else {
             continue;
         };
+        let language = fact.language.as_deref().map(str::to_lowercase);
         let index = *indexes
-            .entry((&fact.concept, context, unit))
+            .entry((&fact.concept, context, unit, language))
             .or_insert(sets.len());
         match sets.get_mut(index) {
             Some(set) => set.push(fact),
@@ -109,9 +115,20 @@ fn name_key(name: &QName) -> (&str, &str) {
     (name.namespace(), name.local_name())
 }
 
-/// Whether the values agree: all nil, or every value within the rounding interval of
-/// the others, facts with the same `decimals` having the same value.
+/// Whether the values agree: numbers as [`numbers_agree`] tells, other values when
+/// they are all the same.
 fn consistent(set: &[&Fact]) -> bool {
+    if set.iter().any(|fact| fact.unit_ref.is_some()) {
+        return numbers_agree(set);
+    }
+    let mut values = set.iter().map(|fact| &fact.value);
+    let first = values.next();
+    values.all(|value| Some(value) == first)
+}
+
+/// Whether numbers agree: all nil, or every value within the rounding interval of the
+/// others, facts with the same `decimals` having the same value.
+fn numbers_agree(set: &[&Fact]) -> bool {
     let mut values = Vec::with_capacity(set.len());
     for fact in set {
         match (&fact.value, fact.decimals) {
@@ -189,12 +206,21 @@ fn finding(set: &[&Fact]) -> Finding {
     Finding::new(Rule::InconsistentDuplicateFacts, message, position)
 }
 
+/// How much of a text value a finding shows: text blocks can be whole pages.
+const SHOWN_CHARACTERS: usize = 60;
+
 fn describe(fact: &Fact) -> String {
     match (&fact.value, fact.decimals) {
         (FactValue::Numeric(value), Some(decimals)) => format!("{value} (decimals {decimals})"),
         (FactValue::Numeric(value), None) => value.to_string(),
         (FactValue::Nil, _) => "nil".to_owned(),
-        (FactValue::Text(text), _) => text.clone(),
+        (FactValue::Text(text), _) => {
+            let mut shown: String = text.chars().take(SHOWN_CHARACTERS).collect();
+            if shown.len() < text.len() {
+                shown.push('…');
+            }
+            format!("\"{shown}\"")
+        }
     }
 }
 
@@ -252,6 +278,7 @@ mod tests {
                         value => FactValue::Numeric(Decimal::from_str(value).unwrap()),
                     },
                     decimals: *decimals,
+                    language: None,
                     inline: None,
                 })
                 .collect(),
@@ -305,6 +332,74 @@ mod tests {
     #[test]
     fn facts_without_decimals_are_not_compared() {
         assert_eq!(findings(&[("a", "1", None), ("b", "2", UNITS)]), []);
+    }
+
+    fn text_report(facts: &[(&str, Option<&str>)]) -> Report {
+        let mut report = report(&[]);
+        report.facts = facts
+            .iter()
+            .map(|(value, language)| Fact {
+                id: None,
+                concept: QName::new("urn:ex", "Name").with_prefix("ex"),
+                context_ref: "a".to_owned(),
+                unit_ref: None,
+                value: FactValue::Text((*value).to_owned()),
+                decimals: None,
+                language: language.map(str::to_owned),
+                inline: None,
+            })
+            .collect();
+        report
+    }
+
+    #[test]
+    fn texts_are_duplicates_in_the_same_language_ignoring_case() {
+        let found = |facts: &[(&str, Option<&str>)]| inconsistent(&text_report(facts));
+        assert_eq!(found(&[("Acme", Some("en")), ("Acme", Some("EN"))]), []);
+        assert_eq!(found(&[("Acme", Some("en")), ("Acmé", Some("es"))]), []);
+        let disagree = found(&[
+            ("Acme", Some("en")),
+            ("Acme Inc", Some("en-us")),
+            ("Acme Inc", Some("en")),
+        ]);
+        assert_eq!(disagree.len(), 1);
+        assert_eq!(
+            disagree.first().unwrap().message,
+            "ex:Name is reported with values that disagree for the same context and unit: \
+             \"Acme\", \"Acme Inc\""
+        );
+    }
+
+    #[test]
+    fn long_texts_are_shortened_in_findings() {
+        let long = "x".repeat(100);
+        let found = inconsistent(&text_report(&[("short", None), (&long, None)]));
+        let message = &found.first().unwrap().message;
+        assert!(message.ends_with(&format!("\"{}…\"", "x".repeat(SHOWN_CHARACTERS))));
+    }
+
+    #[test]
+    fn facts_with_unknown_contexts_or_units_are_left_out() {
+        let mut report = report(&[("a", "1", UNITS), ("a", "2", UNITS)]);
+        let mut facts = report.facts.iter_mut();
+        facts.next().unwrap().unit_ref = Some("missing".to_owned());
+        facts.next().unwrap().context_ref = "missing".to_owned();
+        assert_eq!(inconsistent(&report), []);
+    }
+
+    #[test]
+    fn values_at_the_edge_of_the_decimal_range_do_not_overflow() {
+        let max = Decimal::MAX.to_string();
+        assert_eq!(findings(&[("a", &max, UNITS), ("b", &max, UNITS)]), []);
+        let min = Decimal::MIN.to_string();
+        assert_eq!(findings(&[("a", &min, UNITS), ("b", &min, UNITS)]), []);
+    }
+
+    #[test]
+    fn values_without_decimals_are_described_alone() {
+        let report = report(&[("a", "12", None)]);
+        let fact = report.facts.first().unwrap();
+        assert_eq!(describe(fact), "12");
     }
 
     #[test]

@@ -79,6 +79,7 @@ impl ReportBuilder<'_> {
                 unit_ref: Some(unit_ref.clone()),
                 value: FactValue::Nil,
                 decimals,
+                language: None,
                 inline: Some(InlineSource {
                     format: format.clone(),
                     scale,

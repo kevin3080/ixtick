@@ -412,7 +412,7 @@ out-of-scope tuple/PASS-tuple-scope-inverted.xml#V-2947
 out-of-scope tuple/PASS-tuple-scope-nested-nonNumeric.xml#V-2949
 out-of-scope tuple/PASS-tuple-scope-nonNumeric.xml#V-2950
 out-of-scope tuple/PASS-tuple-xsi-nil.xml#V-2951
-fail xmllang/FAIL-xml-lang-not-in-scope-for-footnote.xml#V-3000
+pass xmllang/FAIL-xml-lang-not-in-scope-for-footnote.xml#V-3000
 pass xmllang/FAIL-xml-lang-on-ix-hidden-and-on-footnote.xml#V-3001
 pass xmllang/FAIL-xml-lang-on-ix-hidden.xml#V-3002
 pass xmllang/PASS-direct-xml-lang-not-overidden.xml#V-3003

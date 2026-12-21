@@ -38,6 +38,7 @@ fn report_with(value: Decimal) -> Report {
             unit_ref: Some("usd".into()),
             value: FactValue::Numeric(value),
             decimals: Some(Decimals::Places(-6)),
+            language: None,
             inline: Some(InlineSource {
                 scale: Some(6),
                 ..InlineSource::default()

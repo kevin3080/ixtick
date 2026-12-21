@@ -263,6 +263,7 @@ mod tests {
             unit_ref: unit.then(|| "usd".into()),
             value: FactValue::Nil,
             decimals: None,
+            language: None,
             inline: None,
         }
     }

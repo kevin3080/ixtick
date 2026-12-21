@@ -88,6 +88,7 @@ mod tests {
                 unit_ref: None,
                 value: FactValue::Nil,
                 decimals: None,
+                language: None,
                 inline: None,
             }],
             ..Report::default()

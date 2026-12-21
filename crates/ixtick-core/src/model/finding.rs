@@ -86,11 +86,14 @@ pub enum Rule {
     SegmentXbrliElement,
     /// A scenario holds an element of the XBRL instance namespace (XBRL 2.1 §4.7.4).
     ScenarioXbrliElement,
-    /// Numeric facts for the same concept, equivalent contexts and equivalent units
-    /// have values that do not agree within their `decimals`, as the XBRL International
-    /// note *Handling Duplicate Facts in XBRL and Inline XBRL* defines it. XBRL 2.1
-    /// allows them, so this is a warning; some regulators reject them.
+    /// Facts for the same concept, equivalent contexts, equivalent units and the same
+    /// language have values that disagree: numbers that do not agree within their
+    /// `decimals`, or different texts, as the XBRL International note *Handling
+    /// Duplicate Facts in XBRL and Inline XBRL* defines it. XBRL 2.1 allows them, so
+    /// this is a warning; some regulators reject them.
     InconsistentDuplicateFacts,
+    /// An `ix:footnote` has no `xml:lang` of its own nor from an ancestor.
+    FootnoteWithoutXmlLangInScope,
 }
 
 impl Rule {
@@ -119,6 +122,7 @@ impl Rule {
             Self::SegmentXbrliElement => "xbrl.4.7.3.2:segmentXbrliElement",
             Self::ScenarioXbrliElement => "xbrl.4.7.4:scenarioXbrliElement",
             Self::InconsistentDuplicateFacts => "InconsistentDuplicateFacts",
+            Self::FootnoteWithoutXmlLangInScope => "FootnoteWithoutXmlLangInScope",
         }
     }
 }
@@ -153,6 +157,42 @@ impl fmt::Display for Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codes_are_those_of_the_conformance_suites_or_arelle() {
+        let codes = [
+            (Rule::HeaderAbsent, "HeaderAbsent"),
+            (Rule::ReferencesAbsent, "ReferencesAbsent"),
+            (Rule::ResourcesAbsent, "ResourcesAbsent"),
+            (Rule::MisplacedIxElement, "MisplacedIXElement"),
+            (Rule::InvalidAttributeContent, "InvalidAttributeContent"),
+            (Rule::UnexpectedElement, "UnexpectedElement"),
+            (Rule::EmptyElement, "EmptyElement"),
+            (Rule::UnexpectedAttribute, "UnexpectedAttribute"),
+            (Rule::PeriodStartAfterEnd, "xbrl.4.7.2:periodStartBeforeEnd"),
+            (
+                Rule::SegmentXbrliElement,
+                "xbrl.4.7.3.2:segmentXbrliElement",
+            ),
+            (
+                Rule::ScenarioXbrliElement,
+                "xbrl.4.7.4:scenarioXbrliElement",
+            ),
+            (
+                Rule::InconsistentDuplicateFacts,
+                "InconsistentDuplicateFacts",
+            ),
+            (
+                Rule::FootnoteWithoutXmlLangInScope,
+                "FootnoteWithoutXmlLangInScope",
+            ),
+        ];
+        for (rule, code) in codes {
+            assert_eq!(rule.code(), code);
+            assert_eq!(rule.to_string(), code);
+        }
+        assert_eq!(Severity::Warning.to_string(), "warning");
+    }
 
     #[test]
     fn displays_rule_message_and_position() {

@@ -27,6 +27,8 @@ pub(crate) struct XmlReader<'i> {
     limits: Limits,
     depth: usize,
     event_start: u64,
+    /// The `xml:lang` values in scope, each with the depth of the element declaring it.
+    languages: Vec<(usize, String)>,
 }
 
 impl<'i> XmlReader<'i> {
@@ -44,6 +46,7 @@ impl<'i> XmlReader<'i> {
             limits,
             depth: 0,
             event_start: 0,
+            languages: Vec::new(),
         })
     }
 
@@ -69,11 +72,21 @@ impl<'i> XmlReader<'i> {
             .read_event()
             .map_err(|error| self.xml_error(&error))?;
         match &event {
-            Event::Start(_) => {
+            Event::Start(start) => {
                 self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
+                self.enter_language(start)?;
             }
-            Event::End(_) => self.depth = self.depth.saturating_sub(1),
+            Event::End(_) => {
+                if self
+                    .languages
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == self.depth)
+                {
+                    self.languages.pop();
+                }
+                self.depth = self.depth.saturating_sub(1);
+            }
             Event::GeneralRef(reference) => {
                 self.resolve_reference(reference)?;
             }
@@ -84,6 +97,36 @@ impl<'i> XmlReader<'i> {
 
     pub(crate) fn depth(&self) -> usize {
         self.depth
+    }
+
+    /// The language in scope at the element whose start tag was just read, from its
+    /// own `xml:lang` or its nearest ancestor's. An empty `xml:lang` means none.
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.languages
+            .last()
+            .map(|(_, language)| language.as_str())
+            .filter(|language| !language.is_empty())
+    }
+
+    /// Notes the `xml:lang` of an element just entered. The `xml` prefix is bound to
+    /// its namespace by XML itself and cannot be redeclared, so the name is fixed.
+    fn enter_language(&mut self, start: &BytesStart<'_>) -> Result<()> {
+        // Few elements declare a language: searching the raw attributes is much
+        // cheaper than parsing every attribute of every element.
+        if !start.attributes_raw().contains("xml:lang") {
+            return Ok(());
+        }
+        let attribute = start
+            .try_get_attribute("xml:lang")
+            .map_err(|error| self.xml_error(&error.into()))?;
+        if let Some(attribute) = attribute {
+            let value = attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|error| self.xml_error(&error))?;
+            self.limits.check(Limit::AttributeBytes, value.len())?;
+            self.languages.push((self.depth, value.trim().to_owned()));
+        }
+        Ok(())
     }
 
     /// Skips the rest of the element whose start tag was just read.
@@ -344,6 +387,119 @@ mod tests {
                 return start;
             }
         }
+    }
+
+    /// The language in scope at each start tag, by local name.
+    fn languages(xml: &str) -> Vec<(String, Option<String>)> {
+        let mut reader = reader(xml);
+        let mut languages = Vec::new();
+        loop {
+            match reader.next().unwrap() {
+                Event::Start(start) => languages.push((
+                    start.local_name().as_ref().to_owned(),
+                    reader.language().map(str::to_owned),
+                )),
+                Event::Eof => return languages,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn xml_lang_is_inherited_until_redeclared_or_emptied() {
+        let found = languages(
+            r#"<a xml:lang="en-US"><b><c xml:lang=" es "/></b><d xml:lang=""><e/></d><f/></a>"#,
+        );
+        let expected: Vec<(String, Option<String>)> = [
+            ("a", Some("en-US")),
+            ("b", Some("en-US")),
+            ("c", Some("es")),
+            ("d", None),
+            ("e", None),
+            ("f", Some("en-US")),
+        ]
+        .into_iter()
+        .map(|(name, language)| (name.to_owned(), language.map(str::to_owned)))
+        .collect();
+        assert_eq!(found, expected);
+    }
+
+    fn first_error(xml: &[u8], limits: Limits) -> Option<Error> {
+        let mut reader = XmlReader::new(xml, limits).unwrap();
+        std::iter::from_fn(|| match reader.next() {
+            Ok(Event::Eof) => None,
+            event => Some(event),
+        })
+        .find_map(Result::err)
+    }
+
+    #[test]
+    fn rejects_malformed_or_oversized_languages() {
+        let error = |xml: &[u8]| first_error(xml, Limits::default());
+        assert!(matches!(
+            error(b"<a xml:lang=en></a>"),
+            Some(Error::Xml { .. })
+        ));
+        assert!(matches!(
+            error(br#"<a xml:lang="&bogus;"></a>"#),
+            Some(Error::Xml { .. })
+        ));
+        let limits = Limits {
+            max_attribute_bytes: 2,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            first_error(br#"<a xml:lang="en-US"></a>"#, limits),
+            Some(Error::LimitExceeded {
+                limit: Limit::AttributeBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn xml_lang_in_another_attribute_value_declares_no_language() {
+        assert_eq!(
+            languages(r#"<a title="xml:lang"/>"#),
+            [("a".to_owned(), None)]
+        );
+    }
+
+    #[test]
+    fn rejects_undefined_entities_in_attribute_values() {
+        let mut reader = reader(r#"<a id="&bogus;"/>"#);
+        let start = first_start(&mut reader);
+        assert!(matches!(
+            reader.attribute(&start, names::ID),
+            Err(Error::Xml { .. })
+        ));
+        assert!(matches!(
+            reader.attributes_as_written(&start),
+            Err(Error::Xml { .. })
+        ));
+    }
+
+    #[test]
+    fn names_with_undeclared_prefixes_have_no_namespace() {
+        let mut reader = reader(r#"<u:a u:id="x"/>"#);
+        let start = first_start(&mut reader);
+        assert_eq!(reader.element_name(&start).namespace(), "");
+        assert_eq!(reader.attribute(&start, names::ID).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_invalid_character_references() {
+        assert!(matches!(
+            first_error(b"<a>&#xFFFFFFFF;</a>", Limits::default()),
+            Some(Error::Xml { .. })
+        ));
+    }
+
+    #[test]
+    fn read_text_reports_an_unexpected_end_of_document() {
+        let mut reader = reader("<a>text");
+        first_start(&mut reader);
+        assert!(matches!(reader.read_text(), Err(Error::Xml { .. })));
     }
 
     #[test]
