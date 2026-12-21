@@ -228,6 +228,14 @@ pub struct Label {
 impl Label {
     /// The role of a standard label, and of a label that declares no role.
     pub const STANDARD_ROLE: &str = "http://www.xbrl.org/2003/role/label";
+    /// The role of a short label, such as the one a statement shows on a line.
+    pub const TERSE_ROLE: &str = "http://www.xbrl.org/2003/role/terseLabel";
+    /// The role of a long, unambiguous label.
+    pub const VERBOSE_ROLE: &str = "http://www.xbrl.org/2003/role/verboseLabel";
+    /// The role of the label of a line that is a total.
+    pub const TOTAL_ROLE: &str = "http://www.xbrl.org/2003/role/totalLabel";
+    /// The role of the definition of a concept.
+    pub const DOCUMENTATION_ROLE: &str = "http://www.xbrl.org/2003/role/documentation";
 }
 
 #[cfg(test)]
