@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rust_decimal::Decimal;
 
 use super::{Finding, QName};
@@ -43,6 +45,69 @@ impl Taxonomy {
         self.labels
             .iter()
             .filter(move |label| label.concept == *concept)
+    }
+
+    /// The arcs of `arcrole` that are in effect, as XBRL 2.1 §3.5.3.9.7 resolves
+    /// prohibition and overriding: of the arcs equivalent to each other, the one with
+    /// the highest priority wins, a prohibiting arc wins a tie, and a winning
+    /// prohibiting arc removes the relationship. Arcs come in the order their
+    /// relationship first appears.
+    ///
+    /// ```
+    /// use ixtick_core::{ConceptArc, QName, Taxonomy};
+    ///
+    /// let arc = |priority, prohibited| ConceptArc {
+    ///     link_role: "http://example.com/role/balance".into(),
+    ///     arcrole: ConceptArc::SUMMATION_ITEM.into(),
+    ///     from: QName::new("urn:ex", "Assets"),
+    ///     to: QName::new("urn:ex", "Cash"),
+    ///     order: 1.into(),
+    ///     weight: Some(1.into()),
+    ///     priority,
+    ///     prohibited,
+    ///     preferred_label: None,
+    /// };
+    /// let taxonomy = Taxonomy { arcs: vec![arc(0, false), arc(1, true)], ..Taxonomy::default() };
+    /// assert!(taxonomy.network(ConceptArc::SUMMATION_ITEM).is_empty());
+    /// ```
+    #[must_use]
+    pub fn network(&self, arcrole: &str) -> Vec<&ConceptArc> {
+        let mut winners: Vec<&ConceptArc> = Vec::new();
+        let mut indexes: HashMap<Equivalence<'_>, usize> = HashMap::new();
+        for arc in self.arcs.iter().filter(|arc| arc.arcrole == arcrole) {
+            let index = *indexes.entry(Equivalence::of(arc)).or_insert(winners.len());
+            match winners.get_mut(index) {
+                Some(winner) => *winner = arc.winner_over(winner),
+                None => winners.push(arc),
+            }
+        }
+        winners.retain(|arc| !arc.prohibited);
+        winners
+    }
+}
+
+/// What makes two arcs of the same arcrole equivalent: every attribute but `use` and
+/// `priority` (XBRL 2.1 §3.5.3.9.7.4).
+#[derive(PartialEq, Eq, Hash)]
+struct Equivalence<'t> {
+    link_role: &'t str,
+    from: &'t QName,
+    to: &'t QName,
+    order: Decimal,
+    weight: Option<Decimal>,
+    preferred_label: Option<&'t str>,
+}
+
+impl<'t> Equivalence<'t> {
+    fn of(arc: &'t ConceptArc) -> Self {
+        Self {
+            link_role: &arc.link_role,
+            from: &arc.from,
+            to: &arc.to,
+            order: arc.order.normalize(),
+            weight: arc.weight.map(|weight| weight.normalize()),
+            preferred_label: arc.preferred_label.as_deref(),
+        }
     }
 }
 
@@ -137,6 +202,13 @@ impl ConceptArc {
     pub const SUMMATION_ITEM_11: &str = "https://xbrl.org/2023/arcrole/summation-item";
     /// The presentation arcrole.
     pub const PARENT_CHILD: &str = "http://www.xbrl.org/2003/arcrole/parent-child";
+
+    /// This arc or the equivalent `earlier` one, whichever is in effect.
+    fn winner_over<'t>(&'t self, earlier: &'t Self) -> &'t Self {
+        let wins = self.priority > earlier.priority
+            || (self.priority == earlier.priority && !earlier.prohibited);
+        if wins { self } else { earlier }
+    }
 }
 
 /// A label of a concept.
@@ -156,4 +228,70 @@ pub struct Label {
 impl Label {
     /// The role of a standard label, and of a label that declares no role.
     pub const STANDARD_ROLE: &str = "http://www.xbrl.org/2003/role/label";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROLE: &str = "http://example.com/role/balance";
+
+    fn arc(to: &str, order: &str, priority: i32, prohibited: bool) -> ConceptArc {
+        ConceptArc {
+            link_role: ROLE.to_owned(),
+            arcrole: ConceptArc::SUMMATION_ITEM.to_owned(),
+            from: QName::new("urn:ex", "Assets"),
+            to: QName::new("urn:ex", to),
+            order: order.parse().unwrap(),
+            weight: Some(Decimal::ONE),
+            priority,
+            prohibited,
+            preferred_label: None,
+        }
+    }
+
+    fn network(arcs: Vec<ConceptArc>) -> Vec<(String, i32)> {
+        let taxonomy = Taxonomy {
+            arcs,
+            ..Taxonomy::default()
+        };
+        taxonomy
+            .network(ConceptArc::SUMMATION_ITEM)
+            .iter()
+            .map(|arc| (arc.to.local_name().to_owned(), arc.priority))
+            .collect()
+    }
+
+    #[test]
+    fn the_highest_priority_wins_among_equivalent_arcs() {
+        let arcs = vec![arc("Cash", "1", 2, false), arc("Cash", "1.0", 1, true)];
+        assert_eq!(network(arcs), [("Cash".to_owned(), 2)]);
+        let arcs = vec![arc("Cash", "1", 0, false), arc("Cash", "1", 1, false)];
+        assert_eq!(network(arcs), [("Cash".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn a_prohibiting_arc_wins_a_tie_and_removes_the_relationship() {
+        let arcs = vec![arc("Cash", "1", 1, false), arc("Cash", "1", 1, true)];
+        assert_eq!(network(arcs), []);
+        let arcs = vec![arc("Cash", "1", 1, true), arc("Cash", "1", 1, false)];
+        assert_eq!(network(arcs), []);
+    }
+
+    #[test]
+    fn arcs_that_differ_in_an_attribute_are_not_equivalent() {
+        let arcs = vec![
+            arc("Cash", "1", 0, false),
+            arc("Cash", "2", 1, true),
+            arc("Receivables", "1", 1, true),
+        ];
+        assert_eq!(network(arcs), [("Cash".to_owned(), 0)]);
+    }
+
+    #[test]
+    fn other_arcroles_are_left_out() {
+        let mut presentation = arc("Cash", "1", 0, false);
+        presentation.arcrole = ConceptArc::PARENT_CHILD.to_owned();
+        assert_eq!(network(vec![presentation]), []);
+    }
 }

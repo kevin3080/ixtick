@@ -5,7 +5,8 @@ XML instance the SEC extracted from it. Both outputs share one format so they ca
 compared with each other and with ixtick. SEC-specific transformations (ixt-sec) come
 from the Arelle EDGAR plugin, pinned to a known commit. The taxonomy of the Inline
 XBRL document is written too: the concepts the filing declares, and the arcs and
-labels of its linkbases.
+labels of its linkbases; and so are the findings of its calculations, checked with
+Calculation 1.1 in round-to-nearest mode.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from html.parser import HTMLParser
 from importlib.metadata import version
 from pathlib import Path
 
-from arelle import Cntlr, PluginManager, XbrlConst
+from arelle import Cntlr, PluginManager, ValidateXbrlCalcs, XbrlConst
 from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelInlineFootnote, ModelUnit
 from arelle.ModelValue import QName
@@ -47,14 +48,17 @@ def canonical_decimal(value: Decimal) -> str:
 
 def qname_text(qname: QName) -> str:
     """Render a QName with a prefix that does not depend on the document's declarations."""
-    prefix = CANONICAL_PREFIXES.get(qname.namespaceURI) or qname.prefix
+    prefix = CANONICAL_PREFIXES.get(qname.namespaceURI or "") or qname.prefix
     return f"{prefix}:{qname.localName}" if prefix else qname.localName
 
 
 def period_of(context: ModelContext) -> dict[str, str]:
+    period = context.period
+    if period is None:
+        raise ValueError(f"context {context.id} has no period")
     return {
         child.localName: child.textValue.strip()
-        for child in context.period.iterchildren()
+        for child in period.iterchildren()
         if isinstance(child.tag, str)
     }
 
@@ -62,10 +66,13 @@ def period_of(context: ModelContext) -> dict[str, str]:
 def dimensions_of(context: ModelContext) -> dict[str, str]:
     dimensions = {}
     for dimension_qname, member in context.qnameDims.items():
-        if member.isExplicit:
-            dimensions[qname_text(dimension_qname)] = qname_text(member.memberQname)
+        explicit, typed = member.memberQname, member.typedMember
+        if member.isExplicit and explicit is not None:
+            dimensions[qname_text(dimension_qname)] = qname_text(explicit)
+        elif not member.isExplicit and typed is not None:
+            dimensions[qname_text(dimension_qname)] = typed.stringValue.strip()
         else:
-            dimensions[qname_text(dimension_qname)] = member.typedMember.stringValue.strip()
+            raise ValueError(f"context {context.id} has no member for {dimension_qname}")
     return dict(sorted(dimensions.items()))
 
 
@@ -88,7 +95,10 @@ def value_of(fact: ModelFact) -> str | None:
     if fact.isNil:
         return None
     if fact.isNumeric:
-        return canonical_decimal(Decimal(fact.xValue))
+        value = fact.xValue
+        if not isinstance(value, Decimal | int | float | str):
+            raise ValueError(f"{fact.qname} has no numeric value")
+        return canonical_decimal(Decimal(value))
     return fact.value
 
 
@@ -135,6 +145,8 @@ def footnotes_by_fact(model: ModelXbrl) -> dict[int, list[dict]]:
 
 def normalize(fact: ModelFact, footnotes: list[dict]) -> dict:
     context = fact.context
+    if context is None:
+        raise ValueError(f"{fact.qname} has no context")
     return {
         "concept": qname_text(fact.qname),
         "context_ref": fact.contextID,
@@ -160,6 +172,8 @@ def sort_key(fact: dict) -> tuple:
         fact["unit"] or "",
         fact["value"] or "",
         fact["context_ref"],
+        # Duplicates share every key above; the whole fact keeps their order stable.
+        json.dumps(fact, sort_keys=True, ensure_ascii=False),
     )
 
 
@@ -206,17 +220,11 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
             if isinstance(target, ModelConcept):
                 weight = relationship.weightDecimal
                 arcs.append(
-                    " ".join(
-                        [
-                            relationship.linkrole,
-                            arcrole,
-                            clark(source.qname),
-                            clark(target.qname),
-                            f"order={canonical_decimal(relationship.orderDecimal)}",
-                            f"weight={'' if weight is None else canonical_decimal(weight)}",
-                            f"preferred={relationship.preferredLabel or ''}",
-                        ]
-                    )
+                    f"{relationship.linkrole} {arcrole} "
+                    f"{clark(source.qname)} {clark(target.qname)} "
+                    f"order={canonical_decimal(relationship.orderDecimal)} "
+                    f"weight={'' if weight is None else canonical_decimal(weight)} "
+                    f"preferred={relationship.preferredLabel or ''}"
                 )
             elif arcrole == XbrlConst.conceptLabel and target is not None:
                 role = target.role or XbrlConst.standardLabel
@@ -229,7 +237,34 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
     return {"concepts": concepts, "arcs": sorted(arcs), "labels": sorted(labels)}
 
 
-def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict]:
+def calculations_of(model: ModelXbrl) -> list[list[str | None]]:
+    """Calculation 1.1 findings as [code, concept, link role, context, unit] rows."""
+    rows = set()
+    mode = ValidateXbrlCalcs.ValidateCalcsMode.ROUND_TO_NEAREST
+    for finding in ValidateXbrlCalcs.validate(model, mode):
+        code = finding.codes if isinstance(finding.codes, str) else finding.codes[0]
+        args = finding.args
+        if code == "calc11e:excessDigits":
+            facts = args["modelObject"]
+            rows |= {
+                (code, clark(fact.qname), None, fact.contextID, None)
+                for fact in facts
+                if ValidateXbrlCalcs.insignificantDigits(fact.xValue, decimals=fact.decimals)
+            }
+        elif code == "calc11e:duplicateCalculationRelationships":
+            rows.add((code, clark(args["sumConcept"]), args["linkrole"], None, None))
+        elif code == "calc11e:inconsistentCalculationUsingRounding":
+            rows.add(
+                (code, clark(args["concept"]), args["linkrole"], args["contextID"], args["unitID"])
+            )
+        else:
+            rows.add((code, None, None, None, None))
+    return [list(row) for row in sorted(rows, key=lambda row: [part or "" for part in row])]
+
+
+def extract(
+    cntlr: Cntlr.Cntlr, document: Path
+) -> tuple[list[dict], list[str], dict, list[list[str | None]]]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
@@ -244,7 +279,7 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], 
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})
-        return facts, errors, taxonomy_of(model, document.parent)
+        return facts, errors, taxonomy_of(model, document.parent), calculations_of(model)
     finally:
         cntlr.modelManager.close(model)
 
@@ -272,7 +307,7 @@ def create_controller(user_agent: str) -> Cntlr.Cntlr:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--edgar", type=Path, default=REPO_ROOT / "fixtures" / "edgar")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "fixtures" / "expected")
     parser.add_argument("--only", help="process only this ticker")
@@ -304,13 +339,15 @@ def main() -> int:
         stem = Path(filing["primary_document"]).stem
         for source, pattern in SOURCES.items():
             document = args.edgar / filing["directory"] / pattern.format(stem=stem)
-            facts, errors, taxonomy = extract(cntlr, document)
+            facts, errors, taxonomy, calculations = extract(cntlr, document)
             if source == "arelle":
-                taxonomy_output = args.out / "arelle-taxonomy" / f"{filing['directory']}.json"
-                taxonomy_output.parent.mkdir(parents=True, exist_ok=True)
-                taxonomy_output.write_text(
-                    json.dumps(taxonomy, indent=1, ensure_ascii=False) + "\n"
-                )
+                for folder, content in (
+                    ("arelle-taxonomy", taxonomy),
+                    ("arelle-calculations", calculations),
+                ):
+                    path = args.out / folder / f"{filing['directory']}.json"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(content, indent=1, ensure_ascii=False) + "\n")
             output = args.out / source / f"{filing['directory']}.json"
             output.parent.mkdir(parents=True, exist_ok=True)
             payload = {

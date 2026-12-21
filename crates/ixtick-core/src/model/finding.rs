@@ -114,6 +114,17 @@ pub enum Rule {
     /// Locators point to a schema that was not supplied and whose namespace is
     /// unknown, so their concepts cannot be identified.
     LocatorOutsideTaxonomy,
+    /// A reported total does not agree with the sum of its contributing facts, each
+    /// multiplied by the weight of its calculation arc, within the rounding interval
+    /// their `decimals` give them (Calculation 1.1, round to nearest).
+    InconsistentCalculation,
+    /// A fact in a calculation has digits beyond the place its `decimals` make it
+    /// accurate to, such as 1234 with decimals -2, so the calculations it takes part
+    /// in are not checked (Calculation 1.1).
+    ExcessDigits,
+    /// A calculation network has two arcs from the same total to the same
+    /// contributing concept (Calculation 1.1).
+    DuplicateCalculationRelationships,
 }
 
 impl Rule {
@@ -123,7 +134,9 @@ impl Rule {
         match self {
             Self::InconsistentDuplicateFacts
             | Self::ConceptsResolvedByConvention
-            | Self::LocatorOutsideTaxonomy => Severity::Warning,
+            | Self::LocatorOutsideTaxonomy
+            | Self::InconsistentCalculation
+            | Self::ExcessDigits => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -153,6 +166,9 @@ impl Rule {
             Self::UnresolvedLocator => "UnresolvedLocator",
             Self::ConceptsResolvedByConvention => "ConceptsResolvedByConvention",
             Self::LocatorOutsideTaxonomy => "LocatorOutsideTaxonomy",
+            Self::InconsistentCalculation => "calc11e:inconsistentCalculationUsingRounding",
+            Self::ExcessDigits => "calc11e:excessDigits",
+            Self::DuplicateCalculationRelationships => "calc11e:duplicateCalculationRelationships",
         }
     }
 }
@@ -236,6 +252,15 @@ mod tests {
                 "ConceptsResolvedByConvention",
             ),
             (Rule::LocatorOutsideTaxonomy, "LocatorOutsideTaxonomy"),
+            (
+                Rule::InconsistentCalculation,
+                "calc11e:inconsistentCalculationUsingRounding",
+            ),
+            (Rule::ExcessDigits, "calc11e:excessDigits"),
+            (
+                Rule::DuplicateCalculationRelationships,
+                "calc11e:duplicateCalculationRelationships",
+            ),
         ];
         for (rule, code) in codes {
             assert_eq!(rule.code(), code);

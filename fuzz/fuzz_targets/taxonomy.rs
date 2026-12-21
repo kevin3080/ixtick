@@ -1,11 +1,30 @@
 //! Loads a taxonomy of two documents from arbitrary bytes: the schema the report
 //! refers to, and after the first zero byte a linkbase the schema can refer to as
-//! `ex_lab.xml`.
+//! `ex_lab.xml`. Then checks the calculations of the taxonomy over a fixed report
+//! whose facts the seed's calculation arc binds.
 #![no_main]
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
+use ixtick_core::Report;
 use libfuzzer_sys::fuzz_target;
+
+const REPORT: &[u8] = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+    xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+    xmlns:ex="urn:ex" xmlns:std="urn:std"><body>
+  <ix:header><ix:resources>
+    <xbrli:context id="c"><xbrli:entity><xbrli:identifier scheme="urn:s">1</xbrli:identifier>
+    </xbrli:entity><xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period></xbrli:context>
+    <xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+  </ix:resources></ix:header>
+  <ix:nonFraction name="ex:A" contextRef="c" unitRef="u" decimals="-3">10000</ix:nonFraction>
+  <ix:nonFraction name="std:B" contextRef="c" unitRef="u" decimals="0">12345</ix:nonFraction>
+  <ix:nonFraction name="std:B" contextRef="c" unitRef="u" decimals="INF">12345.4</ix:nonFraction>
+</body></html>"#;
+
+static FIXED: LazyLock<Report> = LazyLock::new(|| ixtick_core::read_inline(REPORT).unwrap());
 
 fuzz_target!(|input: &[u8]| {
     let (schema, linkbase) = match input.iter().position(|&byte| byte == 0) {
@@ -16,6 +35,9 @@ fuzz_target!(|input: &[u8]| {
         ("file:///t/ex.xsd".to_owned(), schema.to_vec()),
         ("file:///t/ex_lab.xml".to_owned(), linkbase.to_vec()),
     ]);
-    let _ = ixtick_core::dts::TaxonomyLoader::new(&source)
-        .load(&["ex.xsd".to_owned()], "file:///t/r.htm");
+    if let Ok(taxonomy) = ixtick_core::dts::TaxonomyLoader::new(&source)
+        .load(&["ex.xsd".to_owned()], "file:///t/r.htm")
+    {
+        let _ = ixtick_core::validate(&FIXED, &taxonomy);
+    }
 });

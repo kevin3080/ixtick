@@ -31,14 +31,16 @@ struct Place {
 }
 
 impl Validation {
-    /// The findings of `report`, read from `input`, and of its taxonomy, whose
-    /// findings name the taxonomy document they are in rather than a place in
-    /// `input`.
+    /// The findings of `report`, read from `input`, of the checks against its
+    /// taxonomy, and of the taxonomy itself, whose findings name the taxonomy
+    /// document they are in rather than a place in `input`.
     pub(crate) fn new(report: &Report, taxonomy: &Taxonomy, input: &[u8]) -> Self {
+        let checks = ixtick_core::validate(report, taxonomy);
         let mut lines = LineIndex::new(input);
         let mut findings: Vec<FindingOutput> = report
             .findings
             .iter()
+            .chain(&checks)
             .map(|finding| output(finding, &mut lines))
             .collect();
         findings.extend(taxonomy.findings.iter().map(|finding| FindingOutput {
@@ -49,6 +51,7 @@ impl Validation {
             valid: report
                 .findings
                 .iter()
+                .chain(&checks)
                 .chain(&taxonomy.findings)
                 .all(|finding| finding.severity() != Severity::Error),
             findings,
