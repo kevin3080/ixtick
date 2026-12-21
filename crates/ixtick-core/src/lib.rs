@@ -47,6 +47,7 @@ pub use model::{
     Footnote, InlineSource, Label, Period, PeriodDate, PeriodType, QName, Relationship, Report,
     RoleType, Rule, Severity, Taxonomy, Unit, Warning,
 };
+pub use validate::{CalculationMode, Validator};
 
 use transform::TransformRegistry;
 
@@ -123,10 +124,11 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
     TaxonomyLoader::new(source).load(&report.schema_refs, base_url)
 }
 
-/// Checks `report` against its `taxonomy`, as [`load_taxonomy`] returns it: every
-/// calculation of the taxonomy whose facts are reported, with Calculation 1.1
-/// semantics. The findings of reading the report and of loading the taxonomy stay in
-/// [`Report::findings`] and [`Taxonomy::findings`].
+/// Checks `report` against its `taxonomy`, as [`load_taxonomy`] returns it, with the
+/// default [`Validator`]: every calculation of the taxonomy whose facts are reported,
+/// with Calculation 1.1 semantics. Use [`Validator`] to choose another
+/// [`CalculationMode`]. The findings of reading the report and of loading the
+/// taxonomy stay in [`Report::findings`] and [`Taxonomy::findings`].
 ///
 /// ```
 /// use ixtick_core::{ConceptArc, QName, Rule, Taxonomy};
@@ -173,7 +175,7 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 /// ```
 #[must_use]
 pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
-    validate::with_taxonomy(report, taxonomy)
+    Validator::new().validate(report, taxonomy)
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
-//! Calculation checks, as Calculation 1.1 defines them in its round-to-nearest mode:
-//! a reported total agrees with its contributing facts when the interval its
-//! `decimals` give it meets the sum of their intervals, each multiplied by the weight
-//! of its arc. The arcs of XBRL 2.1 and those of Calculation 1.1 are both checked
-//! this way.
+//! Calculation checks: a reported total against the sum of its contributing facts,
+//! each multiplied by the weight of its arc. How values are rounded and compared
+//! depends on the [`CalculationMode`]; each mode is a [`Semantics`].
+
+mod calc11;
+mod xbrl21;
 
 use std::collections::HashMap;
 
@@ -11,23 +12,100 @@ use rust_decimal::Decimal;
 use super::{
     describe,
     equality::{ContextKey, Equivalences, UnitKey},
-    interval::{Agreement, Interval, agreement, has_excess_digits},
 };
 use crate::model::{ConceptArc, Fact, FactValue, Finding, QName, Report, Rule, Taxonomy};
 
+/// How calculations are checked.
+///
+/// ```
+/// use ixtick_core::CalculationMode;
+///
+/// assert_eq!(CalculationMode::default(), CalculationMode::Calc11);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CalculationMode {
+    /// Calculation 1.1 in round-to-nearest mode, for the arcs of both XBRL 2.1 and
+    /// Calculation 1.1: values stand for the interval their `decimals` give them.
+    #[default]
+    Calc11,
+    /// XBRL 2.1 §5.2.5.2, for its own arcs only: values are rounded to their
+    /// `decimals` before they are added, and totals with duplicate facts are not
+    /// checked.
+    Xbrl21,
+}
+
 /// The findings of the calculation networks of `taxonomy` over the facts of `report`.
-pub(super) fn check(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
+pub(super) fn check(report: &Report, taxonomy: &Taxonomy, mode: CalculationMode) -> Vec<Finding> {
+    match mode {
+        CalculationMode::Calc11 => run(&calc11::Calc11, report, taxonomy),
+        CalculationMode::Xbrl21 => run(&xbrl21::Xbrl21, report, taxonomy),
+    }
+}
+
+/// How one calculation mode reads facts, adds them up and compares a total.
+trait Semantics {
+    /// What the facts of one concept and binding say about its value.
+    type Known: Copy;
+    /// The contributing values of a total, added up so far.
+    type Sum;
+
+    /// The calculation arcroles the mode checks.
+    const ARCROLES: &'static [&'static str];
+    /// Whether two arcs from a total to the same concept break a rule.
+    const DUPLICATE_RELATIONSHIPS: bool;
+    /// The rule an inconsistent total breaks.
+    const INCONSISTENCY: Rule;
+
+    /// The value of a concept in a binding from its facts, which are never empty.
+    /// Findings about the facts go to `findings`.
+    fn value(&self, facts: &[&Fact], findings: &mut Vec<Finding>) -> Value<Self::Known>;
+
+    /// Whether a total reported by these facts is checked at all.
+    fn checks_total(&self, _facts: &[&Fact]) -> bool {
+        true
+    }
+
+    /// Nothing added yet.
+    fn zero(&self) -> Self::Sum;
+
+    /// `sum` plus `item` multiplied by `weight`, or `None` when it cannot be worked
+    /// out exactly.
+    fn add(&self, sum: Self::Sum, item: Self::Known, weight: Decimal) -> Option<Self::Sum>;
+
+    /// The sum as findings show it when it does not agree with `total`, or `None`
+    /// when it agrees.
+    fn disagreement(&self, total: Self::Known, sum: &Self::Sum) -> Option<String>;
+}
+
+/// What the facts of one concept and binding say about its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Value<K> {
+    /// No fact reports it.
+    Absent,
+    /// Every fact reporting it is nil.
+    Nil,
+    /// Its facts cannot take part in a calculation.
+    Blocked,
+    /// It is known as the mode reads it.
+    Known(K),
+}
+
+fn run<S: Semantics>(semantics: &S, report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
     let equivalences = Equivalences::of(report);
     let mut checker = Checker {
+        semantics,
         taxonomy,
         facts: Facts::of(report, &equivalences),
         values: HashMap::new(),
         findings: Vec::new(),
     };
-    for arcrole in [ConceptArc::SUMMATION_ITEM, ConceptArc::SUMMATION_ITEM_11] {
+    for arcrole in S::ARCROLES {
         let network = taxonomy.network(arcrole);
         for total in totals(&network) {
-            checker.duplicate_relationships(&total);
+            if S::DUPLICATE_RELATIONSHIPS {
+                checker.duplicate_relationships(&total);
+            }
             checker.total(&total);
         }
     }
@@ -121,28 +199,15 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// What the facts of one concept and binding say about its value.
-#[derive(Clone, Copy)]
-enum Value {
-    /// No fact reports it.
-    Absent,
-    /// Every fact reporting it is nil.
-    Nil,
-    /// Its facts cannot take part in a calculation: their accuracy is unknown, they
-    /// disagree, or they have excess digits.
-    Blocked,
-    /// It lies in this interval.
-    Known(Interval),
-}
-
-struct Checker<'a> {
+struct Checker<'a, S: Semantics> {
+    semantics: &'a S,
     taxonomy: &'a Taxonomy,
     facts: Facts<'a>,
-    values: HashMap<(&'a QName, Binding<'a>), Value>,
+    values: HashMap<(&'a QName, Binding<'a>), Value<S::Known>>,
     findings: Vec<Finding>,
 }
 
-impl<'a> Checker<'a> {
+impl<'a, S: Semantics> Checker<'a, S> {
     /// One finding for each contributing concept `total` has more than one arc to.
     fn duplicate_relationships(&mut self, total: &Total<'a>) {
         for (index, (item, _)) in total.items.iter().enumerate() {
@@ -163,7 +228,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks `total` in every binding where it is reported.
+    /// Checks `total` in every binding where it is reported. Its contributing facts
+    /// are read first, so their findings come even when the total itself cannot be
+    /// checked.
     fn total(&mut self, total: &Total<'a>) {
         let bindings = self
             .facts
@@ -175,68 +242,67 @@ impl<'a> Checker<'a> {
             let Some(sum) = self.sum(total, binding) else {
                 continue;
             };
-            if let Value::Known(reported) = self.value(total.concept, binding)
-                && reported.intersection(sum.interval).is_none()
+            if !self
+                .semantics
+                .checks_total(self.facts.set(total.concept, binding))
             {
-                let finding = self.inconsistency(total, binding, &sum);
+                continue;
+            }
+            if let Value::Known(reported) = self.value(total.concept, binding)
+                && let Some(computed) = self.semantics.disagreement(reported, &sum.value)
+            {
+                let finding = self.inconsistency(total, binding, &computed, &sum.missing);
                 self.findings.push(finding);
             }
         }
     }
 
     /// The sum of the contributing facts of `total` in `binding`, or `None` when no
-    /// fact contributes or a contributing value is blocked.
-    fn sum(&mut self, total: &Total<'a>, binding: Binding<'a>) -> Option<Sum<'a>> {
-        let mut sum = Sum {
-            interval: Interval::ZERO,
-            contributes: false,
-            blocked: false,
-            missing: Vec::new(),
-        };
+    /// fact contributes, a contributing value is blocked or the sum cannot be worked
+    /// out.
+    fn sum(&mut self, total: &Total<'a>, binding: Binding<'a>) -> Option<Sum<'a, S::Sum>> {
+        let mut value = Some(self.semantics.zero());
+        let mut contributes = false;
+        let mut blocked = false;
+        let mut missing = Vec::new();
         for &(item, weight) in &total.items {
             match self.value(item, binding) {
-                Value::Absent => sum.missing.push(item),
+                Value::Absent => missing.push(item),
                 Value::Nil => {}
-                Value::Blocked => sum.blocked = true,
-                Value::Known(value) => {
-                    sum.interval = sum.interval.plus(value.times(weight));
-                    sum.contributes = true;
+                Value::Blocked => blocked = true,
+                Value::Known(known) => {
+                    value = value.and_then(|sum| self.semantics.add(sum, known, weight));
+                    contributes = true;
                 }
             }
         }
-        (sum.contributes && !sum.blocked).then_some(sum)
+        let value = value.filter(|_| contributes && !blocked)?;
+        Some(Sum { value, missing })
     }
 
-    /// The value of `concept` in `binding`, worked out once: facts with excess
-    /// digits are reported the first time.
-    fn value(&mut self, concept: &'a QName, binding: Binding<'a>) -> Value {
+    /// The value of `concept` in `binding`, worked out once, so findings about its
+    /// facts come once.
+    fn value(&mut self, concept: &'a QName, binding: Binding<'a>) -> Value<S::Known> {
         if let Some(value) = self.values.get(&(concept, binding)) {
             return *value;
         }
         let set = self.facts.set(concept, binding);
-        let excess: Vec<&Fact> = set
-            .iter()
-            .copied()
-            .filter(|fact| excess_digits(fact))
-            .collect();
         let value = if set.is_empty() {
             Value::Absent
-        } else if !excess.is_empty() {
-            self.findings
-                .extend(excess.iter().map(|fact| excess_finding(fact)));
-            Value::Blocked
         } else {
-            match agreement(set) {
-                Agreement::Nil => Value::Nil,
-                Agreement::Unknown | Agreement::Disagree => Value::Blocked,
-                Agreement::Interval(interval) => Value::Known(interval),
-            }
+            self.semantics.value(set, &mut self.findings)
         };
         self.values.insert((concept, binding), value);
         value
     }
 
-    fn inconsistency(&self, total: &Total<'a>, binding: Binding<'a>, sum: &Sum<'a>) -> Finding {
+    fn inconsistency(
+        &self,
+        total: &Total<'a>,
+        binding: Binding<'a>,
+        computed: &str,
+        missing: &[&QName],
+    ) -> Finding {
         let set = self.facts.set(total.concept, binding);
         let first = set.first();
         let mut reported: Vec<String> = Vec::new();
@@ -245,11 +311,10 @@ impl<'a> Checker<'a> {
                 reported.push(value);
             }
         }
-        let missing = if sum.missing.is_empty() {
+        let missing = if missing.is_empty() {
             String::new()
         } else {
-            let missing: Vec<String> = sum
-                .missing
+            let missing: Vec<String> = missing
                 .iter()
                 .map(|concept| self.facts.name(concept))
                 .collect();
@@ -263,16 +328,16 @@ impl<'a> Checker<'a> {
             )
         });
         let message = format!(
-            "{} is {} but its contributing facts add up to {}{missing}{place}, link role {}",
+            "{} is {} but its contributing facts add up to {computed}{missing}{place}, \
+             link role {}",
             self.facts.name(total.concept),
             reported.join(" and "),
-            sum.interval,
             self.role(total.link_role)
         );
         let position = first
             .and_then(|fact| fact.inline.as_ref())
             .map(|inline| inline.offset);
-        Finding::new(Rule::InconsistentCalculation, message, position)
+        Finding::new(S::INCONSISTENCY, message, position)
     }
 
     /// The definition of a link role, or its URI when the taxonomy gives none.
@@ -286,45 +351,26 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// The contributing facts of a total, added up.
-struct Sum<'a> {
-    interval: Interval,
-    contributes: bool,
-    blocked: bool,
+/// The contributing facts of a total, added up, and the contributing concepts no
+/// fact reports.
+struct Sum<'a, T> {
+    value: T,
     missing: Vec<&'a QName>,
 }
 
-fn excess_digits(fact: &Fact) -> bool {
-    match (&fact.value, fact.decimals) {
-        (FactValue::Numeric(value), Some(decimals)) => has_excess_digits(*value, decimals),
-        _ => false,
-    }
-}
-
-fn excess_finding(fact: &Fact) -> Finding {
-    let message = format!(
-        "{} is {}, with digits beyond its decimals, so the calculations it takes part in \
-         are not checked: context {}",
-        fact.concept,
-        describe(fact),
-        fact.context_ref
-    );
-    let position = fact.inline.as_ref().map(|inline| inline.offset);
-    Finding::new(Rule::ExcessDigits, message, position)
-}
-
+/// Reports and taxonomies the tests of every mode share.
 #[cfg(test)]
-mod tests {
+mod fixtures {
     use std::str::FromStr;
 
     use jiff::civil;
 
     use super::*;
-    use crate::model::{Context, Decimals, Entity, Period, PeriodDate, RoleType, Unit};
+    use crate::model::{Context, Decimals, Entity, Period, PeriodDate, Unit};
 
-    const ROLE: &str = "urn:ex:role:balance";
+    pub(super) const ROLE: &str = "urn:ex:role:balance";
 
-    fn name(local: &str) -> QName {
+    pub(super) fn name(local: &str) -> QName {
         QName::new("urn:ex", local)
     }
 
@@ -367,7 +413,7 @@ mod tests {
         }
     }
 
-    fn report(facts: &[&str]) -> Report {
+    pub(super) fn report(facts: &[&str]) -> Report {
         Report {
             contexts: vec![
                 context("c", 2026),
@@ -384,7 +430,7 @@ mod tests {
         }
     }
 
-    fn arc(arcrole: &str, from: &str, to: &str, weight: Option<i64>) -> ConceptArc {
+    pub(super) fn arc(arcrole: &str, from: &str, to: &str, weight: Option<i64>) -> ConceptArc {
         ConceptArc {
             link_role: ROLE.to_owned(),
             arcrole: arcrole.to_owned(),
@@ -398,9 +444,9 @@ mod tests {
         }
     }
 
-    /// Assets = Cash + Loans - Allowance, in Calculation 1.1 arcs.
-    fn taxonomy() -> Taxonomy {
-        let summation = |to, weight| arc(ConceptArc::SUMMATION_ITEM_11, "Assets", to, Some(weight));
+    /// Assets = Cash + Loans - Allowance, in arcs of `arcrole`.
+    pub(super) fn taxonomy(arcrole: &str) -> Taxonomy {
+        let summation = |to, weight| arc(arcrole, "Assets", to, Some(weight));
         Taxonomy {
             arcs: vec![
                 summation("Cash", 1),
@@ -411,30 +457,51 @@ mod tests {
         }
     }
 
-    fn rules(facts: &[&str]) -> Vec<Rule> {
-        check(&report(facts), &taxonomy())
+    pub(super) fn check_in(
+        mode: CalculationMode,
+        taxonomy: &Taxonomy,
+        facts: &[&str],
+    ) -> Vec<Finding> {
+        check(&report(facts), taxonomy, mode)
+    }
+
+    pub(super) fn rules_in(
+        mode: CalculationMode,
+        taxonomy: &Taxonomy,
+        facts: &[&str],
+    ) -> Vec<Rule> {
+        check_in(mode, taxonomy, facts)
             .iter()
             .map(|finding| finding.rule)
             .collect()
     }
+}
 
-    #[test]
-    fn totals_that_agree_within_rounding_are_consistent() {
-        assert_eq!(
-            rules(&["Assets=10", "Cash=7", "Loans=4", "Allowance=1"]),
-            []
-        );
-        assert_eq!(rules(&["Assets=12", "Cash=7.4@1", "Loans=4.4@1"]), []);
-        assert_eq!(rules(&["Assets=12000@-3", "Cash=7400", "Loans=4400"]), []);
-    }
+#[cfg(test)]
+mod tests {
+    use super::{fixtures::*, *};
+    use crate::model::RoleType;
+
+    const MODES: [(CalculationMode, &str); 2] = [
+        (CalculationMode::Calc11, ConceptArc::SUMMATION_ITEM_11),
+        (CalculationMode::Xbrl21, ConceptArc::SUMMATION_ITEM),
+    ];
 
     #[test]
     fn totals_that_disagree_are_reported_once_per_binding() {
-        let found = check(
-            &report(&["Assets=13", "Cash=7", "Loans=4", "Assets/d=1", "Cash/d=1"]),
-            &taxonomy(),
+        for (mode, arcrole) in MODES {
+            let found = check_in(
+                mode,
+                &taxonomy(arcrole),
+                &["Assets=13", "Cash=7", "Loans=4", "Assets/d=1", "Cash/d=1"],
+            );
+            assert_eq!(found.len(), 1, "{mode:?}");
+        }
+        let found = check_in(
+            CalculationMode::Calc11,
+            &taxonomy(ConceptArc::SUMMATION_ITEM_11),
+            &["Assets=13", "Cash=7", "Loans=4"],
         );
-        assert_eq!(found.len(), 1);
         let finding = found.first().unwrap();
         assert_eq!(finding.rule, Rule::InconsistentCalculation);
         assert_eq!(
@@ -446,96 +513,73 @@ mod tests {
 
     #[test]
     fn facts_bind_in_equivalent_contexts() {
-        assert_eq!(
-            rules(&["Assets=13", "Cash/same=7", "Loans/same=4"]),
-            [Rule::InconsistentCalculation]
-        );
-        assert_eq!(rules(&["Assets=13", "Cash/d=7", "Loans/d=4"]), []);
+        for (mode, arcrole) in MODES {
+            let taxonomy = taxonomy(arcrole);
+            let rules = |facts: &[&str]| rules_in(mode, &taxonomy, facts).len();
+            assert_eq!(rules(&["Assets=13", "Cash/same=7", "Loans/same=4"]), 1);
+            assert_eq!(rules(&["Assets=13", "Cash/d=7", "Loans/d=4"]), 0);
+        }
     }
 
     #[test]
     fn a_total_without_contributing_values_is_not_checked() {
-        assert_eq!(rules(&["Assets=13"]), []);
-        assert_eq!(rules(&["Assets=13", "Cash=nil"]), []);
-        assert_eq!(rules(&["Assets=nil", "Cash=7"]), []);
-        assert_eq!(
-            rules(&["Assets=13", "Cash=nil", "Loans=4"]),
-            [Rule::InconsistentCalculation]
-        );
+        for (mode, arcrole) in MODES {
+            let taxonomy = taxonomy(arcrole);
+            let rules = |facts: &[&str]| rules_in(mode, &taxonomy, facts).len();
+            assert_eq!(rules(&["Assets=13"]), 0);
+            assert_eq!(rules(&["Assets=13", "Cash=nil"]), 0);
+            assert_eq!(rules(&["Assets=nil", "Cash=7"]), 0);
+            assert_eq!(rules(&["Assets=13", "Cash=nil", "Loans=4"]), 1);
+        }
     }
 
     #[test]
-    fn duplicates_that_agree_merge_and_others_block_the_total() {
-        assert_eq!(
-            rules(&["Assets=11", "Assets=11000@-3", "Cash=7", "Loans=4"]),
-            []
-        );
-        assert_eq!(rules(&["Assets=13", "Cash=7", "Cash=8", "Loans=4"]), []);
-        assert_eq!(rules(&["Assets=13", "Assets=14", "Cash=7"]), []);
-        assert_eq!(rules(&["Assets=13", "Cash=7@", "Loans=4"]), []);
-    }
-
-    #[test]
-    fn excess_digits_block_the_total_and_are_reported_once() {
-        let found = rules(&[
-            "Assets=13",
-            "Cash=7.5",
-            "Loans=4",
-            "Assets/d=3",
-            "Cash/d=7.5",
-        ]);
-        assert_eq!(found, [Rule::ExcessDigits, Rule::ExcessDigits]);
-        let found = check(&report(&["Assets=13.25@1", "Cash=7"]), &taxonomy());
-        assert_eq!(found.len(), 1);
-        assert_eq!(
-            found.first().unwrap().message,
-            "ex:Assets is 13.25 (decimals 1), with digits beyond its decimals, so the \
-             calculations it takes part in are not checked: context c"
-        );
-    }
-
-    #[test]
-    fn exact_values_must_add_up_exactly() {
-        assert_eq!(rules(&["Assets=11@INF", "Cash=7@INF", "Loans=4@INF"]), []);
-        assert_eq!(
-            rules(&["Assets=11@INF", "Cash=7@INF", "Loans=4.01@INF"]),
-            [Rule::InconsistentCalculation]
-        );
-    }
-
-    #[test]
-    fn both_arcroles_are_checked_and_other_arcs_ignored() {
-        let mut taxonomy = taxonomy();
+    fn arcs_without_weight_and_other_arcroles_are_ignored() {
+        let mut taxonomy = taxonomy(ConceptArc::SUMMATION_ITEM);
         taxonomy.arcs = vec![
             arc(ConceptArc::SUMMATION_ITEM, "Assets", "Cash", Some(1)),
             arc(ConceptArc::SUMMATION_ITEM, "Assets", "Loans", None),
             arc(ConceptArc::PARENT_CHILD, "Assets", "Loans", None),
         ];
-        let found = check(&report(&["Assets=13", "Cash=7", "Loans=4"]), &taxonomy);
-        assert_eq!(found.len(), 1);
+        for (mode, _) in MODES {
+            let found = rules_in(mode, &taxonomy, &["Assets=13", "Cash=7", "Loans=4"]);
+            assert_eq!(found.len(), 1, "{mode:?}");
+        }
+    }
+
+    /// Assets = Cash, with three arcs from Assets to Cash in different orders.
+    fn repeated(arcrole: &str) -> Taxonomy {
+        let arc = |order: i64| ConceptArc {
+            order: Decimal::from(order),
+            ..arc(arcrole, "Assets", "Cash", Some(1))
+        };
+        Taxonomy {
+            arcs: vec![arc(1), arc(2), arc(3)],
+            role_types: vec![RoleType {
+                uri: ROLE.to_owned(),
+                definition: Some("100 - Balance sheet".to_owned()),
+                used_on: vec![],
+            }],
+            ..Taxonomy::default()
+        }
     }
 
     #[test]
-    fn duplicate_relationships_are_reported_once_per_concept() {
-        let mut taxonomy = taxonomy();
-        taxonomy.role_types.push(RoleType {
-            uri: ROLE.to_owned(),
-            definition: Some("100 - Balance sheet".to_owned()),
-            used_on: vec![],
-        });
-        let mut repeated = arc(ConceptArc::SUMMATION_ITEM_11, "Assets", "Cash", Some(1));
-        for order in [2, 3] {
-            repeated.order = Decimal::from(order);
-            taxonomy.arcs.push(repeated.clone());
-        }
+    fn duplicate_relationships_are_reported_once_per_concept_in_calc11() {
+        let taxonomy = repeated(ConceptArc::SUMMATION_ITEM_11);
         // Every arc adds its item, as in Arelle: Cash counts three times.
-        let found = check(&report(&["Assets=21", "Cash=7"]), &taxonomy);
+        let found = check_in(CalculationMode::Calc11, &taxonomy, &["Assets=21", "Cash=7"]);
         let rules: Vec<Rule> = found.iter().map(|finding| finding.rule).collect();
         assert_eq!(rules, [Rule::DuplicateCalculationRelationships]);
         assert_eq!(
             found.first().unwrap().message,
             "ex:Assets has more than one calculation arc to ex:Cash in link role \
              100 - Balance sheet"
+        );
+        let taxonomy = repeated(ConceptArc::SUMMATION_ITEM);
+        assert_eq!(
+            rules_in(CalculationMode::Xbrl21, &taxonomy, &["Assets=21", "Cash=7"]),
+            []
         );
     }
 

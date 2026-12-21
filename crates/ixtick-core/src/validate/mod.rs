@@ -6,6 +6,8 @@ mod duplicates;
 mod equality;
 mod interval;
 
+pub use calculations::CalculationMode;
+
 use crate::model::{Fact, FactValue, Finding, Report, Taxonomy};
 
 /// The findings of the rules that need every fact of a report.
@@ -13,9 +15,41 @@ pub(crate) fn report(report: &Report) -> Vec<Finding> {
     duplicates::inconsistent(report)
 }
 
-/// The findings of the rules that need the taxonomy of a report: its calculations.
-pub(crate) fn with_taxonomy(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
-    calculations::check(report, taxonomy)
+/// Checks a report against its taxonomy: today, its calculations. The findings of
+/// reading the report and of loading the taxonomy stay in
+/// [`Report::findings`] and [`Taxonomy::findings`].
+///
+/// ```
+/// use ixtick_core::{CalculationMode, Report, Taxonomy, Validator};
+///
+/// let validator = Validator::new().with_calculations(CalculationMode::Xbrl21);
+/// let findings = validator.validate(&Report::default(), &Taxonomy::default());
+/// assert!(findings.is_empty());
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Validator {
+    calculations: CalculationMode,
+}
+
+impl Validator {
+    /// A validator with the default options: Calculation 1.1 for calculations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Checks calculations in `mode`.
+    #[must_use]
+    pub fn with_calculations(mut self, mode: CalculationMode) -> Self {
+        self.calculations = mode;
+        self
+    }
+
+    /// The findings of `report` against `taxonomy`.
+    #[must_use]
+    pub fn validate(&self, report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
+        calculations::check(report, taxonomy, self.calculations)
+    }
 }
 
 /// How much of a text value a finding shows: text blocks can be whole pages.
