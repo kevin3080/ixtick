@@ -85,7 +85,7 @@ def compare_filing(arelle: list[dict], sec: list[dict]) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--expected", type=Path, default=REPO_ROOT / "fixtures" / "expected")
     return parser.parse_args()
 

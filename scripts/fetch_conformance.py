@@ -19,7 +19,7 @@ SUITE_SHA256 = "7fdea8cc03dd42cecb83d7617cfe139eb0537e3088629964ad70c8aeca016e93
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "fixtures" / "conformance")
     return parser.parse_args()
 

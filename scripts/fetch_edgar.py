@@ -139,7 +139,7 @@ def download_filing(client: SecClient, filing: Filing, out_dir: Path) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("filings.json"))
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "fixtures" / "edgar")
     return parser.parse_args()

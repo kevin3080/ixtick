@@ -266,7 +266,7 @@ def replace_section(path: Path, section: str) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--edgar", type=Path, default=REPO_ROOT / "fixtures" / "edgar")
     parser.add_argument("--runs", type=int, default=5, help="measured runs per tool")
     parser.add_argument("--only", help="process only this ticker")

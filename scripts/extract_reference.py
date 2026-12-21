@@ -48,14 +48,17 @@ def canonical_decimal(value: Decimal) -> str:
 
 def qname_text(qname: QName) -> str:
     """Render a QName with a prefix that does not depend on the document's declarations."""
-    prefix = CANONICAL_PREFIXES.get(qname.namespaceURI) or qname.prefix
+    prefix = CANONICAL_PREFIXES.get(qname.namespaceURI or "") or qname.prefix
     return f"{prefix}:{qname.localName}" if prefix else qname.localName
 
 
 def period_of(context: ModelContext) -> dict[str, str]:
+    period = context.period
+    if period is None:
+        raise ValueError(f"context {context.id} has no period")
     return {
         child.localName: child.textValue.strip()
-        for child in context.period.iterchildren()
+        for child in period.iterchildren()
         if isinstance(child.tag, str)
     }
 
@@ -63,10 +66,13 @@ def period_of(context: ModelContext) -> dict[str, str]:
 def dimensions_of(context: ModelContext) -> dict[str, str]:
     dimensions = {}
     for dimension_qname, member in context.qnameDims.items():
-        if member.isExplicit:
-            dimensions[qname_text(dimension_qname)] = qname_text(member.memberQname)
+        explicit, typed = member.memberQname, member.typedMember
+        if member.isExplicit and explicit is not None:
+            dimensions[qname_text(dimension_qname)] = qname_text(explicit)
+        elif not member.isExplicit and typed is not None:
+            dimensions[qname_text(dimension_qname)] = typed.stringValue.strip()
         else:
-            dimensions[qname_text(dimension_qname)] = member.typedMember.stringValue.strip()
+            raise ValueError(f"context {context.id} has no member for {dimension_qname}")
     return dict(sorted(dimensions.items()))
 
 
@@ -89,7 +95,10 @@ def value_of(fact: ModelFact) -> str | None:
     if fact.isNil:
         return None
     if fact.isNumeric:
-        return canonical_decimal(Decimal(fact.xValue))
+        value = fact.xValue
+        if not isinstance(value, Decimal | int | float | str):
+            raise ValueError(f"{fact.qname} has no numeric value")
+        return canonical_decimal(Decimal(value))
     return fact.value
 
 
@@ -136,6 +145,8 @@ def footnotes_by_fact(model: ModelXbrl) -> dict[int, list[dict]]:
 
 def normalize(fact: ModelFact, footnotes: list[dict]) -> dict:
     context = fact.context
+    if context is None:
+        raise ValueError(f"{fact.qname} has no context")
     return {
         "concept": qname_text(fact.qname),
         "context_ref": fact.contextID,
@@ -209,17 +220,11 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
             if isinstance(target, ModelConcept):
                 weight = relationship.weightDecimal
                 arcs.append(
-                    " ".join(
-                        [
-                            relationship.linkrole,
-                            arcrole,
-                            clark(source.qname),
-                            clark(target.qname),
-                            f"order={canonical_decimal(relationship.orderDecimal)}",
-                            f"weight={'' if weight is None else canonical_decimal(weight)}",
-                            f"preferred={relationship.preferredLabel or ''}",
-                        ]
-                    )
+                    f"{relationship.linkrole} {arcrole} "
+                    f"{clark(source.qname)} {clark(target.qname)} "
+                    f"order={canonical_decimal(relationship.orderDecimal)} "
+                    f"weight={'' if weight is None else canonical_decimal(weight)} "
+                    f"preferred={relationship.preferredLabel or ''}"
                 )
             elif arcrole == XbrlConst.conceptLabel and target is not None:
                 role = target.role or XbrlConst.standardLabel
@@ -302,7 +307,7 @@ def create_controller(user_agent: str) -> Cntlr.Cntlr:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--edgar", type=Path, default=REPO_ROOT / "fixtures" / "edgar")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "fixtures" / "expected")
     parser.add_argument("--only", help="process only this ticker")
