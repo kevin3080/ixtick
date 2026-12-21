@@ -161,6 +161,8 @@ def sort_key(fact: dict) -> tuple:
         fact["unit"] or "",
         fact["value"] or "",
         fact["context_ref"],
+        # Duplicates share every key above; the whole fact keeps their order stable.
+        json.dumps(fact, sort_keys=True, ensure_ascii=False),
     )
 
 
