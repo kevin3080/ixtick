@@ -76,8 +76,9 @@ def arelle_worker(document: Path) -> int:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
+    footnotes = extract_reference.footnotes_by_fact(model)
     facts = [
-        extract_reference.normalize(fact)
+        extract_reference.normalize(fact, footnotes.get(id(fact), []))
         for fact in model.factsInInstance
         if fact.context is not None
     ]
