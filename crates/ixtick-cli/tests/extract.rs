@@ -627,3 +627,56 @@ fn edgar_filters_find_the_balance_sheet_totals() {
         ]
     );
 }
+
+#[test]
+fn validate_checks_calculations_in_the_chosen_mode() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("calculations");
+    fs::create_dir_all(&folder).unwrap();
+    let document = DOCUMENT
+        .replace(
+            "</ix:resources><ix:hidden><ix:nonNumeric name=\"dei:DocumentType\" contextRef=\"c-1\">10-K</ix:nonNumeric></ix:hidden>",
+            "</ix:resources>",
+        )
+        .replace(
+            r#"xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>"#,
+            r#"decimals="-6" scale="6">1000</ix:nonFraction>"#,
+        )
+        .replace(">1,234.5<", ">1,234<");
+    let path = folder.join("r.htm");
+    fs::write(&path, document).unwrap();
+    let us_gaap = "https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd";
+    let schema = format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"
+    targetNamespace="urn:t">
+  <xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="{us_gaap}"/>
+  <xs:annotation><xs:appinfo><link:linkbase>
+    <link:calculationLink xlink:type="extended" xlink:role="urn:t:balance">
+      <link:loc xlink:type="locator" xlink:href="{us_gaap}#us-gaap_Assets" xlink:label="a"/>
+      <link:loc xlink:type="locator" xlink:href="{us_gaap}#us-gaap_Liabilities" xlink:label="l"/>
+      <link:calculationArc xlink:type="arc" xlink:arcrole="https://xbrl.org/2023/arcrole/summation-item"
+        xlink:from="a" xlink:to="l" weight="1"/>
+    </link:calculationLink>
+  </link:linkbase></xs:appinfo></xs:annotation>
+</xs:schema>"#
+    );
+    fs::write(folder.join("t.xsd"), schema).unwrap();
+    let rules = |args: &[&str]| -> Vec<String> {
+        let mut all = vec!["validate", path.to_str().unwrap(), "--format", "json"];
+        all.extend(args);
+        let output = ixtick(&all);
+        assert_eq!(output.status.code(), Some(0));
+        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        json["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["rule"].as_str().unwrap().to_owned())
+            .filter(|rule| rule != "ConceptsResolvedByConvention")
+            .collect()
+    };
+    assert_eq!(rules(&[]), ["calc11e:inconsistentCalculationUsingRounding"]);
+    assert_eq!(rules(&["--calc", "c11"]), rules(&[]));
+    // XBRL 2.1 does not know the Calculation 1.1 arcrole.
+    assert_eq!(rules(&["--calc", "xbrl21"]), Vec::<String>::new());
+}

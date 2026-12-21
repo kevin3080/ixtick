@@ -6,7 +6,7 @@ compared with each other and with ixtick. SEC-specific transformations (ixt-sec)
 from the Arelle EDGAR plugin, pinned to a known commit. The taxonomy of the Inline
 XBRL document is written too: the concepts the filing declares, and the arcs and
 labels of its linkbases; and so are the findings of its calculations, checked with
-Calculation 1.1 in round-to-nearest mode.
+Calculation 1.1 in round-to-nearest mode and with XBRL 2.1.
 """
 
 from __future__ import annotations
@@ -237,10 +237,16 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
     return {"concepts": concepts, "arcs": sorted(arcs), "labels": sorted(labels)}
 
 
-def calculations_of(model: ModelXbrl) -> list[list[str | None]]:
-    """Calculation 1.1 findings as [code, concept, link role, context, unit] rows."""
+Calculations = dict[str, list[list[str | None]]]
+CALCULATION_MODES = {
+    "arelle-calculations": ValidateXbrlCalcs.ValidateCalcsMode.ROUND_TO_NEAREST,
+    "arelle-calculations-xbrl21": ValidateXbrlCalcs.ValidateCalcsMode.XBRL_v2_1,
+}
+
+
+def calculations_of(model: ModelXbrl, mode: int) -> list[list[str | None]]:
+    """Calculation findings in `mode` as [code, concept, link role, context, unit] rows."""
     rows = set()
-    mode = ValidateXbrlCalcs.ValidateCalcsMode.ROUND_TO_NEAREST
     for finding in ValidateXbrlCalcs.validate(model, mode):
         code = finding.codes if isinstance(finding.codes, str) else finding.codes[0]
         args = finding.args
@@ -253,7 +259,10 @@ def calculations_of(model: ModelXbrl) -> list[list[str | None]]:
             }
         elif code == "calc11e:duplicateCalculationRelationships":
             rows.add((code, clark(args["sumConcept"]), args["linkrole"], None, None))
-        elif code == "calc11e:inconsistentCalculationUsingRounding":
+        elif code in (
+            "calc11e:inconsistentCalculationUsingRounding",
+            "xbrl.5.2.5.2:calcInconsistency",
+        ):
             rows.add(
                 (code, clark(args["concept"]), args["linkrole"], args["contextID"], args["unitID"])
             )
@@ -262,9 +271,7 @@ def calculations_of(model: ModelXbrl) -> list[list[str | None]]:
     return [list(row) for row in sorted(rows, key=lambda row: [part or "" for part in row])]
 
 
-def extract(
-    cntlr: Cntlr.Cntlr, document: Path
-) -> tuple[list[dict], list[str], dict, list[list[str | None]]]:
+def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict, Calculations]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
@@ -279,7 +286,10 @@ def extract(
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})
-        return facts, errors, taxonomy_of(model, document.parent), calculations_of(model)
+        calculations = {
+            folder: calculations_of(model, mode) for folder, mode in CALCULATION_MODES.items()
+        }
+        return facts, errors, taxonomy_of(model, document.parent), calculations
     finally:
         cntlr.modelManager.close(model)
 
@@ -341,10 +351,7 @@ def main() -> int:
             document = args.edgar / filing["directory"] / pattern.format(stem=stem)
             facts, errors, taxonomy, calculations = extract(cntlr, document)
             if source == "arelle":
-                for folder, content in (
-                    ("arelle-taxonomy", taxonomy),
-                    ("arelle-calculations", calculations),
-                ):
+                for folder, content in [("arelle-taxonomy", taxonomy), *calculations.items()]:
                     path = args.out / folder / f"{filing['directory']}.json"
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(json.dumps(content, indent=1, ensure_ascii=False) + "\n")

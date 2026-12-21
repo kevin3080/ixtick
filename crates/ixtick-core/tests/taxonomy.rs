@@ -15,7 +15,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Balance, Concept, ConceptArc, Finding, Label, PeriodType, QName, Report, Rule, Taxonomy,
+    Balance, CalculationMode, Concept, ConceptArc, Finding, Label, PeriodType, QName, Report, Rule,
+    Taxonomy, Validator,
     dts::{DocumentSource, SourceError},
 };
 use serde_json::{Value, json};
@@ -234,29 +235,35 @@ fn calculation(report: &Report, finding: &Finding) -> String {
 
 #[test]
 fn edgar_calculations_match_the_arelle_references() {
+    let modes = [
+        (CalculationMode::Calc11, "arelle-calculations"),
+        (CalculationMode::Xbrl21, "arelle-calculations-xbrl21"),
+    ];
     for (directory, report, taxonomy) in filings() {
-        let findings = ixtick_core::validate(&report, &taxonomy);
-        let actual = sorted(
-            findings
-                .iter()
-                .map(|finding| calculation(&report, finding))
-                .collect(),
-        );
-        let expected = sorted(
-            reference("arelle-calculations", &directory)
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    let part = |index: usize| row[index].as_str().unwrap_or_default();
-                    format!("{} {} {} {}", part(0), part(1), part(3), part(4))
-                })
-                .collect(),
-        );
-        assert_same(&directory, "calculation findings", &actual, &expected);
-        eprintln!(
-            "{directory}: {} calculation findings match Arelle",
-            actual.len()
-        );
+        for (mode, folder) in modes {
+            let findings = Validator::new()
+                .with_calculations(mode)
+                .validate(&report, &taxonomy);
+            let actual = sorted(
+                findings
+                    .iter()
+                    .map(|finding| calculation(&report, finding))
+                    .collect(),
+            );
+            let expected = sorted(
+                reference(folder, &directory)
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        let part = |index: usize| row[index].as_str().unwrap_or_default();
+                        format!("{} {} {} {}", part(0), part(1), part(3), part(4))
+                    })
+                    .collect(),
+            );
+            let kind = format!("{mode:?} calculation findings");
+            assert_same(&directory, &kind, &actual, &expected);
+            eprintln!("{directory}: {} {kind} match Arelle", actual.len());
+        }
     }
 }

@@ -118,7 +118,7 @@ DEI) are left out, and the concepts the filing's linkbases take from them are
 identified by their identifiers, with one warning for each. Then it checks the
 filing's calculations with Calculation 1.1 semantics, exact decimals and the rounding
 interval each value's `decimals` give it, and warns about every total that does not
-add up. It exits with 1 when the
+add up; `--calc xbrl21` checks them as XBRL 2.1 does instead. It exits with 1 when the
 document breaks a rule, not for warnings; `--format json` prints the findings as
 JSON.
 

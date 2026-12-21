@@ -125,6 +125,10 @@ pub enum Rule {
     /// A calculation network has two arcs from the same total to the same
     /// contributing concept (Calculation 1.1).
     DuplicateCalculationRelationships,
+    /// A reported total does not equal the sum of its contributing facts, each
+    /// rounded to its `decimals` and multiplied by the weight of its calculation arc,
+    /// once the sum is rounded to the `decimals` of the total (XBRL 2.1 §5.2.5.2).
+    CalculationInconsistency,
 }
 
 impl Rule {
@@ -136,7 +140,8 @@ impl Rule {
             | Self::ConceptsResolvedByConvention
             | Self::LocatorOutsideTaxonomy
             | Self::InconsistentCalculation
-            | Self::ExcessDigits => Severity::Warning,
+            | Self::ExcessDigits
+            | Self::CalculationInconsistency => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -169,6 +174,7 @@ impl Rule {
             Self::InconsistentCalculation => "calc11e:inconsistentCalculationUsingRounding",
             Self::ExcessDigits => "calc11e:excessDigits",
             Self::DuplicateCalculationRelationships => "calc11e:duplicateCalculationRelationships",
+            Self::CalculationInconsistency => "xbrl.5.2.5.2:calcInconsistency",
         }
     }
 }
@@ -260,6 +266,10 @@ mod tests {
             (
                 Rule::DuplicateCalculationRelationships,
                 "calc11e:duplicateCalculationRelationships",
+            ),
+            (
+                Rule::CalculationInconsistency,
+                "xbrl.5.2.5.2:calcInconsistency",
             ),
         ];
         for (rule, code) in codes {

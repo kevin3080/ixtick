@@ -17,7 +17,7 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum};
 
 use filter::FilterArgs;
-use ixtick_core::{inline::Reader, query::QueryError};
+use ixtick_core::{CalculationMode, Validator, inline::Reader, query::QueryError};
 use output::{Extraction, OutputError};
 use validate::Validation;
 
@@ -59,7 +59,27 @@ enum Command {
         /// Check this target document (`target` attribute) instead of the default one.
         #[arg(long, value_name = "NAME")]
         target: Option<String>,
+        /// How calculations are checked.
+        #[arg(long, value_enum, default_value_t = Calc::C11)]
+        calc: Calc,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Calc {
+    /// Calculation 1.1, round to nearest, for the arcs of XBRL 2.1 and Calculation 1.1.
+    C11,
+    /// XBRL 2.1, for its own arcs only.
+    Xbrl21,
+}
+
+impl From<Calc> for CalculationMode {
+    fn from(calc: Calc) -> Self {
+        match calc {
+            Calc::C11 => Self::Calc11,
+            Calc::Xbrl21 => Self::Xbrl21,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -114,7 +134,11 @@ fn main() -> ExitCode {
             file,
             format,
             target,
-        } => validate(&reader(target), &file, format),
+            calc,
+        } => {
+            let validator = Validator::new().with_calculations(calc.into());
+            validate(&reader(target), validator, &file, format)
+        }
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -157,7 +181,12 @@ fn file_name(file: &Path) -> String {
 }
 
 /// Prints the findings of a document and tells whether it is valid.
-fn validate(reader: &Reader, file: &Path, format: ValidateFormat) -> Result<bool, CliError> {
+fn validate(
+    reader: &Reader,
+    validator: Validator,
+    file: &Path,
+    format: ValidateFormat,
+) -> Result<bool, CliError> {
     let input = read_file(file)?;
     let report = reader.read(&input)?;
     let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
@@ -165,7 +194,8 @@ fn validate(reader: &Reader, file: &Path, format: ValidateFormat) -> Result<bool
         source,
     })?;
     let taxonomy = ixtick_core::load_taxonomy(&report, &url, &folder)?;
-    let validation = Validation::new(&report, &taxonomy, &input);
+    let checks = validator.validate(&report, &taxonomy);
+    let validation = Validation::new(&report, &checks, &taxonomy, &input);
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
         ValidateFormat::Text => validation.write_text(&mut out, &file_name(file))?,
