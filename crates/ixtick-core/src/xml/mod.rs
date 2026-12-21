@@ -424,6 +424,84 @@ mod tests {
         assert_eq!(found, expected);
     }
 
+    fn first_error(xml: &[u8], limits: Limits) -> Option<Error> {
+        let mut reader = XmlReader::new(xml, limits).unwrap();
+        std::iter::from_fn(|| match reader.next() {
+            Ok(Event::Eof) => None,
+            event => Some(event),
+        })
+        .find_map(Result::err)
+    }
+
+    #[test]
+    fn rejects_malformed_or_oversized_languages() {
+        let error = |xml: &[u8]| first_error(xml, Limits::default());
+        assert!(matches!(
+            error(b"<a xml:lang=en></a>"),
+            Some(Error::Xml { .. })
+        ));
+        assert!(matches!(
+            error(br#"<a xml:lang="&bogus;"></a>"#),
+            Some(Error::Xml { .. })
+        ));
+        let limits = Limits {
+            max_attribute_bytes: 2,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            first_error(br#"<a xml:lang="en-US"></a>"#, limits),
+            Some(Error::LimitExceeded {
+                limit: Limit::AttributeBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn xml_lang_in_another_attribute_value_declares_no_language() {
+        assert_eq!(
+            languages(r#"<a title="xml:lang"/>"#),
+            [("a".to_owned(), None)]
+        );
+    }
+
+    #[test]
+    fn rejects_undefined_entities_in_attribute_values() {
+        let mut reader = reader(r#"<a id="&bogus;"/>"#);
+        let start = first_start(&mut reader);
+        assert!(matches!(
+            reader.attribute(&start, names::ID),
+            Err(Error::Xml { .. })
+        ));
+        assert!(matches!(
+            reader.attributes_as_written(&start),
+            Err(Error::Xml { .. })
+        ));
+    }
+
+    #[test]
+    fn names_with_undeclared_prefixes_have_no_namespace() {
+        let mut reader = reader(r#"<u:a u:id="x"/>"#);
+        let start = first_start(&mut reader);
+        assert_eq!(reader.element_name(&start).namespace(), "");
+        assert_eq!(reader.attribute(&start, names::ID).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_invalid_character_references() {
+        assert!(matches!(
+            first_error(b"<a>&#xFFFFFFFF;</a>", Limits::default()),
+            Some(Error::Xml { .. })
+        ));
+    }
+
+    #[test]
+    fn read_text_reports_an_unexpected_end_of_document() {
+        let mut reader = reader("<a>text");
+        first_start(&mut reader);
+        assert!(matches!(reader.read_text(), Err(Error::Xml { .. })));
+    }
+
     #[test]
     fn rejects_documents_above_the_size_limit() {
         let limits = Limits {

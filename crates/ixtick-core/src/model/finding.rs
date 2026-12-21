@@ -159,6 +159,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn codes_are_those_of_the_conformance_suites_or_arelle() {
+        let codes = [
+            (Rule::HeaderAbsent, "HeaderAbsent"),
+            (Rule::ReferencesAbsent, "ReferencesAbsent"),
+            (Rule::ResourcesAbsent, "ResourcesAbsent"),
+            (Rule::MisplacedIxElement, "MisplacedIXElement"),
+            (Rule::InvalidAttributeContent, "InvalidAttributeContent"),
+            (Rule::UnexpectedElement, "UnexpectedElement"),
+            (Rule::EmptyElement, "EmptyElement"),
+            (Rule::UnexpectedAttribute, "UnexpectedAttribute"),
+            (Rule::PeriodStartAfterEnd, "xbrl.4.7.2:periodStartBeforeEnd"),
+            (
+                Rule::SegmentXbrliElement,
+                "xbrl.4.7.3.2:segmentXbrliElement",
+            ),
+            (
+                Rule::ScenarioXbrliElement,
+                "xbrl.4.7.4:scenarioXbrliElement",
+            ),
+            (
+                Rule::InconsistentDuplicateFacts,
+                "InconsistentDuplicateFacts",
+            ),
+            (
+                Rule::FootnoteWithoutXmlLangInScope,
+                "FootnoteWithoutXmlLangInScope",
+            ),
+        ];
+        for (rule, code) in codes {
+            assert_eq!(rule.code(), code);
+            assert_eq!(rule.to_string(), code);
+        }
+        assert_eq!(Severity::Warning.to_string(), "warning");
+    }
+
+    #[test]
     fn displays_rule_message_and_position() {
         let finding = Finding::new(Rule::EmptyElement, "ix:hidden has no facts", Some(42));
         assert_eq!(

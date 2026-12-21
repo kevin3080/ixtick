@@ -379,6 +379,30 @@ mod tests {
     }
 
     #[test]
+    fn facts_with_unknown_contexts_or_units_are_left_out() {
+        let mut report = report(&[("a", "1", UNITS), ("a", "2", UNITS)]);
+        let mut facts = report.facts.iter_mut();
+        facts.next().unwrap().unit_ref = Some("missing".to_owned());
+        facts.next().unwrap().context_ref = "missing".to_owned();
+        assert_eq!(inconsistent(&report), []);
+    }
+
+    #[test]
+    fn values_at_the_edge_of_the_decimal_range_do_not_overflow() {
+        let max = Decimal::MAX.to_string();
+        assert_eq!(findings(&[("a", &max, UNITS), ("b", &max, UNITS)]), []);
+        let min = Decimal::MIN.to_string();
+        assert_eq!(findings(&[("a", &min, UNITS), ("b", &min, UNITS)]), []);
+    }
+
+    #[test]
+    fn values_without_decimals_are_described_alone() {
+        let report = report(&[("a", "12", None)]);
+        let fact = report.facts.first().unwrap();
+        assert_eq!(describe(fact), "12");
+    }
+
+    #[test]
     fn half_intervals_follow_decimals() {
         let half = |places| half_interval(Decimals::Places(places));
         assert_eq!(half(0), Some(Decimal::from_str("0.5").unwrap()));
