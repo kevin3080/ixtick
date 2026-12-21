@@ -9,5 +9,6 @@ committed. See [`scripts/README.md`](../scripts/README.md) to regenerate it.
 | `expected/arelle/` | Facts extracted by Arelle from each Inline XBRL document |
 | `expected/sec/` | Facts extracted by Arelle from each SEC-extracted XML instance |
 | `expected/arelle-taxonomy/` | Concepts, arcs and labels of each filing's own taxonomy, read by Arelle |
+| `expected/arelle-calculations/` | Calculation 1.1 findings of each filing, checked by Arelle |
 | `expected/comparison.json` | Fact-by-fact agreement between both references |
 | `conformance/` | XBRL International Inline XBRL 1.1 conformance suite |

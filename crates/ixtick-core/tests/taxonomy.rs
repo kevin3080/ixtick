@@ -1,6 +1,7 @@
 //! Compares the taxonomies loaded from the local EDGAR fixtures with the Arelle
-//! references: the concepts each filing declares, and the arcs and labels of its
-//! linkbases. Fixtures are never committed; see `fixtures/README.md`.
+//! references: the concepts each filing declares, the arcs and labels of its
+//! linkbases, and the findings of its calculations. Fixtures are never committed; see
+//! `fixtures/README.md`.
 #![cfg(feature = "sec")]
 #![allow(
     clippy::unwrap_used,
@@ -14,7 +15,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Balance, Concept, ConceptArc, Label, PeriodType, QName, Taxonomy,
+    Balance, Concept, ConceptArc, Finding, Label, PeriodType, QName, Report, Rule, Taxonomy,
     dts::{DocumentSource, SourceError},
 };
 use serde_json::{Value, json};
@@ -151,24 +152,44 @@ fn compare(directory: &str, taxonomy: &Taxonomy, reference: &Value) {
     assert_same(directory, "labels", &labels, &sorted(labels_expected));
 }
 
-#[test]
-fn edgar_taxonomies_match_the_arelle_references() {
+/// Each filing of the manifest, read with its taxonomy loaded from its folder.
+fn filings() -> Vec<(String, Report, Taxonomy)> {
     let edgar = fixtures().join("edgar");
     let Ok(manifest) = fs::read_to_string(edgar.join("manifest.json")) else {
         eprintln!("skipped: no fixtures in {}", edgar.display());
-        return;
+        return Vec::new();
     };
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
-    for filing in manifest.as_array().unwrap() {
-        let directory = filing["directory"].as_str().unwrap();
-        let path = edgar
-            .join(directory)
-            .join(filing["primary_document"].as_str().unwrap())
-            .canonicalize()
-            .unwrap();
-        let report = ixtick_core::read_inline(&fs::read(&path).unwrap()).unwrap();
-        let url = Url::from_file_path(&path).unwrap();
-        let taxonomy = ixtick_core::load_taxonomy(&report, url.as_str(), &Folder).unwrap();
+    manifest
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|filing| {
+            let directory = filing["directory"].as_str().unwrap();
+            let path = edgar
+                .join(directory)
+                .join(filing["primary_document"].as_str().unwrap())
+                .canonicalize()
+                .unwrap();
+            let report = ixtick_core::read_inline(&fs::read(&path).unwrap()).unwrap();
+            let url = Url::from_file_path(&path).unwrap();
+            let taxonomy = ixtick_core::load_taxonomy(&report, url.as_str(), &Folder).unwrap();
+            (directory.to_owned(), report, taxonomy)
+        })
+        .collect()
+}
+
+fn reference(folder: &str, directory: &str) -> Value {
+    let path = fixtures()
+        .join("expected")
+        .join(folder)
+        .join(format!("{directory}.json"));
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn edgar_taxonomies_match_the_arelle_references() {
+    for (directory, _, taxonomy) in filings() {
         let errors: Vec<String> = taxonomy
             .findings
             .iter()
@@ -176,17 +197,66 @@ fn edgar_taxonomies_match_the_arelle_references() {
             .map(ToString::to_string)
             .collect();
         assert_eq!(errors, Vec::<String>::new(), "{directory}");
-        let reference = fixtures()
-            .join("expected/arelle-taxonomy")
-            .join(format!("{directory}.json"));
-        let reference: Value =
-            serde_json::from_str(&fs::read_to_string(reference).unwrap()).unwrap();
-        compare(directory, &taxonomy, &reference);
+        compare(
+            &directory,
+            &taxonomy,
+            &reference("arelle-taxonomy", &directory),
+        );
         eprintln!(
             "{directory}: {} concepts, {} arcs and {} labels match Arelle",
             taxonomy.concepts.len(),
             taxonomy.arcs.len(),
             taxonomy.labels.len()
+        );
+    }
+}
+
+/// A calculation finding as `code concept context unit`: the fact a finding points
+/// to identifies it, the link role aside, so a total inconsistent in two link roles
+/// counts twice.
+fn calculation(report: &Report, finding: &Finding) -> String {
+    let fact = report
+        .facts
+        .iter()
+        .find(|fact| fact.inline.as_ref().map(|inline| inline.offset) == finding.position)
+        .unwrap();
+    let unit = match finding.rule {
+        Rule::ExcessDigits => "",
+        _ => fact.unit_ref.as_deref().unwrap_or_default(),
+    };
+    format!(
+        "{} {} {} {unit}",
+        finding.rule.code(),
+        clark(&fact.concept),
+        fact.context_ref
+    )
+}
+
+#[test]
+fn edgar_calculations_match_the_arelle_references() {
+    for (directory, report, taxonomy) in filings() {
+        let findings = ixtick_core::validate(&report, &taxonomy);
+        let actual = sorted(
+            findings
+                .iter()
+                .map(|finding| calculation(&report, finding))
+                .collect(),
+        );
+        let expected = sorted(
+            reference("arelle-calculations", &directory)
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let part = |index: usize| row[index].as_str().unwrap_or_default();
+                    format!("{} {} {} {}", part(0), part(1), part(3), part(4))
+                })
+                .collect(),
+        );
+        assert_same(&directory, "calculation findings", &actual, &expected);
+        eprintln!(
+            "{directory}: {} calculation findings match Arelle",
+            actual.len()
         );
     }
 }

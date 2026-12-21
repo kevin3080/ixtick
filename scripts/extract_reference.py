@@ -5,7 +5,8 @@ XML instance the SEC extracted from it. Both outputs share one format so they ca
 compared with each other and with ixtick. SEC-specific transformations (ixt-sec) come
 from the Arelle EDGAR plugin, pinned to a known commit. The taxonomy of the Inline
 XBRL document is written too: the concepts the filing declares, and the arcs and
-labels of its linkbases.
+labels of its linkbases; and so are the findings of its calculations, checked with
+Calculation 1.1 in round-to-nearest mode.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from html.parser import HTMLParser
 from importlib.metadata import version
 from pathlib import Path
 
-from arelle import Cntlr, PluginManager, XbrlConst
+from arelle import Cntlr, PluginManager, ValidateXbrlCalcs, XbrlConst
 from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelInlineFootnote, ModelUnit
 from arelle.ModelValue import QName
@@ -229,7 +230,34 @@ def taxonomy_of(model: ModelXbrl, folder: Path) -> dict:
     return {"concepts": concepts, "arcs": sorted(arcs), "labels": sorted(labels)}
 
 
-def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict]:
+def calculations_of(model: ModelXbrl) -> list[list[str | None]]:
+    """Calculation 1.1 findings as [code, concept, link role, context, unit] rows."""
+    rows = set()
+    mode = ValidateXbrlCalcs.ValidateCalcsMode.ROUND_TO_NEAREST
+    for finding in ValidateXbrlCalcs.validate(model, mode):
+        code = finding.codes if isinstance(finding.codes, str) else finding.codes[0]
+        args = finding.args
+        if code == "calc11e:excessDigits":
+            facts = args["modelObject"]
+            rows |= {
+                (code, clark(fact.qname), None, fact.contextID, None)
+                for fact in facts
+                if ValidateXbrlCalcs.insignificantDigits(fact.xValue, decimals=fact.decimals)
+            }
+        elif code == "calc11e:duplicateCalculationRelationships":
+            rows.add((code, clark(args["sumConcept"]), args["linkrole"], None, None))
+        elif code == "calc11e:inconsistentCalculationUsingRounding":
+            rows.add(
+                (code, clark(args["concept"]), args["linkrole"], args["contextID"], args["unitID"])
+            )
+        else:
+            rows.add((code, None, None, None, None))
+    return [list(row) for row in sorted(rows, key=lambda row: [part or "" for part in row])]
+
+
+def extract(
+    cntlr: Cntlr.Cntlr, document: Path
+) -> tuple[list[dict], list[str], dict, list[list[str | None]]]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
         raise RuntimeError(f"Arelle could not load {document}")
@@ -244,7 +272,7 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], 
             key=sort_key,
         )
         errors = sorted({str(error) for error in model.errors if error})
-        return facts, errors, taxonomy_of(model, document.parent)
+        return facts, errors, taxonomy_of(model, document.parent), calculations_of(model)
     finally:
         cntlr.modelManager.close(model)
 
@@ -304,13 +332,15 @@ def main() -> int:
         stem = Path(filing["primary_document"]).stem
         for source, pattern in SOURCES.items():
             document = args.edgar / filing["directory"] / pattern.format(stem=stem)
-            facts, errors, taxonomy = extract(cntlr, document)
+            facts, errors, taxonomy, calculations = extract(cntlr, document)
             if source == "arelle":
-                taxonomy_output = args.out / "arelle-taxonomy" / f"{filing['directory']}.json"
-                taxonomy_output.parent.mkdir(parents=True, exist_ok=True)
-                taxonomy_output.write_text(
-                    json.dumps(taxonomy, indent=1, ensure_ascii=False) + "\n"
-                )
+                for folder, content in (
+                    ("arelle-taxonomy", taxonomy),
+                    ("arelle-calculations", calculations),
+                ):
+                    path = args.out / folder / f"{filing['directory']}.json"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(content, indent=1, ensure_ascii=False) + "\n")
             output = args.out / source / f"{filing['directory']}.json"
             output.parent.mkdir(parents=True, exist_ok=True)
             payload = {
