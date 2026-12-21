@@ -1,0 +1,901 @@
+//! Loads the taxonomy of a report: the schemas and linkbases it discovers from the
+//! report's schema references, as XBRL 2.1 §3 defines discovery.
+//!
+//! The core never reads files or the network. Documents come from a
+//! [`DocumentSource`], which decides what it supplies: a folder with a filing, a
+//! taxonomy package, or documents held in memory. A document the source does not
+//! supply is listed as missing, so a filing can be checked against its own files
+//! while the standard taxonomies it imports are left out.
+
+mod linkbase;
+mod schema;
+
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+use quick_xml::events::Event;
+use url::Url;
+
+use crate::{
+    error::{Error, Result},
+    limits::{Limit, Limits},
+    model::{ConceptArc, Finding, Label, QName, Rule, Taxonomy},
+    xml::{
+        XmlReader,
+        names::{link, xs},
+    },
+};
+use linkbase::{Linkbase, Target};
+use schema::Schema;
+
+/// Supplies the documents of a taxonomy, by absolute URL.
+///
+/// A map from URL to bytes is a source, which suits documents held in memory:
+///
+/// ```
+/// use std::collections::HashMap;
+/// use ixtick_core::dts::DocumentSource;
+///
+/// let source = HashMap::from([("file:///f/a.xsd".to_owned(), b"<schema/>".to_vec())]);
+/// assert!(source.document("file:///f/a.xsd").unwrap().is_some());
+/// assert!(source.document("https://example.com/b.xsd").unwrap().is_none());
+/// ```
+pub trait DocumentSource {
+    /// The bytes of the document at `url`, or `None` when this source does not
+    /// supply it, such as a standard taxonomy on the web.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`SourceError`] when the source should supply the document but
+    /// cannot, such as a file of the filing that does not exist.
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError>;
+}
+
+impl<S: std::hash::BuildHasher> DocumentSource for HashMap<String, Vec<u8>, S> {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        Ok(self.get(url).cloned())
+    }
+}
+
+/// Why a [`DocumentSource`] cannot supply a document it should.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct SourceError {
+    message: String,
+}
+
+impl SourceError {
+    /// A source error with the given explanation.
+    ///
+    /// ```
+    /// use ixtick_core::dts::SourceError;
+    ///
+    /// assert_eq!(SourceError::new("not found").to_string(), "not found");
+    /// ```
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+/// Loads taxonomies from a [`DocumentSource`] within [`Limits`].
+///
+/// ```
+/// use std::collections::HashMap;
+/// use ixtick_core::dts::TaxonomyLoader;
+///
+/// let schema = br#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+///     targetNamespace="http://example.com">
+///   <xs:element name="Assets" id="ex_Assets"/>
+/// </xs:schema>"#;
+/// let source = HashMap::from([("file:///f/ex.xsd".to_owned(), schema.to_vec())]);
+/// let taxonomy = TaxonomyLoader::new(&source).load(&["ex.xsd".to_owned()], "file:///f/r.htm")?;
+/// assert_eq!(taxonomy.concepts[0].name.local_name(), "Assets");
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+pub struct TaxonomyLoader<'s, S: ?Sized> {
+    source: &'s S,
+    limits: Limits,
+}
+
+impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
+    /// A loader reading from `source` with the default [`Limits`].
+    pub fn new(source: &'s S) -> Self {
+        Self {
+            source,
+            limits: Limits::default(),
+        }
+    }
+
+    /// Uses `limits` instead of the defaults.
+    #[must_use]
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Discovers and reads the taxonomy that `schema_refs` start from, resolved
+    /// against `base`, the URL of the report. Documents that cannot be read are
+    /// reported as findings and the rest are still read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidUrl`] when `base` is not an absolute URL, and
+    /// [`Error::LimitExceeded`] when the taxonomy or one of its documents exceeds
+    /// the limits.
+    pub fn load(&self, schema_refs: &[String], base: &str) -> Result<Taxonomy> {
+        let base = Url::parse(base).map_err(|_invalid| Error::InvalidUrl {
+            url: base.to_owned(),
+        })?;
+        let mut discovery = Discovery::default();
+        for schema_ref in schema_refs {
+            if let Some(document) = linkbase::document(&base, schema_ref) {
+                discovery.enqueue(document);
+            } else {
+                let message = format!("{base}: `{schema_ref}` is not a valid reference");
+                discovery.find(Rule::TaxonomyDocumentUnreadable, message);
+            }
+        }
+        while let Some(url) = discovery.queue.pop_front() {
+            self.limits
+                .check(Limit::TaxonomyDocuments, discovery.seen.len())?;
+            self.read(&url, &mut discovery)?;
+        }
+        Ok(discovery.finish())
+    }
+
+    fn read(&self, url: &Url, discovery: &mut Discovery) -> Result<()> {
+        let bytes = match self.source.document(url.as_str()) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                discovery.taxonomy.missing.push(url.as_str().to_owned());
+                return Ok(());
+            }
+            Err(error) => {
+                discovery.find(Rule::TaxonomyDocumentUnreadable, format!("{url}: {error}"));
+                return Ok(());
+            }
+        };
+        match self.parse(url, &bytes) {
+            Ok(document) => {
+                discovery.taxonomy.documents.push(url.as_str().to_owned());
+                discovery.add(url.as_str(), document, &self.limits)
+            }
+            Err(error @ Error::LimitExceeded { .. }) => Err(error),
+            Err(error) => {
+                discovery.find(Rule::TaxonomyDocumentUnreadable, format!("{url}: {error}"));
+                Ok(())
+            }
+        }
+    }
+
+    fn parse(&self, base: &Url, bytes: &[u8]) -> Result<Document> {
+        let mut reader = XmlReader::new(bytes, self.limits)?;
+        loop {
+            match reader.next()? {
+                Event::Start(start) => return read_root(&mut reader, &start, base),
+                Event::Eof => return Err(reader.unexpected_eof()),
+                _ => {}
+            }
+        }
+    }
+}
+
+enum Document {
+    Schema(Schema),
+    Linkbase(Linkbase),
+}
+
+fn read_root(
+    reader: &mut XmlReader<'_>,
+    start: &quick_xml::events::BytesStart<'_>,
+    base: &Url,
+) -> Result<Document> {
+    if reader.element::<xs::Element>(start) == Some(xs::Element::Schema) {
+        return schema::read_schema(reader, start, base).map(Document::Schema);
+    }
+    if reader.element::<link::Element>(start) == Some(link::Element::Linkbase) {
+        let mut linkbase = Linkbase::default();
+        linkbase::read_linkbase(reader, base, &mut linkbase)?;
+        return Ok(Document::Linkbase(linkbase));
+    }
+    Err(Error::Xml {
+        message: "the document is neither a schema nor a linkbase".to_owned(),
+        position: reader.event_start(),
+    })
+}
+
+#[derive(Default)]
+struct Discovery {
+    queue: VecDeque<Url>,
+    seen: HashSet<String>,
+    taxonomy: Taxonomy,
+    /// The concept each identifier names, by schema URL.
+    ids: HashMap<String, HashMap<String, QName>>,
+    /// The namespace of each imported schema, by its URL.
+    namespaces: HashMap<String, String>,
+    linkbases: Vec<Linkbase>,
+    relationships: usize,
+}
+
+impl Discovery {
+    fn enqueue(&mut self, url: Url) {
+        if self.seen.insert(url.as_str().to_owned()) {
+            self.queue.push_back(url);
+        }
+    }
+
+    fn find(&mut self, rule: Rule, message: String) {
+        self.taxonomy
+            .findings
+            .push(Finding::new(rule, message, None));
+    }
+
+    fn add(&mut self, url: &str, document: Document, limits: &Limits) -> Result<()> {
+        let linkbase = match document {
+            Document::Schema(schema) => self.add_schema(url, schema, limits)?,
+            Document::Linkbase(linkbase) => linkbase,
+        };
+        self.relationships = self
+            .relationships
+            .saturating_add(linkbase.arcs.len())
+            .saturating_add(linkbase.labels.len());
+        limits.check(Limit::Relationships, self.relationships)?;
+        for reference in &linkbase.references {
+            self.enqueue(reference.clone());
+        }
+        self.linkbases.push(linkbase);
+        Ok(())
+    }
+
+    /// Adds what a schema declares, and returns the linkbases it embeds.
+    fn add_schema(&mut self, url: &str, schema: Schema, limits: &Limits) -> Result<Linkbase> {
+        let ids = self.ids.entry(url.to_owned()).or_default();
+        for concept in &schema.concepts {
+            if let Some(id) = &concept.id {
+                ids.insert(id.clone(), concept.name.clone());
+            }
+        }
+        self.taxonomy.concepts.extend(schema.concepts);
+        limits.check(Limit::Concepts, self.taxonomy.concepts.len())?;
+        self.taxonomy.role_types.extend(schema.role_types);
+        self.taxonomy.arcrole_types.extend(schema.arcrole_types);
+        for (document, namespace) in schema.imports {
+            self.namespaces.entry(document).or_insert(namespace);
+        }
+        for reference in schema.references {
+            self.enqueue(reference);
+        }
+        Ok(schema.linkbase)
+    }
+
+    /// Resolves the locators of every arc and label, now that every schema is known.
+    fn finish(mut self) -> Taxonomy {
+        let mut resolver = Resolver {
+            ids: &self.ids,
+            namespaces: &self.namespaces,
+            by_convention: BTreeSet::new(),
+            outside: BTreeSet::new(),
+            unresolved: Vec::new(),
+        };
+        for linkbase in std::mem::take(&mut self.linkbases) {
+            self.taxonomy.findings.extend(linkbase.findings);
+            let arcs = linkbase.arcs.into_iter().filter_map(|arc| {
+                Some(ConceptArc {
+                    from: resolver.resolve(&arc.from)?,
+                    to: resolver.resolve(&arc.to)?,
+                    link_role: arc.link_role,
+                    arcrole: arc.arcrole,
+                    order: arc.order,
+                    weight: arc.weight,
+                    priority: arc.priority,
+                    prohibited: arc.prohibited,
+                    preferred_label: arc.preferred_label,
+                })
+            });
+            self.taxonomy.arcs.extend(arcs.collect::<Vec<_>>());
+            let labels = linkbase.labels.into_iter().filter_map(|label| {
+                Some(Label {
+                    concept: resolver.resolve(&label.concept)?,
+                    role: label.role,
+                    language: label.language,
+                    text: label.text,
+                })
+            });
+            self.taxonomy.labels.extend(labels.collect::<Vec<_>>());
+        }
+        let findings = resolver.findings();
+        self.taxonomy.findings.extend(findings);
+        self.taxonomy
+    }
+}
+
+/// Resolves locators to concept names: by the identifiers of a schema that was read,
+/// or, for a schema that was not supplied, by the `prefix_name` convention of
+/// concept identifiers that the major taxonomies follow, with its namespace taken
+/// from the import that refers to it.
+struct Resolver<'d> {
+    ids: &'d HashMap<String, HashMap<String, QName>>,
+    namespaces: &'d HashMap<String, String>,
+    by_convention: BTreeSet<String>,
+    outside: BTreeSet<String>,
+    unresolved: Vec<Target>,
+}
+
+impl Resolver<'_> {
+    fn resolve(&mut self, target: &Target) -> Option<QName> {
+        let id = shorthand(&target.fragment);
+        if let Some(ids) = self.ids.get(&target.document) {
+            let name = id.and_then(|id| ids.get(id)).cloned();
+            if name.is_none() && !self.unresolved.contains(target) {
+                self.unresolved.push(target.clone());
+            }
+            return name;
+        }
+        let by_convention = self
+            .namespaces
+            .get(&target.document)
+            .zip(id.and_then(|id| id.split_once('_')))
+            .map(|(namespace, (prefix, local_name))| {
+                QName::new(namespace, local_name).with_prefix(prefix)
+            });
+        let noted = if by_convention.is_some() {
+            &mut self.by_convention
+        } else {
+            &mut self.outside
+        };
+        if !noted.contains(&target.document) {
+            noted.insert(target.document.clone());
+        }
+        by_convention
+    }
+
+    fn findings(self) -> Vec<Finding> {
+        let unresolved = self.unresolved.into_iter().map(|target| {
+            let message = format!(
+                "{}#{} does not point to an element of the schema",
+                target.document, target.fragment
+            );
+            Finding::new(Rule::UnresolvedLocator, message, None)
+        });
+        let by_convention = self.by_convention.into_iter().map(|document| {
+            let message = format!(
+                "{document} was not supplied: its concepts were identified by the \
+                 prefix_name convention of their identifiers"
+            );
+            Finding::new(Rule::ConceptsResolvedByConvention, message, None)
+        });
+        let outside = self.outside.into_iter().map(|document| {
+            let message = format!(
+                "{document} was not supplied and no schema imports it: its concepts are unknown"
+            );
+            Finding::new(Rule::LocatorOutsideTaxonomy, message, None)
+        });
+        unresolved.chain(by_convention).chain(outside).collect()
+    }
+}
+
+/// The identifier a fragment names: a bare name, or an `element(id)` pointer.
+fn shorthand(fragment: &str) -> Option<&str> {
+    let id = fragment
+        .strip_prefix("element(")
+        .and_then(|pointer| pointer.strip_suffix(')'))
+        .unwrap_or(fragment);
+    (!id.is_empty() && !id.contains('/')).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use rust_decimal::Decimal;
+
+    use super::*;
+    use crate::model::{Balance, PeriodType, Severity};
+
+    const BASE: &str = "file:///filing/r.htm";
+    const EX: &str = "http://example.com/ex";
+    const GAAP_XSD: &str = "https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd";
+
+    fn schema(body: &str) -> String {
+        format!(
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                xmlns:link="http://www.xbrl.org/2003/linkbase"
+                xmlns:xlink="http://www.w3.org/1999/xlink"
+                xmlns:xbrli="http://www.xbrl.org/2003/instance"
+                xmlns:ex="{EX}" targetNamespace="{EX}">
+              <xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="{GAAP_XSD}"/>
+              {body}
+            </xs:schema>"#
+        )
+    }
+
+    fn linkbase(body: &str) -> String {
+        format!(
+            r#"<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+                xmlns:xlink="http://www.w3.org/1999/xlink"
+                xmlns:xml="http://www.w3.org/XML/1998/namespace">{body}</link:linkbase>"#
+        )
+    }
+
+    fn appinfo(content: &str) -> String {
+        format!("<xs:annotation><xs:appinfo>{content}</xs:appinfo></xs:annotation>")
+    }
+
+    fn linkbase_ref(href: &str) -> String {
+        format!(r#"<link:linkbaseRef xlink:type="simple" xlink:href="{href}"/>"#)
+    }
+
+    const CONCEPTS: &str = r#"
+        <xs:element name="Assets" id="ex_Assets" type="xbrli:monetaryItemType"
+            substitutionGroup="xbrli:item" xbrli:periodType="instant" xbrli:balance="debit"
+            nillable="true"/>
+        <xs:element name="Cash" id="ex_Cash" abstract="1" xbrli:periodType="duration"
+            xbrli:balance="credit"/>
+        <xs:element name="Odd" xbrli:periodType="sometimes" xbrli:balance="none"/>"#;
+
+    fn source(documents: &[(&str, &str)]) -> HashMap<String, Vec<u8>> {
+        documents
+            .iter()
+            .map(|(name, content)| {
+                (
+                    format!("file:///filing/{name}"),
+                    content.as_bytes().to_vec(),
+                )
+            })
+            .collect()
+    }
+
+    fn load(documents: &[(&str, &str)]) -> Taxonomy {
+        load_with(documents, Limits::default()).unwrap()
+    }
+
+    fn load_with(documents: &[(&str, &str)], limits: Limits) -> Result<Taxonomy> {
+        TaxonomyLoader::new(&source(documents))
+            .with_limits(limits)
+            .load(&["ex.xsd".to_owned()], BASE)
+    }
+
+    fn rules(taxonomy: &Taxonomy) -> Vec<Rule> {
+        taxonomy
+            .findings
+            .iter()
+            .map(|finding| finding.rule)
+            .collect()
+    }
+
+    fn ex(local_name: &str) -> QName {
+        QName::new(EX, local_name)
+    }
+
+    fn gaap(local_name: &str) -> QName {
+        QName::new("http://fasb.org/us-gaap/2026", local_name)
+    }
+
+    fn calculation(arcs: &str) -> String {
+        linkbase(&format!(
+            r#"<link:roleRef roleURI="urn:r" xlink:type="simple" xlink:href="ex.xsd#r"/>
+            <link:calculationLink xlink:type="extended" xlink:role="urn:r">
+              <link:loc xlink:type="locator" xlink:href="ex.xsd#ex_Assets" xlink:label="assets"/>
+              <link:loc xlink:type="locator" xlink:href="ex.xsd#element(ex_Cash)" xlink:label="cash"/>
+              <link:loc xlink:type="locator" xlink:href="{GAAP_XSD}#us-gaap_Liabilities" xlink:label="liabilities"/>
+              {arcs}
+            </link:calculationLink>"#
+        ))
+    }
+
+    #[test]
+    fn schemas_declare_concepts_and_roles() {
+        let roles = appinfo(
+            r#"<link:roleType roleURI=" urn:r " id="r">
+                 <link:definition> Balance sheet </link:definition>
+                 <link:usedOn>link:calculationLink</link:usedOn>
+               </link:roleType>
+               <link:arcroleType arcroleURI="urn:a" cyclesAllowed="none"/>
+               <link:other/>"#,
+        );
+        let taxonomy = load(&[(
+            "ex.xsd",
+            &schema(&format!("{CONCEPTS}{roles}<xs:complexType/>")),
+        )]);
+        assert_eq!(taxonomy.findings, []);
+        assert_eq!(taxonomy.documents, ["file:///filing/ex.xsd"]);
+        assert_eq!(taxonomy.missing, [GAAP_XSD]);
+        let assets = taxonomy.concept(&ex("Assets")).unwrap();
+        assert_eq!(assets.id.as_deref(), Some("ex_Assets"));
+        assert_eq!(
+            assets.data_type,
+            Some(QName::new(
+                "http://www.xbrl.org/2003/instance",
+                "monetaryItemType"
+            ))
+        );
+        assert_eq!(
+            assets.substitution_group,
+            Some(QName::new("http://www.xbrl.org/2003/instance", "item"))
+        );
+        assert_eq!(
+            (
+                assets.period_type,
+                assets.balance,
+                assets.is_abstract,
+                assets.nillable
+            ),
+            (Some(PeriodType::Instant), Some(Balance::Debit), false, true)
+        );
+        let cash = taxonomy.concept(&ex("Cash")).unwrap();
+        assert_eq!(
+            (
+                cash.period_type,
+                cash.balance,
+                cash.is_abstract,
+                cash.nillable
+            ),
+            (
+                Some(PeriodType::Duration),
+                Some(Balance::Credit),
+                true,
+                false
+            )
+        );
+        let odd = taxonomy.concept(&ex("Odd")).unwrap();
+        assert_eq!(
+            (odd.period_type, odd.balance, odd.data_type.as_ref()),
+            (None, None, None)
+        );
+        let role = taxonomy.role_types.first().unwrap();
+        assert_eq!(role.uri, "urn:r");
+        assert_eq!(role.definition.as_deref(), Some("Balance sheet"));
+        assert_eq!(
+            role.used_on,
+            [QName::new(
+                "http://www.xbrl.org/2003/linkbase",
+                "calculationLink"
+            )]
+        );
+        assert_eq!(taxonomy.arcrole_types.first().unwrap().uri, "urn:a");
+    }
+
+    #[test]
+    fn arcs_join_concepts_from_read_and_imported_schemas() {
+        let arcs = r#"
+            <link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item"
+                xlink:from="assets" xlink:to="cash" order="2" weight="-1.0" priority="3" use="prohibited"/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="assets" xlink:to="liabilities"
+                preferredLabel="urn:l"/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="nothing" xlink:to="cash"/>
+            <link:documentation xlink:type="title"/>"#;
+        let taxonomy = load(&[
+            (
+                "ex.xsd",
+                &schema(&format!(
+                    "{CONCEPTS}{}",
+                    appinfo(&linkbase_ref("ex_cal.xml"))
+                )),
+            ),
+            ("ex_cal.xml", &calculation(arcs)),
+        ]);
+        assert_eq!(rules(&taxonomy), [Rule::ConceptsResolvedByConvention]);
+        let message = &taxonomy.findings.first().unwrap().message;
+        assert!(message.starts_with(GAAP_XSD), "{message}");
+        let first = taxonomy.arcs.first().unwrap();
+        assert_eq!(first.link_role, "urn:r");
+        assert_eq!(first.arcrole, ConceptArc::SUMMATION_ITEM);
+        assert_eq!((&first.from, &first.to), (&ex("Assets"), &ex("Cash")));
+        assert_eq!(
+            (first.order, first.weight, first.priority, first.prohibited),
+            (Decimal::TWO, Some(Decimal::NEGATIVE_ONE), 3, true)
+        );
+        let second = taxonomy.arcs.get(1).unwrap();
+        assert_eq!(second.to, gaap("Liabilities"));
+        assert_eq!(second.to.prefix(), Some("us-gaap"));
+        assert_eq!(
+            (
+                second.order,
+                second.weight,
+                second.priority,
+                second.prohibited
+            ),
+            (Decimal::ONE, None, 0, false)
+        );
+        assert_eq!(second.preferred_label.as_deref(), Some("urn:l"));
+        assert_eq!(taxonomy.arcs.len(), 2);
+    }
+
+    #[test]
+    fn labels_attach_text_to_concepts() {
+        let labels = linkbase(&format!(
+            r#"<link:labelLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">
+              <link:loc xlink:type="locator" xlink:href="ex.xsd#ex_Assets" xlink:label="a"/>
+              <link:loc xlink:type="locator" xlink:href="{GAAP_XSD}#us-gaap_Liabilities" xlink:label="l"/>
+              <link:label xlink:type="resource" xlink:label="a_lbl" xml:lang="en-US">Total <b>assets</b></link:label>
+              <link:label xlink:type="resource" xlink:label="a_lbl" xml:lang="es" xlink:role="urn:terse">Activos</link:label>
+              <link:label xlink:type="resource" xlink:label="l_lbl">Liabilities</link:label>
+              <link:reference xlink:type="resource" xlink:label="a_ref"><x>1</x></link:reference>
+              <link:labelArc xlink:type="arc" xlink:from="a" xlink:to="a_lbl"/>
+              <link:labelArc xlink:type="arc" xlink:from="l" xlink:to="l_lbl"/>
+              <link:referenceArc xlink:type="arc" xlink:from="a" xlink:to="a_ref"/>
+              <link:labelArc xlink:type="arc" xlink:from="a_lbl" xlink:to="l"/>
+            </link:labelLink>"#
+        ));
+        let taxonomy = load(&[
+            (
+                "ex.xsd",
+                &schema(&format!(
+                    "{CONCEPTS}{}",
+                    appinfo(&linkbase_ref("ex_lab.xml"))
+                )),
+            ),
+            ("ex_lab.xml", &labels),
+        ]);
+        let assets = ex("Assets");
+        let texts: Vec<(&str, Option<&str>, &str)> = taxonomy
+            .labels_of(&assets)
+            .map(|label| {
+                (
+                    label.role.as_str(),
+                    label.language.as_deref(),
+                    label.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (Label::STANDARD_ROLE, Some("en-US"), "Total assets"),
+                ("urn:terse", Some("es"), "Activos"),
+            ]
+        );
+        let liabilities = gaap("Liabilities");
+        assert_eq!(taxonomy.labels_of(&liabilities).count(), 1);
+        assert_eq!(taxonomy.labels.len(), 3);
+    }
+
+    #[test]
+    fn linkbases_embedded_in_a_schema_are_read() {
+        let embedded = appinfo(&calculation(
+            r#"<link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="assets" xlink:to="cash"/>"#,
+        ));
+        let taxonomy = load(&[("ex.xsd", &schema(&format!("{CONCEPTS}{embedded}")))]);
+        assert_eq!(taxonomy.arcs.len(), 1);
+        assert_eq!(taxonomy.documents.len(), 1);
+    }
+
+    #[test]
+    fn discovery_follows_includes_and_references_once() {
+        let main = schema(&format!(
+            r#"<xs:include schemaLocation="part.xsd"/>{}"#,
+            appinfo(&format!(
+                "{}{}",
+                linkbase_ref("ex_cal.xml"),
+                linkbase_ref("ex_cal.xml")
+            ))
+        ));
+        let part = schema(CONCEPTS);
+        let cal = calculation(
+            r#"<link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="assets" xlink:to="cash"/>"#,
+        )
+        .replace("ex.xsd#", "part.xsd#");
+        let taxonomy = load(&[("ex.xsd", &main), ("part.xsd", &part), ("ex_cal.xml", &cal)]);
+        assert_eq!(
+            taxonomy.documents,
+            [
+                "file:///filing/ex.xsd",
+                "file:///filing/part.xsd",
+                "file:///filing/ex_cal.xml"
+            ]
+        );
+        assert_eq!(taxonomy.arcs.len(), 1);
+        assert_eq!(taxonomy.missing, [GAAP_XSD]);
+    }
+
+    #[test]
+    fn unreadable_documents_are_findings() {
+        let broken = load(&[("ex.xsd", "<xs:schema")]);
+        assert_eq!(rules(&broken), [Rule::TaxonomyDocumentUnreadable]);
+        assert_eq!(broken.documents, Vec::<String>::new());
+        let other = load(&[("ex.xsd", "<html/>")]);
+        assert_eq!(rules(&other), [Rule::TaxonomyDocumentUnreadable]);
+        let empty = load(&[("ex.xsd", "<?xml version=\"1.0\"?>")]);
+        assert_eq!(rules(&empty), [Rule::TaxonomyDocumentUnreadable]);
+        let bad_order = calculation(
+            r#"<link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="cash" order="x"/>"#,
+        );
+        let bad_priority = bad_order.replace(r#"order="x""#, r#"priority="x""#);
+        for linkbase in [bad_order, bad_priority] {
+            let taxonomy = load(&[
+                ("ex.xsd", &schema(&appinfo(&linkbase_ref("ex_cal.xml")))),
+                ("ex_cal.xml", &linkbase),
+            ]);
+            assert_eq!(rules(&taxonomy), [Rule::TaxonomyDocumentUnreadable]);
+        }
+        let truncated = schema(&appinfo(&linkbase_ref("ex_cal.xml")));
+        let taxonomy = load(&[
+            ("ex.xsd", &truncated),
+            (
+                "ex_cal.xml",
+                "<link:linkbase xmlns:link=\"http://www.xbrl.org/2003/linkbase\">",
+            ),
+        ]);
+        assert_eq!(rules(&taxonomy), [Rule::TaxonomyDocumentUnreadable]);
+    }
+
+    #[test]
+    fn incomplete_references_are_skipped() {
+        let main = schema(&format!(
+            r#"<xs:import namespace="urn:no-location"/>
+               <xs:import schemaLocation="no-namespace.xsd"/>
+               <xs:include/>
+               {CONCEPTS}
+               {}"#,
+            appinfo(
+                r#"<link:linkbaseRef xlink:type="simple"/>
+                   <link:roleType roleURI="urn:r"><link:other/></link:roleType>
+                   <link:linkbaseRef xlink:type="simple" xlink:href="ex_cal.xml"/>"#
+            )
+        ));
+        let cal = calculation(
+            r#"<link:loc xlink:type="locator" xlink:href="./ex.xsd#ex_Cash" xlink:label="cash"/>
+               <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="cash"/>"#,
+        )
+        .replace(
+            "<link:roleRef",
+            r#"<link:arcroleRef xlink:type="simple"/><link:other/><link:roleRef"#,
+        );
+        let taxonomy = load(&[("ex.xsd", &main), ("ex_cal.xml", &cal)]);
+        assert_eq!(taxonomy.findings, []);
+        assert_eq!(taxonomy.arcs.len(), 2);
+        assert_eq!(
+            taxonomy.missing,
+            [GAAP_XSD, "file:///filing/no-namespace.xsd"]
+        );
+    }
+
+    #[test]
+    fn truncated_documents_are_findings() {
+        let unfinished = [
+            schema("").replace("</xs:schema>", ""),
+            schema("<xs:annotation><xs:appinfo>").replace("</xs:schema>", ""),
+            schema(r#"<xs:annotation><xs:appinfo><link:roleType roleURI="urn:r">"#)
+                .replace("</xs:schema>", ""),
+        ];
+        for document in &unfinished {
+            assert_eq!(
+                rules(&load(&[("ex.xsd", document)])),
+                [Rule::TaxonomyDocumentUnreadable]
+            );
+        }
+        let open_link = calculation("").replace("</link:calculationLink></link:linkbase>", "");
+        let taxonomy = load(&[
+            ("ex.xsd", &schema(&appinfo(&linkbase_ref("ex_cal.xml")))),
+            ("ex_cal.xml", &open_link),
+        ]);
+        assert_eq!(rules(&taxonomy), [Rule::TaxonomyDocumentUnreadable]);
+    }
+
+    struct Failing;
+
+    impl DocumentSource for Failing {
+        fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+            Err(SourceError::new(format!("cannot read {url}")))
+        }
+    }
+
+    #[test]
+    fn source_errors_are_findings() {
+        let taxonomy = TaxonomyLoader::new(&Failing)
+            .load(&["ex.xsd".to_owned()], BASE)
+            .unwrap();
+        assert_eq!(rules(&taxonomy), [Rule::TaxonomyDocumentUnreadable]);
+        assert_eq!(
+            taxonomy.findings.first().unwrap().severity(),
+            Severity::Error
+        );
+    }
+
+    #[test]
+    fn locators_that_lead_nowhere_are_findings() {
+        let arcs = r#"
+            <link:loc xlink:type="locator" xlink:href="ex.xsd#ex_Missing" xlink:label="missing"/>
+            <link:loc xlink:type="locator" xlink:href="ex.xsd#ex_Missing" xlink:label="missing"/>
+            <link:loc xlink:type="locator" xlink:href="ex.xsd" xlink:label="whole"/>
+            <link:loc xlink:type="locator" xlink:href="other.xsd#ex_Assets" xlink:label="other"/>
+            <link:loc xlink:type="locator" xlink:href="other.xsd#ex_Cash" xlink:label="other"/>
+            <link:loc xlink:type="locator" xlink:href="{GAAP_XSD}#Liabilities" xlink:label="plain"/>
+            <link:loc xlink:type="locator" xlink:href="http://[bad" xlink:label="bad"/>
+            <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="missing"/>
+            <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="whole"/>
+            <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="other"/>
+            <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="plain"/>
+            <link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="bad"/>"#
+            .replace("{GAAP_XSD}", GAAP_XSD);
+        let taxonomy = load(&[
+            (
+                "ex.xsd",
+                &schema(&format!(
+                    "{CONCEPTS}{}",
+                    appinfo(&linkbase_ref("ex_cal.xml"))
+                )),
+            ),
+            ("ex_cal.xml", &calculation(&arcs)),
+        ]);
+        assert_eq!(
+            rules(&taxonomy),
+            [
+                Rule::UnresolvedLocator,
+                Rule::UnresolvedLocator,
+                Rule::UnresolvedLocator,
+                Rule::LocatorOutsideTaxonomy,
+                Rule::LocatorOutsideTaxonomy,
+            ]
+        );
+        assert_eq!(taxonomy.arcs, []);
+        assert_eq!(Rule::LocatorOutsideTaxonomy.severity(), Severity::Warning);
+    }
+
+    #[test]
+    fn schema_references_must_be_valid() {
+        let taxonomy = TaxonomyLoader::new(&source(&[]))
+            .load(&["http://[bad".to_owned()], BASE)
+            .unwrap();
+        assert_eq!(rules(&taxonomy), [Rule::TaxonomyDocumentUnreadable]);
+        assert!(matches!(
+            TaxonomyLoader::new(&source(&[])).load(&[], "relative/r.htm"),
+            Err(Error::InvalidUrl { .. })
+        ));
+    }
+
+    #[test]
+    fn taxonomies_stay_within_the_limits() {
+        let cal = calculation(
+            r#"<link:calculationArc xlink:type="arc" xlink:from="assets" xlink:to="cash"/>"#,
+        );
+        let main = schema(&format!(
+            "{CONCEPTS}{}",
+            appinfo(&linkbase_ref("ex_cal.xml"))
+        ));
+        let documents = [("ex.xsd", main.as_str()), ("ex_cal.xml", cal.as_str())];
+        let limited = |limits| load_with(&documents, limits);
+        assert!(matches!(
+            limited(Limits {
+                max_taxonomy_documents: 1,
+                ..Limits::default()
+            }),
+            Err(Error::LimitExceeded {
+                limit: Limit::TaxonomyDocuments,
+                ..
+            })
+        ));
+        assert!(matches!(
+            limited(Limits {
+                max_concepts: 2,
+                ..Limits::default()
+            }),
+            Err(Error::LimitExceeded {
+                limit: Limit::Concepts,
+                ..
+            })
+        ));
+        assert!(matches!(
+            limited(Limits {
+                max_relationships: 0,
+                ..Limits::default()
+            }),
+            Err(Error::LimitExceeded {
+                limit: Limit::Relationships,
+                ..
+            })
+        ));
+        assert!(matches!(
+            limited(Limits {
+                max_document_bytes: 10,
+                ..Limits::default()
+            }),
+            Err(Error::LimitExceeded {
+                limit: Limit::DocumentBytes,
+                ..
+            })
+        ));
+    }
+}

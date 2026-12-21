@@ -26,6 +26,7 @@
 )]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+pub mod dts;
 pub mod error;
 pub mod inline;
 pub mod limits;
@@ -37,12 +38,14 @@ pub mod transform;
 mod validate;
 mod xml;
 
+pub use dts::{DocumentSource, TaxonomyLoader};
 pub use error::{Error, Result};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
-    Context, Decimals, Dimension, Entity, Fact, FactValue, Finding, Footnote, InlineSource, Period,
-    PeriodDate, QName, Relationship, Report, Rule, Severity, Unit, Warning,
+    Balance, Concept, ConceptArc, Context, Decimals, Dimension, Entity, Fact, FactValue, Finding,
+    Footnote, InlineSource, Label, Period, PeriodDate, PeriodType, QName, Relationship, Report,
+    RoleType, Rule, Severity, Taxonomy, Unit, Warning,
 };
 
 use transform::TransformRegistry;
@@ -91,6 +94,33 @@ pub fn transforms() -> TransformRegistry {
 /// See [`Reader::read`].
 pub fn read_inline(input: &[u8]) -> Result<Report> {
     Reader::new(transforms()).read(input)
+}
+
+/// Loads the taxonomy of `report` from `source` with the default [`Limits`]: the
+/// schemas and linkbases its schema references lead to, resolved against
+/// `base_url`, the URL the report was read from. Use [`TaxonomyLoader`] to change
+/// the limits.
+///
+/// ```
+/// use std::collections::HashMap;
+/// use ixtick_core::Report;
+///
+/// let report = Report { schema_refs: vec!["ex.xsd".into()], ..Report::default() };
+/// let source: HashMap<String, Vec<u8>> = HashMap::new();
+/// let taxonomy = ixtick_core::load_taxonomy(&report, "file:///filing/ex.htm", &source)?;
+/// assert_eq!(taxonomy.missing, ["file:///filing/ex.xsd"]);
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// See [`TaxonomyLoader::load`].
+pub fn load_taxonomy<S: DocumentSource + ?Sized>(
+    report: &Report,
+    base_url: &str,
+    source: &S,
+) -> Result<Taxonomy> {
+    TaxonomyLoader::new(source).load(&report.schema_refs, base_url)
 }
 
 #[cfg(test)]
