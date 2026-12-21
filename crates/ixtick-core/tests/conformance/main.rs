@@ -24,7 +24,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Context, Dimension, FactValue, Period, QName, Report, inline::Reader, transform::TransformError,
+    Context, Dimension, FactValue, Period, QName, Report, Severity, inline::Reader,
+    transform::TransformError,
 };
 use quick_xml::{
     NsReader,
@@ -97,6 +98,7 @@ fn run(case: &Case) -> Outcome {
     };
     match (&case.expected, read(None)) {
         (Expected::Invalid, Err(_)) => Outcome::Pass,
+        (Expected::Invalid, Ok(report)) if has_errors(&report) => Outcome::Pass,
         (Expected::Invalid, Ok(_)) => Outcome::Fail {
             reason: "accepts an invalid document".to_owned(),
             detail: String::new(),
@@ -104,6 +106,15 @@ fn run(case: &Case) -> Outcome {
         (Expected::Valid(_), Err(error)) => Outcome::Fail {
             reason: rejection(&error),
             detail: error.to_string(),
+        },
+        (Expected::Valid(_), Ok(report)) if has_errors(&report) => Outcome::Fail {
+            reason: "reports an error on a valid document".to_owned(),
+            detail: report
+                .findings
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
         },
         (Expected::Valid(outputs), Ok(_)) => outputs
             .iter()
@@ -114,6 +125,13 @@ fn run(case: &Case) -> Outcome {
             .find(|outcome| !matches!(outcome, Outcome::Pass))
             .unwrap_or(Outcome::Pass),
     }
+}
+
+fn has_errors(report: &Report) -> bool {
+    report
+        .findings
+        .iter()
+        .any(|finding| finding.severity() == Severity::Error)
 }
 
 /// The unsupported feature a document uses outside the groups that test it, such as

@@ -79,7 +79,10 @@ impl ReportBuilder<'_> {
         content: &mut Content,
     ) -> Result<()> {
         let nested = match reader.element(child) {
-            Some(Element::Exclude) => return self.read_content(reader, hidden).map(drop),
+            Some(Element::Exclude) => {
+                self.check_attributes(reader, child, Element::Exclude)?;
+                return self.read_content(reader, hidden).map(drop);
+            }
             Some(Element::NonFraction) => {
                 let displayed = self.read_non_fraction(reader, child, hidden)?;
                 return content.push_str(reader, &displayed.text);

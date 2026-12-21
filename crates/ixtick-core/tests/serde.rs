@@ -44,6 +44,7 @@ fn report_with(value: Decimal) -> Report {
             }),
         }],
         warnings: vec![],
+        findings: vec![],
     }
 }
 
@@ -62,4 +63,16 @@ fn report_round_trips_through_json() {
     let report = report_with(Decimal::from_str("391035000000").unwrap());
     let json = serde_json::to_string(&report).unwrap();
     assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), report);
+}
+
+#[test]
+fn findings_round_trip_through_json() {
+    let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>"#;
+    let report = ixtick_core::read_inline(html).unwrap();
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json.pointer("/findings/0/rule"),
+        Some(&"HeaderAbsent".into())
+    );
+    assert_eq!(serde_json::from_value::<Report>(json).unwrap(), report);
 }
