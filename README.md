@@ -102,9 +102,11 @@ ixtick validate aapl-20260926.htm
 ```
 
 ```text
+aapl-20260926.htm:8:1122447: warning calc11e:inconsistentCalculationUsingRounding: us-gaap:EffectiveIncomeTaxRateContinuingOperations is 0.17 (decimals 3) but its contributing facts add up to 0.1845 to 0.1895 (...)
+...
 aapl-20260926.htm: warning ConceptsResolvedByConvention: https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd was not supplied: its concepts were identified by the prefix_name convention of their identifiers
 ...
-aapl-20260926.htm: valid, 5 warnings
+aapl-20260926.htm: valid, 13 warnings
 ```
 
 It checks the XBRL 2.1 rules a document can break on its own too, such as a period
@@ -113,7 +115,10 @@ It also loads the filing's taxonomy from the files next to the document, its
 extension schema and linkbases, and reports the ones that are missing or broken.
 ixtick never downloads anything: the standard taxonomies a filing imports (US GAAP,
 DEI) are left out, and the concepts the filing's linkbases take from them are
-identified by their identifiers, with one warning for each. It exits with 1 when the
+identified by their identifiers, with one warning for each. Then it checks the
+filing's calculations with Calculation 1.1 semantics, exact decimals and the rounding
+interval each value's `decimals` give it, and warns about every total that does not
+add up. It exits with 1 when the
 document breaks a rule, not for warnings; `--format json` prints the findings as
 JSON.
 
@@ -121,8 +126,8 @@ JSON.
 
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included, with their footnotes, loads the taxonomy a filing ships with,
-and checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a
-document can break on its own; calculations and labels come next. The Rust API
+checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a document
+can break on its own, and checks its calculations; labels come next. The Rust API
 and the output format may still change.
 
 ## Performance
