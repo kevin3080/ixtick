@@ -141,6 +141,8 @@ impl ReportPackage {
         let archive = ZipArchive::new(Cursor::new(Arc::<[u8]>::from(archive)))
             .map_err(|error| invalid("rpe:invalidArchiveFormat", error.to_string()))?;
         limits.check(Limit::PackageEntries, archive.len())?;
+        package::check_entries_apart(&archive)
+            .map_err(|error| invalid("rpe:invalidArchiveFormat", error))?;
         let names = names(&archive)?;
         check_paths(&names)?;
         let top = top_folder(&names).ok_or_else(|| without_top_folder(&archive, &names, limits))?;
@@ -820,6 +822,25 @@ mod tests {
             code(read("a.zip", &files)),
             Some("rpe:invalidDirectoryStructure")
         );
+    }
+
+    #[test]
+    fn overlapping_entries_are_rejected_before_any_is_decompressed() {
+        let files = [
+            ("a/META-INF/reportPackage.json", INLINE_JSON),
+            ("a/reports/r.xhtml", "<html/>"),
+        ];
+        let bytes = package::surgery::overlapping(
+            &zip(&files),
+            "a/reports/r.xhtml",
+            &["a/reports/s.xhtml"],
+        );
+        let result = ReportPackage::read("file:///p/a.xbri", bytes);
+        assert!(
+            matches!(&result, Err(Error::InvalidPackage { message, .. }) if message.contains("overlap")),
+            "{result:?}"
+        );
+        assert_eq!(code(result), Some("rpe:invalidArchiveFormat"));
     }
 
     #[test]

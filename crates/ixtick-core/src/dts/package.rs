@@ -118,6 +118,8 @@ impl TaxonomyPackage {
         let archive = ZipArchive::new(Cursor::new(Arc::<[u8]>::from(archive)))
             .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
         limits.check(Limit::PackageEntries, archive.len())?;
+        check_entries_apart(&archive)
+            .map_err(|error| invalid("tpe:invalidArchiveFormat", error))?;
         let names = archive
             .file_names()
             .map(|name| name.map(std::borrow::Cow::into_owned))
@@ -261,6 +263,37 @@ pub(super) fn entry(
         .check(Limit::DocumentBytes, bytes.len())
         .map_err(EntryError::Limit)?;
     Ok(bytes)
+}
+
+/// Checks that no two entries of `archive` share bytes. The ZIP format allows several
+/// central directory records to point at one compressed stream, which would then be
+/// decompressed once for each name; the check reads only the local headers.
+pub(super) fn check_entries_apart(
+    archive: &ZipArchive<Cursor<Arc<[u8]>>>,
+) -> std::result::Result<(), String> {
+    let mut archive = archive.clone();
+    let mut spans = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index_raw(index)
+            .map_err(|error| error.to_string())?;
+        let name = String::from_utf8_lossy(file.name_raw()).into_owned();
+        // by_index_raw has read the local header, which gives where the data starts.
+        let end = file
+            .data_start()
+            .and_then(|start| start.checked_add(file.compressed_size()))
+            .ok_or_else(|| format!("{name}: its data ends beyond the archive"))?;
+        spans.push((file.header_start(), end, name));
+    }
+    spans.sort_unstable();
+    for pair in spans.windows(2) {
+        if let [(_, end, first), (start, _, second)] = pair
+            && start < end
+        {
+            return Err(format!("{first} and {second} overlap in the archive"));
+        }
+    }
+    Ok(())
 }
 
 /// The single folder every entry is in.
@@ -525,6 +558,105 @@ fn resolve(base: &str, relative: &str) -> Option<String> {
     Some(format!("{}/", segments.join("/")))
 }
 
+/// Patches the tests of packages apply to archives to make them hostile.
+#[cfg(test)]
+pub(super) mod surgery {
+    const END_OF_DIRECTORY: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+
+    fn u16_at(bytes: &[u8], at: usize) -> usize {
+        let field = bytes.get(at..at + 2).unwrap();
+        usize::from(u16::from_le_bytes(field.try_into().unwrap()))
+    }
+
+    fn u32_at(bytes: &[u8], at: usize) -> usize {
+        let field = bytes.get(at..at + 4).unwrap();
+        usize::try_from(u32::from_le_bytes(field.try_into().unwrap())).unwrap()
+    }
+
+    fn put_u32(bytes: &mut [u8], at: usize, value: usize) {
+        let value = u32::try_from(value).unwrap().to_le_bytes();
+        bytes.get_mut(at..at + 4).unwrap().copy_from_slice(&value);
+    }
+
+    /// The offset of the end of central directory record, of the central directory
+    /// and the offsets of its records with their names.
+    fn directory(archive: &[u8]) -> (usize, Vec<(usize, String)>) {
+        let end = archive
+            .windows(4)
+            .rposition(|window| window == END_OF_DIRECTORY)
+            .unwrap();
+        let mut at = u32_at(archive, end + 16);
+        let mut records = Vec::new();
+        for _ in 0..u16_at(archive, end + 10) {
+            let name_length = u16_at(archive, at + 28);
+            let name = archive.get(at + 46..at + 46 + name_length).unwrap();
+            records.push((at, String::from_utf8(name.to_vec()).unwrap()));
+            at += 46 + name_length + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        }
+        (end, records)
+    }
+
+    fn record_of(archive: &[u8], name: &str) -> usize {
+        let (_, records) = directory(archive);
+        records
+            .into_iter()
+            .find_map(|(at, record)| (record == name).then_some(at))
+            .unwrap()
+    }
+
+    /// `archive` with its central directory naming the data of `shared` again under
+    /// each of `aliases`, which have the length of `shared`'s name: entries that
+    /// overlap.
+    pub(in crate::dts) fn overlapping(archive: &[u8], shared: &str, aliases: &[&str]) -> Vec<u8> {
+        let (end, _) = directory(archive);
+        let at = record_of(archive, shared);
+        let length = 46 + shared.len() + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        let record = archive.get(at..at + length).unwrap();
+        let directory_end = u32_at(archive, end + 16) + u32_at(archive, end + 12);
+        let mut patched = archive.get(..directory_end).unwrap().to_vec();
+        for alias in aliases {
+            assert_eq!(alias.len(), shared.len());
+            let mut copy = record.to_vec();
+            copy.get_mut(46..46 + alias.len())
+                .unwrap()
+                .copy_from_slice(alias.as_bytes());
+            patched.extend(copy);
+        }
+        let mut tail = archive.get(end..).unwrap().to_vec();
+        let count = u16::try_from(u16_at(archive, end + 10) + aliases.len())
+            .unwrap()
+            .to_le_bytes();
+        tail.get_mut(8..10).unwrap().copy_from_slice(&count);
+        tail.get_mut(10..12).unwrap().copy_from_slice(&count);
+        put_u32(
+            &mut tail,
+            12,
+            u32_at(archive, end + 12) + aliases.len() * length,
+        );
+        patched.extend(tail);
+        patched
+    }
+
+    /// `archive` with the compressed size of entry `name` declared as `size` in its
+    /// local header and its central directory record, as a lying writer would.
+    pub(in crate::dts) fn declared_compressed_size(
+        archive: &[u8],
+        name: &str,
+        size: usize,
+    ) -> Vec<u8> {
+        let mut patched = archive.to_vec();
+        let at = record_of(archive, name);
+        put_u32(&mut patched, at + 20, size);
+        put_u32(&mut patched, u32_at(archive, at + 42) + 18, size);
+        patched
+    }
+
+    /// The compressed size the central directory declares for entry `name`.
+    pub(in crate::dts) fn compressed_size(archive: &[u8], name: &str) -> usize {
+        u32_at(archive, record_of(archive, name) + 20)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -781,5 +913,47 @@ mod tests {
                 .unwrap();
         let error = package.document("https://x.example.com/big").unwrap_err();
         assert!(error.to_string().contains("document size"), "{error}");
+    }
+
+    #[test]
+    fn overlapping_entries_are_rejected_before_any_is_decompressed() {
+        let files = [
+            ("t/META-INF/taxonomyPackage.xml", METADATA_XML),
+            ("t/a.xsd", "<schema/>"),
+        ];
+        let bytes = surgery::overlapping(&archive(&files), "t/a.xsd", &["t/b.xsd"]);
+        assert_eq!(
+            code(TaxonomyPackage::read(bytes)),
+            Some("tpe:invalidArchiveFormat")
+        );
+    }
+
+    #[test]
+    fn data_past_a_declared_compressed_size_is_never_read() {
+        let content = "<schema>".repeat(1024) + "</schema>";
+        let files = [
+            ("t/META-INF/taxonomyPackage.xml", METADATA_XML),
+            (
+                "t/META-INF/catalog.xml",
+                &catalog_xml(
+                    r#"<rewriteURI uriStartString="http://example.com/" rewritePrefix="../e/"/>"#,
+                ),
+            ),
+            ("t/e/a.xsd", &content),
+            ("t/e/b.xsd", "<schema/>"),
+        ];
+        let plain = archive(&files);
+        let half = surgery::compressed_size(&plain, "t/e/a.xsd") / 2;
+        let package =
+            TaxonomyPackage::read(surgery::declared_compressed_size(&plain, "t/e/a.xsd", half))
+                .unwrap();
+        assert!(package.document("http://example.com/a.xsd").is_err());
+        assert_eq!(
+            package
+                .document("http://example.com/b.xsd")
+                .unwrap()
+                .as_deref(),
+            Some(&b"<schema/>"[..])
+        );
     }
 }

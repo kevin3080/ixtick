@@ -9,6 +9,7 @@
 )]
 
 use std::{
+    cell::Cell,
     fmt::Write as _,
     fs,
     io::{Cursor, Write as _},
@@ -19,7 +20,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Report, ReportPackage, Result,
+    Error, FactValue, Report, ReportPackage, Result, TaxonomyLoader,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -253,4 +254,139 @@ fn report_package_json_with_many_keys_is_read_in_linear_time() {
         ReportPackage::read("file:///filings/acme.xbri", bytes).map(|_| ())
     });
     assert!(package.is_ok());
+}
+
+const BASE: &str = "file:///filing/r.htm";
+
+const LINKBASE: &str = r#"<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+    xmlns:xml="http://www.w3.org/XML/1998/namespace">"#;
+
+fn schema(linkbases: &[String], elements: &str) -> String {
+    let mut references = String::new();
+    for href in linkbases {
+        write!(
+            references,
+            r#"<link:linkbaseRef xlink:type="simple" xlink:href="{href}"
+                xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>"#
+        )
+        .unwrap();
+    }
+    format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+            xmlns:xbrli="http://www.xbrl.org/2003/instance"
+            xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+            xmlns:link="http://www.xbrl.org/2003/linkbase"
+            xmlns:xlink="http://www.w3.org/1999/xlink" targetNamespace="urn:ex">
+          <xs:annotation><xs:appinfo>{references}</xs:appinfo></xs:annotation>
+          {elements}
+        </xs:schema>"#
+    )
+}
+
+/// A source that hands out the documents of another and counts their bytes.
+struct Counting<'s> {
+    inner: &'s dyn DocumentSource,
+    bytes: Cell<usize>,
+}
+
+impl DocumentSource for Counting<'_> {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        let document = self.inner.document(url)?;
+        let size = document.as_ref().map_or(0, Vec::len);
+        self.bytes.set(self.bytes.get().saturating_add(size));
+        Ok(document)
+    }
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> usize {
+    let value = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    usize::try_from(value).unwrap()
+}
+
+/// `archive` with its central directory naming the data of `shared` again under each
+/// of `aliases`, which have the length of `shared`'s name: entries that overlap.
+fn overlapping(archive: &[u8], shared: &str, aliases: &[String]) -> Vec<u8> {
+    let end = archive
+        .windows(4)
+        .rposition(|window| window == [0x50, 0x4b, 0x05, 0x06])
+        .unwrap();
+    let entries = u16_at(archive, end + 10);
+    let directory_size = u32_at(archive, end + 12);
+    let directory = u32_at(archive, end + 16);
+    let mut at = directory;
+    let record = loop {
+        let length =
+            46 + u16_at(archive, at + 28) + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        let record = &archive[at..at + length];
+        if &record[46..46 + u16_at(archive, at + 28)] == shared.as_bytes() {
+            break record;
+        }
+        at += length;
+    };
+    let mut patched = archive[..directory + directory_size].to_vec();
+    for alias in aliases {
+        assert_eq!(alias.len(), shared.len());
+        let mut copy = record.to_vec();
+        copy[46..46 + alias.len()].copy_from_slice(alias.as_bytes());
+        patched.extend(copy);
+    }
+    let added = aliases.len() * record.len();
+    let mut tail = archive[end..].to_vec();
+    let count = u16::try_from(entries + aliases.len())
+        .unwrap()
+        .to_le_bytes();
+    tail[8..10].copy_from_slice(&count);
+    tail[10..12].copy_from_slice(&count);
+    let size = u32::try_from(directory_size + added).unwrap().to_le_bytes();
+    tail[12..16].copy_from_slice(&size);
+    patched.extend(tail);
+    patched
+}
+
+#[test]
+fn overlapping_entries_are_not_decompressed_again() {
+    const COPIES: usize = 64;
+    let padding = " ".repeat(1024 * 1024);
+    let big = format!("{LINKBASE}{padding}</link:linkbase>");
+    let names: Vec<String> = (0..COPIES)
+        .map(|index| format!("acme/e/e{index:02}.xml"))
+        .collect();
+    let references: Vec<String> = (0..COPIES)
+        .map(|index| format!("e{index:02}.xml"))
+        .collect();
+    let entry = schema(&references, "");
+    let plain = archive(&[
+        (
+            "acme/META-INF/reportPackage.json",
+            format!("{INLINE_PACKAGE}}}").as_bytes(),
+        ),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+        ("acme/e/ex.xsd", entry.as_bytes()),
+        ("acme/e/e00.xml", big.as_bytes()),
+    ]);
+    let bytes = overlapping(&plain, "acme/e/e00.xml", names.get(1..).unwrap());
+    let Ok(package) = ReportPackage::read("file:///filings/acme.xbri", bytes) else {
+        return;
+    };
+    let limit = big.len().saturating_mul(2);
+    let read = within(LARGE, move || {
+        let source = Counting {
+            inner: &package,
+            bytes: Cell::new(0),
+        };
+        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
+        let loaded = TaxonomyLoader::new(&source).load(&[schema], BASE);
+        (loaded.map(|_| ()), source.bytes.get())
+    });
+    let (loaded, bytes) = read;
+    assert!(
+        matches!(loaded, Err(Error::LimitExceeded { .. })) || bytes <= limit,
+        "decompressed {bytes} bytes from one entry of {} bytes",
+        big.len()
+    );
 }

@@ -75,6 +75,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Zip bombs | Each entry is decompressed with a bound of `max_document_bytes` plus one byte, whatever size it declares. |
 | `../` entries, absolute paths, symlinks | Entries are looked up by name inside the archive; nothing is ever written to disk. Catalog rewrites leading out of the package are rejected. |
 | Many entries | `Limits::max_package_entries`. |
+| Overlapping entries (several names for one compressed stream) | Rejected with `tpe:invalidArchiveFormat` or `rpe:invalidArchiveFormat` before any entry is decompressed, from the offsets of the local headers. |
 | Corrupt central directory | The zip crate returns an error. |
 
 ### Report packages (`reportPackage.json`, `.xbri`, `.xbr`, `.zip`)
