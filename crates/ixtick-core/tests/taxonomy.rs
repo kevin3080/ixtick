@@ -23,6 +23,11 @@ use ixtick_core::{
 use serde_json::{Value, json};
 use url::Url;
 
+/// The reader of SEC filings, which use the `ixt-sec` transformations.
+fn sec_reader() -> ixtick_core::Reader {
+    ixtick_core::Profile::named("sec").unwrap().reader()
+}
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -169,7 +174,7 @@ fn filings() -> Vec<(String, Report, Taxonomy)> {
         .map(|filing| {
             let directory = filing["directory"].as_str().unwrap();
             let path = primary_document(directory);
-            let report = ixtick_core::read_inline(&fs::read(&path).unwrap()).unwrap();
+            let report = sec_reader().read(&fs::read(&path).unwrap()).unwrap();
             let url = Url::from_file_path(&path).unwrap();
             let taxonomy = ixtick_core::load_taxonomy(&report, url.as_str(), &Folder).unwrap();
             (directory.to_owned(), report, taxonomy)

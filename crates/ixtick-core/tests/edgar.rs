@@ -22,6 +22,11 @@ use serde_json::{Map, Value, json};
 static EMPTY_ELEMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<([A-Za-z][\w:.-]*)([^<>]*?)/>").unwrap());
 
+/// The reader of SEC filings, which use the `ixt-sec` transformations.
+fn sec_reader() -> ixtick_core::Reader {
+    ixtick_core::Profile::named("sec").unwrap().reader()
+}
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -287,7 +292,8 @@ fn reports_match_the_arelle_and_sec_references() {
         let arelle = load(&fixtures().join(format!("expected/arelle/{name}.json")));
         let sec = load(&fixtures().join(format!("expected/sec/{name}.json")));
         let document = filing.path().join(arelle["document"].as_str().unwrap());
-        let report = ixtick_core::read_inline(&fs::read(document).unwrap())
+        let report = sec_reader()
+            .read(&fs::read(document).unwrap())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
             report.findings.is_empty(),

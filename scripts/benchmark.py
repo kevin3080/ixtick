@@ -123,7 +123,9 @@ def compare(first: list[str], second: list[str], runs: int) -> tuple[Measurement
 
 def fact_count(document: Path) -> int:
     output = subprocess.run(
-        [str(IXTICK), "extract", str(document)], capture_output=True, check=True
+        [str(IXTICK), "extract", str(document), "--regulator", "sec"],
+        capture_output=True,
+        check=True,
     ).stdout
     return len(json.loads(output)["facts"])
 
@@ -140,7 +142,7 @@ def benchmark(filing: dict, edgar: Path, runs: int) -> Result:
     worker = [sys.executable, "-I", str(Path(__file__).resolve()), "--arelle-worker"]
     print(f"{filing['ticker']}: measuring", file=sys.stderr)
     ixtick, arelle = compare(
-        [str(IXTICK), "extract", str(document), "--format", "json"],
+        [str(IXTICK), "extract", str(document), "--regulator", "sec", "--format", "json"],
         [*worker, str(document)],
         runs,
     )

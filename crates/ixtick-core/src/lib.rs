@@ -4,10 +4,13 @@
 //! decimals. The model is independent of the input format and of the regulator that
 //! received the report; see the architecture decision records in `docs/adr`.
 //!
+//! Reports are read as generic XBRL unless a [`Profile`] chooses one of the regulators
+//! the build includes, whose extensions, such as their transformations, then apply.
+//!
 //! # Features
 //!
-//! - `sec` (default): the U.S. Securities and Exchange Commission regulator, with its
-//!   `ixt-sec` transformations.
+//! - `sec` (default): includes the U.S. Securities and Exchange Commission regulator,
+//!   with its `ixt-sec` transformations, as the `sec` profile.
 //! - `serde`: derives `Serialize` and `Deserialize` for the model. Numeric values are
 //!   serialized as decimal strings so they stay exact.
 #![cfg_attr(
@@ -31,6 +34,7 @@ pub mod error;
 pub mod inline;
 pub mod limits;
 pub mod model;
+mod profile;
 pub mod query;
 pub mod regulator;
 mod resources;
@@ -48,33 +52,12 @@ pub use model::{
     Label, Labeler, Period, PeriodDate, PeriodType, QName, Relationship, Report, RoleType, Rule,
     Severity, Taxonomy, Unit, Warning,
 };
+pub use profile::{Profile, UnknownRegulator};
 pub use validate::{CalculationMode, Validator};
 
-use transform::TransformRegistry;
-
-/// Every transformation available: the XBRL International registries and those of
-/// each regulator enabled by a Cargo feature.
-///
-/// ```
-/// use ixtick_core::QName;
-///
-/// let ixt = "http://www.xbrl.org/inlineXBRL/transformation/2020-02-12";
-/// assert!(ixtick_core::transforms().contains(&QName::new(ixt, "num-dot-decimal")));
-/// ```
-#[must_use]
-pub fn transforms() -> TransformRegistry {
-    #[cfg_attr(
-        not(feature = "sec"),
-        expect(unused_mut, reason = "only regulators add to the registry")
-    )]
-    let mut registry = TransformRegistry::xbrl_international();
-    #[cfg(feature = "sec")]
-    regulator::Regulator::register_transforms(&regulator::sec::Sec, &mut registry);
-    registry
-}
-
-/// Reads an Inline XBRL document with every available transformation and the default
-/// [`Limits`]. Use [`Reader`] to read many documents or to change the limits.
+/// Reads an Inline XBRL document as generic XBRL, with the default [`Limits`]. Use
+/// [`Profile::reader`] to read it with a regulator's extensions, many documents, or
+/// other limits.
 ///
 /// ```
 /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
@@ -95,7 +78,7 @@ pub fn transforms() -> TransformRegistry {
 ///
 /// See [`Reader::read`].
 pub fn read_inline(input: &[u8]) -> Result<Report> {
-    Reader::new(transforms()).read(input)
+    Profile::generic().reader().read(input)
 }
 
 /// Loads the taxonomy of `report` from `source` with the default [`Limits`]: the
@@ -183,15 +166,6 @@ pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn transforms_include_every_enabled_registry() {
-        let registry = transforms();
-        let ixt = QName::new(transform::ixt::TR4, "num-dot-decimal");
-        assert!(registry.contains(&ixt));
-        #[cfg(feature = "sec")]
-        assert!(registry.contains(&QName::new(regulator::sec::IXT_SEC, "numwordsen")));
-    }
 
     #[test]
     fn read_inline_reads_a_document() {

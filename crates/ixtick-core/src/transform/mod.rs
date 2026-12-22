@@ -46,6 +46,8 @@ where
 #[derive(Default)]
 pub struct TransformRegistry {
     transforms: HashMap<QName, Box<dyn Transform>>,
+    /// The regulator each namespace left out of the registry belongs to.
+    excluded: HashMap<String, String>,
 }
 
 impl TransformRegistry {
@@ -77,6 +79,23 @@ impl TransformRegistry {
         self
     }
 
+    /// Records that the transformations of `namespace` belong to `regulator`, which
+    /// this registry leaves out, so that applying one of them names it.
+    ///
+    /// ```
+    /// use ixtick_core::{QName, transform::{TransformError, TransformRegistry}};
+    ///
+    /// let mut registry = TransformRegistry::new();
+    /// registry.exclude("urn:example", "example");
+    /// let name = QName::new("urn:example", "upper");
+    /// assert!(matches!(registry.apply(&name, "a"), Err(TransformError::NotChosen { .. })));
+    /// ```
+    pub fn exclude(&mut self, namespace: &str, regulator: &str) -> &mut Self {
+        self.excluded
+            .insert(namespace.to_owned(), regulator.to_owned());
+        self
+    }
+
     /// Whether a transformation is registered under `name`.
     #[must_use]
     pub fn contains(&self, name: &QName) -> bool {
@@ -99,13 +118,21 @@ impl TransformRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`TransformError::Unknown`] when no transformation is registered under
-    /// `name`, and [`TransformError::InvalidInput`] when `input` does not match it.
+    /// Returns [`TransformError::NotChosen`] when `name` belongs to a regulator the
+    /// registry leaves out, [`TransformError::Unknown`] when no transformation is
+    /// registered under it otherwise, and [`TransformError::InvalidInput`] when
+    /// `input` does not match it.
     pub fn apply(&self, name: &QName, input: &str) -> Result<String, TransformError> {
-        let transform = self
-            .transforms
-            .get(name)
-            .ok_or_else(|| TransformError::Unknown { name: name.clone() })?;
+        let transform =
+            self.transforms
+                .get(name)
+                .ok_or_else(|| match self.excluded.get(name.namespace()) {
+                    Some(regulator) => TransformError::NotChosen {
+                        name: name.clone(),
+                        regulator: regulator.clone(),
+                    },
+                    None => TransformError::Unknown { name: name.clone() },
+                })?;
         transform
             .transform(&lexical::collapse(input))
             .ok_or_else(|| TransformError::InvalidInput {
@@ -119,6 +146,7 @@ impl fmt::Debug for TransformRegistry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TransformRegistry")
             .field("transforms", &self.transforms.len())
+            .field("excluded", &self.excluded)
             .finish()
     }
 }
@@ -138,6 +166,19 @@ mod tests {
             error.to_string(),
             "transformation ixt:num-dot-decimal is not registered"
         );
+    }
+
+    #[test]
+    fn transformations_of_excluded_regulators_name_them() {
+        let mut registry = TransformRegistry::new();
+        registry.exclude("urn:example", "example");
+        let name = QName::new("urn:example", "upper").with_prefix("ex");
+        assert_eq!(
+            registry.apply(&name, "a").unwrap_err().to_string(),
+            "the `example` regulator, which was not chosen, defines transformation ex:upper"
+        );
+        registry.register(name.clone(), |input: &str| Some(input.to_uppercase()));
+        assert_eq!(registry.apply(&name, "a").as_deref(), Ok("A"));
     }
 
     #[test]
@@ -171,7 +212,7 @@ mod tests {
         assert_eq!(registry.apply(&name, "").as_deref(), Ok("second"));
         assert_eq!(
             format!("{registry:?}"),
-            "TransformRegistry { transforms: 1 }"
+            "TransformRegistry { transforms: 1, excluded: {} }"
         );
     }
 }

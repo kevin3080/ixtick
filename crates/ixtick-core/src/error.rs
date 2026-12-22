@@ -258,6 +258,14 @@ pub enum TransformError {
         /// The requested transformation.
         name: QName,
     },
+    /// The transformation belongs to a regulator that was not chosen.
+    #[error("the `{regulator}` regulator, which was not chosen, defines transformation {name}")]
+    NotChosen {
+        /// The requested transformation.
+        name: QName,
+        /// The identifier of the regulator it belongs to, such as `sec`.
+        regulator: String,
+    },
     /// The input does not match the transformation.
     #[error("`{input}` is not valid input for transformation {name}")]
     InvalidInput {
