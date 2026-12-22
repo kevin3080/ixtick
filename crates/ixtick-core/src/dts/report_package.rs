@@ -309,8 +309,6 @@ fn names(archive: &ZipArchive<Cursor<Arc<[u8]>>>) -> Result<Vec<String>> {
 /// other than `.` and `..`, each named once, and no file named as a folder.
 fn check_paths(names: &[String]) -> Result<()> {
     let broken = |message: String| invalid("rpe:invalidDirectoryStructure", message);
-    let mut files = HashSet::new();
-    let mut folders = HashSet::new();
     for name in names {
         if name.starts_with('/') || name.contains('\\') {
             return Err(broken(format!(
@@ -318,35 +316,36 @@ fn check_paths(names: &[String]) -> Result<()> {
             )));
         }
         let path = name.strip_suffix('/').unwrap_or(name);
-        let components: Vec<&str> = path.split('/').collect();
-        if components
-            .iter()
-            .any(|component| matches!(*component, "" | "." | ".."))
+        if path
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
         {
             return Err(broken(format!("{name} has an empty, . or .. component")));
         }
-        if !files.insert(name.as_str()) {
-            return Err(broken(format!("{name} is in the archive twice")));
-        }
-        let mut folder = String::new();
-        for component in components.iter().take(components.len().saturating_sub(1)) {
-            if !folder.is_empty() {
-                folder.push('/');
-            }
-            folder.push_str(component);
-            folders.insert(folder.clone());
-        }
-        if name.ends_with('/') {
-            folders.insert(path.to_owned());
+    }
+    // Sorted names, rather than a set of every folder prefix, keep memory linear in
+    // the names however deep they are.
+    let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    if let Some(pair) = sorted.windows(2).find(|pair| pair.first() == pair.get(1)) {
+        let name = pair.first().copied().unwrap_or_default();
+        return Err(broken(format!("{name} is in the archive twice")));
+    }
+    for file in sorted.iter().filter(|name| !name.ends_with('/')) {
+        if is_folder(&sorted, file) {
+            return Err(broken(format!("{file} is both a file and a folder")));
         }
     }
-    match names
-        .iter()
-        .find(|name| !name.ends_with('/') && folders.contains(name.as_str()))
-    {
-        Some(name) => Err(broken(format!("{name} is both a file and a folder"))),
-        None => Ok(()),
-    }
+    Ok(())
+}
+
+/// Whether some name of `sorted` is below `path`, which makes `path` a folder.
+fn is_folder(sorted: &[&str], path: &str) -> bool {
+    let below = format!("{path}/");
+    let first = sorted.partition_point(|name| *name < below.as_str());
+    sorted
+        .get(first)
+        .is_some_and(|name| name.starts_with(below.as_str()))
 }
 
 /// The single top-level folder every entry is in, which is not `META-INF`.
@@ -808,6 +807,19 @@ mod tests {
             ReportPackage::read("relative.zip", zip(&[report])),
             Err(Error::InvalidUrl { .. })
         ));
+    }
+
+    #[test]
+    fn a_file_named_as_a_folder_is_found_past_names_sorted_between() {
+        let files = [
+            ("a/reports/r", ""),
+            ("a/reports/r-b.xhtml", ""),
+            ("a/reports/r/c.xhtml", ""),
+        ];
+        assert_eq!(
+            code(read("a.zip", &files)),
+            Some("rpe:invalidDirectoryStructure")
+        );
     }
 
     #[test]

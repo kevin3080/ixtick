@@ -8,6 +8,7 @@
 )]
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
@@ -99,4 +100,64 @@ fn references_out_of_the_folder_are_not_read() {
         );
         assert!(!findings.contains("root:"), "{name}: {findings}");
     }
+}
+
+/// Runs `ixtick` with `args` under a 2 GB address space limit, so that an attack that
+/// exhausts memory fails alone instead of taking the machine down.
+#[cfg(unix)]
+fn contained(args: &[&str]) -> Output {
+    let mut shell = vec![
+        "-c",
+        r#"ulimit -v 2000000; exec "$0" "$@""#,
+        env!("CARGO_BIN_EXE_ixtick"),
+    ];
+    shell.extend_from_slice(args);
+    let mut child = Command::new("sh")
+        .args(&shell)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > LIMIT {
+            child.kill().unwrap();
+            panic!("ixtick {args:?} took longer than {LIMIT:?}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn deep_entry_names_of_a_report_package_do_not_exhaust_memory() {
+    use std::io::Write as _;
+
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let mut add = |name: &str, content: &[u8]| {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(content).unwrap();
+    };
+    add(
+        "acme/META-INF/reportPackage.json",
+        br#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}}"#,
+    );
+    add(
+        "acme/reports/acme.xhtml",
+        &fs::read(corpus("output/line-breaks.htm")).unwrap(),
+    );
+    for index in 0..4 {
+        add(&format!("acme/d{index}/{}x", "a/".repeat(32_000)), b"");
+    }
+    let archive = writer.finish().unwrap().into_inner();
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-deep-names.xbri");
+    fs::write(&path, archive).unwrap();
+    let output = contained(&["extract", path.to_str().unwrap()]);
+    assert!(
+        output.status.code().is_some(),
+        "killed by a signal: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
