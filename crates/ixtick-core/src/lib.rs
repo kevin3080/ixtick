@@ -38,7 +38,7 @@ pub mod transform;
 mod validate;
 mod xml;
 
-pub use dts::{DocumentSource, TaxonomyLoader};
+pub use dts::{DocumentSource, TaxonomyLoader, TaxonomyPackage};
 pub use error::{Error, Result};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};

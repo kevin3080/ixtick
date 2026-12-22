@@ -1,0 +1,737 @@
+//! Taxonomy packages: ZIP archives holding the documents of a taxonomy, with a
+//! catalog that maps the URLs a filing refers to onto files inside the archive
+//! (Taxonomy Packages 1.0).
+
+use std::{
+    io::{Cursor, Read},
+    sync::Arc,
+};
+
+use quick_xml::events::Event;
+use zip::ZipArchive;
+
+use super::{DocumentSource, SourceError};
+use crate::{
+    error::{Error, Result},
+    limits::{Limit, Limits},
+    xml::{
+        XmlReader,
+        names::{self, catalog, tp},
+    },
+};
+
+const METADATA: &str = "META-INF/taxonomyPackage.xml";
+const CATALOG: &str = "META-INF/catalog.xml";
+
+/// A taxonomy package, read from the bytes of its ZIP archive. It supplies the
+/// documents its catalog maps a URL to, and only those; each one is decompressed
+/// when the loader asks for it.
+///
+/// Besides the packages of the specification, it reads archives without metadata
+/// whose folders mirror the URLs of their documents, such as the yearly archive of
+/// the SEC taxonomies: `2025/xbrl.sec.gov/dei/2025/dei-2025.xsd` is the document at
+/// `https://xbrl.sec.gov/dei/2025/dei-2025.xsd`, and at its `http:` URL.
+///
+/// ```
+/// use ixtick_core::dts::{DocumentSource, Layout, TaxonomyPackage};
+///
+/// # fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+/// #     use std::io::Write;
+/// #     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+/// #     for (name, content) in files {
+/// #         writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+/// #         writer.write_all(content.as_bytes()).unwrap();
+/// #     }
+/// #     writer.finish().unwrap().into_inner()
+/// # }
+/// let archive = zip(&[("2025/xbrl.sec.gov/dei/2025/dei-2025.xsd", "<schema/>")]);
+/// let package = TaxonomyPackage::read(archive)?;
+/// assert_eq!(package.layout(), Layout::Mirror);
+/// let url = "https://xbrl.sec.gov/dei/2025/dei-2025.xsd";
+/// assert_eq!(package.document(url).unwrap().as_deref(), Some(&b"<schema/>"[..]));
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct TaxonomyPackage {
+    archive: ZipArchive<Cursor<Arc<[u8]>>>,
+    limits: Limits,
+    layout: Layout,
+    metadata: Metadata,
+    /// URL prefixes and the folder of the archive each maps to, longest prefix first.
+    rewrites: Vec<(String, String)>,
+}
+
+/// How a [`TaxonomyPackage`] maps URLs onto its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Layout {
+    /// A package of the specification: its catalog maps URLs.
+    Standard,
+    /// An archive without metadata whose folders are the hosts and paths of URLs.
+    Mirror,
+}
+
+/// What a package says about itself in `META-INF/taxonomyPackage.xml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Metadata {
+    /// The URI that identifies the package.
+    pub identifier: String,
+    /// The name of the package, in the first language it gives.
+    pub name: String,
+    /// The version of the package.
+    pub version: Option<String>,
+    /// The entry points: the sets of documents a taxonomy can be loaded from.
+    pub entry_points: Vec<EntryPoint>,
+}
+
+/// An entry point of a taxonomy package.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EntryPoint {
+    /// Its name, in the first language it gives.
+    pub name: Option<String>,
+    /// The URLs of its documents.
+    pub documents: Vec<String>,
+}
+
+impl TaxonomyPackage {
+    /// Reads a package with the default [`Limits`].
+    ///
+    /// # Errors
+    ///
+    /// See [`TaxonomyPackage::read_with_limits`].
+    pub fn read(archive: Vec<u8>) -> Result<Self> {
+        Self::read_with_limits(archive, Limits::default())
+    }
+
+    /// Reads a package from the bytes of its ZIP archive. Each document it supplies
+    /// later is bound by [`Limits::max_document_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidPackage`] when the archive is not a ZIP archive, has
+    /// more than one top-level folder, or has invalid metadata or catalog, and
+    /// [`Error::LimitExceeded`] when it has too many entries or its metadata is too
+    /// large.
+    pub fn read_with_limits(archive: Vec<u8>, limits: Limits) -> Result<Self> {
+        let archive = ZipArchive::new(Cursor::new(Arc::<[u8]>::from(archive)))
+            .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
+        limits.check(Limit::PackageEntries, archive.len())?;
+        let mut package = Self {
+            archive,
+            limits,
+            layout: Layout::Standard,
+            metadata: Metadata::default(),
+            rewrites: Vec::new(),
+        };
+        let names = package
+            .archive
+            .file_names()
+            .map(|name| name.map(std::borrow::Cow::into_owned))
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
+        let top = top_folder(&names)?;
+        let metadata = format!("{top}/{METADATA}");
+        if package.archive.index_for_name(&metadata).is_some() {
+            package.metadata = read_metadata(&package.file(&metadata)?, limits)?;
+            let catalog = format!("{top}/{CATALOG}");
+            if package.archive.index_for_name(&catalog).is_some() {
+                package.rewrites = read_catalog(&package.file(&catalog)?, &top, limits)?;
+            }
+        } else if names
+            .iter()
+            .any(|name| name.starts_with(&format!("{top}/META-INF/")))
+        {
+            return Err(invalid(
+                "tpe:metadataFileNotFound",
+                format!("it has no {metadata}"),
+            ));
+        } else {
+            package.layout = Layout::Mirror;
+            package.rewrites = mirror(&names, &top)?;
+        }
+        package
+            .rewrites
+            .sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        Ok(package)
+    }
+
+    /// How the package maps URLs onto its files.
+    #[must_use]
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// What the package says about itself; empty for a [`Layout::Mirror`] archive.
+    #[must_use]
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+
+    /// The decompressed bytes of the entry `name`.
+    fn file(&self, name: &str) -> Result<Vec<u8>> {
+        let error = |error: String| invalid("tpe:invalidArchiveFormat", format!("{name}: {error}"));
+        let mut archive = self.archive.clone();
+        let file = archive
+            .by_name(name)
+            .map_err(|failure| error(failure.to_string()))?;
+        let max = self.limits.max(Limit::DocumentBytes);
+        let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
+        self.limits.check(Limit::DocumentBytes, declared)?;
+        let mut bytes = Vec::new();
+        // The declared size can lie: reading one byte past the limit tells.
+        let bound = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+        file.take(bound)
+            .read_to_end(&mut bytes)
+            .map_err(|failure| error(failure.to_string()))?;
+        self.limits.check(Limit::DocumentBytes, bytes.len())?;
+        Ok(bytes)
+    }
+
+    /// The entry a URL maps to, by the longest prefix that matches it.
+    fn entry_of(&self, url: &str) -> Option<String> {
+        let (prefix, folder) = self
+            .rewrites
+            .iter()
+            .find(|(prefix, _)| url.starts_with(prefix.as_str()))?;
+        let rest = url.get(prefix.len()..)?;
+        let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+        Some(format!("{folder}{}", percent_decode(rest)?))
+    }
+}
+
+impl DocumentSource for TaxonomyPackage {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        let Some(entry) = self.entry_of(url) else {
+            return Ok(None);
+        };
+        if self.archive.index_for_name(&entry).is_none() {
+            return Ok(None);
+        }
+        self.file(&entry)
+            .map(Some)
+            .map_err(|error| SourceError::new(error.to_string()))
+    }
+}
+
+/// The single folder every entry is in.
+fn top_folder(names: &[String]) -> Result<String> {
+    let mut top: Option<&str> = None;
+    for name in names {
+        let (folder, _) = name.split_once('/').unwrap_or(("", name));
+        match top {
+            None => top = Some(folder),
+            Some(top) if top == folder => {}
+            Some(_) => {
+                return Err(invalid(
+                    "tpe:invalidDirectoryStructure",
+                    "its entries are not all in one top-level folder".to_owned(),
+                ));
+            }
+        }
+    }
+    top.filter(|top| !top.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            invalid(
+                "tpe:invalidDirectoryStructure",
+                "it has no top-level folder".to_owned(),
+            )
+        })
+}
+
+/// The rewrites of an archive whose folders below `top` are host names.
+fn mirror(names: &[String], top: &str) -> Result<Vec<(String, String)>> {
+    let mut hosts: Vec<&str> = names
+        .iter()
+        .filter_map(|name| name.strip_prefix(top)?.strip_prefix('/')?.split_once('/'))
+        .map(|(host, _)| host)
+        .collect();
+    hosts.sort_unstable();
+    hosts.dedup();
+    if hosts.is_empty() || !hosts.iter().all(|host| is_host(host)) {
+        return Err(invalid(
+            "tpe:metadataDirectoryNotFound",
+            format!("it has no {top}/META-INF folder, and its folders are not host names"),
+        ));
+    }
+    Ok(hosts
+        .iter()
+        .flat_map(|host| {
+            ["https", "http"]
+                .map(|scheme| (format!("{scheme}://{host}/"), format!("{top}/{host}/")))
+        })
+        .collect())
+}
+
+fn invalid(code: &'static str, message: String) -> Error {
+    Error::InvalidPackage { code, message }
+}
+
+fn is_host(name: &str) -> bool {
+    name.contains('.')
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+}
+
+/// Decodes the `%XX` escapes of a URL path, as archive entries are named without
+/// them.
+fn percent_decode(path: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%' {
+            let hex = tail.get(..2)?;
+            let value = std::str::from_utf8(hex).ok()?;
+            bytes.push(u8::from_str_radix(value, 16).ok()?);
+            rest = tail.get(2..)?;
+        } else {
+            bytes.push(byte);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn metadata_error(message: impl Into<String>) -> Error {
+    invalid("tpe:invalidMetaDataFile", message.into())
+}
+
+fn read_metadata(bytes: &[u8], limits: Limits) -> Result<Metadata> {
+    let mut reader =
+        XmlReader::new(bytes, limits).map_err(|error| metadata_error(error.to_string()))?;
+    let parsed = read_package(&mut reader).map_err(|error| match error {
+        Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
+        error => metadata_error(error.to_string()),
+    })?;
+    if parsed.identifier.is_empty() {
+        return Err(metadata_error("it has no tp:identifier"));
+    }
+    if parsed.name.is_empty() {
+        return Err(metadata_error("it has no tp:name"));
+    }
+    Ok(parsed)
+}
+
+fn read_package(reader: &mut XmlReader<'_>) -> Result<Metadata> {
+    loop {
+        match reader.next()? {
+            Event::Start(start) => {
+                if reader.element::<tp::Element>(&start) != Some(tp::Element::TaxonomyPackage) {
+                    return Err(metadata_error("its root is not tp:taxonomyPackage"));
+                }
+                break;
+            }
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
+    let mut metadata = Metadata::default();
+    let depth = reader.depth();
+    loop {
+        match reader.next()? {
+            Event::Start(child) => match reader.element::<tp::Element>(&child) {
+                Some(tp::Element::Identifier) => metadata.identifier = text(reader)?,
+                Some(tp::Element::Name) if metadata.name.is_empty() => {
+                    metadata.name = text(reader)?;
+                }
+                Some(tp::Element::Version) => metadata.version = Some(text(reader)?),
+                Some(tp::Element::EntryPoints) => {
+                    metadata.entry_points = read_entry_points(reader)?;
+                }
+                _ => reader.skip()?,
+            },
+            Event::End(_) if reader.depth() < depth => return Ok(metadata),
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
+}
+
+fn text(reader: &mut XmlReader<'_>) -> Result<String> {
+    Ok(reader.read_text()?.trim().to_owned())
+}
+
+fn read_entry_points(reader: &mut XmlReader<'_>) -> Result<Vec<EntryPoint>> {
+    let mut entry_points = Vec::new();
+    let depth = reader.depth();
+    loop {
+        match reader.next()? {
+            Event::Start(child) => {
+                if reader.element::<tp::Element>(&child) == Some(tp::Element::EntryPoint) {
+                    entry_points.push(read_entry_point(reader)?);
+                } else {
+                    reader.skip()?;
+                }
+            }
+            Event::End(_) if reader.depth() < depth => return Ok(entry_points),
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
+}
+
+fn read_entry_point(reader: &mut XmlReader<'_>) -> Result<EntryPoint> {
+    let mut entry_point = EntryPoint::default();
+    let depth = reader.depth();
+    loop {
+        match reader.next()? {
+            Event::Start(child) => match reader.element::<tp::Element>(&child) {
+                Some(tp::Element::Name) if entry_point.name.is_none() => {
+                    entry_point.name = Some(text(reader)?);
+                }
+                Some(tp::Element::EntryPointDocument) => {
+                    let href =
+                        reader.required_attribute(&child, "tp:entryPointDocument", names::HREF)?;
+                    entry_point.documents.push(href.trim().to_owned());
+                    reader.skip()?;
+                }
+                _ => reader.skip()?,
+            },
+            Event::End(_) if reader.depth() < depth => return Ok(entry_point),
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
+}
+
+fn catalog_error(message: impl Into<String>) -> Error {
+    invalid("tpe:invalidCatalogFile", message.into())
+}
+
+/// The rewrites of `META-INF/catalog.xml`, with each prefix resolved against the
+/// folder of the catalog inside `top`.
+fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<Vec<(String, String)>> {
+    let mut reader =
+        XmlReader::new(bytes, limits).map_err(|error| catalog_error(error.to_string()))?;
+    let rewrites = read_rewrites(&mut reader).map_err(|error| match error {
+        Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
+        error => catalog_error(error.to_string()),
+    })?;
+    let mut resolved: Vec<(String, String)> = Vec::new();
+    for (start, prefix) in rewrites {
+        if resolved.iter().any(|(other, _)| *other == start) {
+            return Err(invalid(
+                "tpe:multipleRewriteURIsForStartString",
+                format!("`{start}` is rewritten more than once"),
+            ));
+        }
+        let folder = resolve(&format!("{top}/META-INF/"), &prefix)
+            .filter(|folder| folder.starts_with(&format!("{top}/")))
+            .ok_or_else(|| catalog_error(format!("`{prefix}` leads out of the package")))?;
+        resolved.push((start, folder));
+    }
+    Ok(resolved)
+}
+
+fn read_rewrites(reader: &mut XmlReader<'_>) -> Result<Vec<(String, String)>> {
+    let mut rewrites = Vec::new();
+    loop {
+        match reader.next()? {
+            Event::Start(start) => {
+                let element = reader.element::<catalog::Element>(&start);
+                let start_string = match element {
+                    Some(catalog::Element::RewriteUri) => names::URI_START_STRING,
+                    Some(catalog::Element::RewriteSystem) => names::SYSTEM_ID_START_STRING,
+                    Some(catalog::Element::Catalog) => continue,
+                    _ if reader.depth() == 1 => {
+                        return Err(catalog_error("its root is not a catalog"));
+                    }
+                    _ => {
+                        reader.skip()?;
+                        continue;
+                    }
+                };
+                let from = reader.required_attribute(&start, "rewrite", start_string)?;
+                let to = reader.required_attribute(&start, "rewrite", names::REWRITE_PREFIX)?;
+                rewrites.push((from.trim().to_owned(), to.trim().to_owned()));
+                reader.skip()?;
+            }
+            Event::Eof => return Ok(rewrites),
+            _ => {}
+        }
+    }
+}
+
+/// `relative` resolved against the folder `base`, both inside the archive; `None`
+/// when it is absolute or climbs above the root.
+fn resolve(base: &str, relative: &str) -> Option<String> {
+    if relative.contains(':') || relative.starts_with('/') {
+        return None;
+    }
+    let mut segments: Vec<&str> = base
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    for segment in relative.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            segment => segments.push(segment),
+        }
+    }
+    Some(format!("{}/", segments.join("/")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    use super::*;
+
+    fn archive(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in files {
+            writer
+                .start_file(*name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const METADATA_XML: &str = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package" xml:lang="en">
+      <tp:identifier>http://example.com/taxonomy</tp:identifier>
+      <tp:name>Example</tp:name><tp:name xml:lang="es">Ejemplo</tp:name>
+      <tp:version>2025</tp:version>
+      <tp:entryPoints><tp:entryPoint><tp:name>All</tp:name>
+        <tp:entryPointDocument href="https://example.com/t/2025/all.xsd"/>
+      </tp:entryPoint></tp:entryPoints>
+    </tp:taxonomyPackage>"#;
+
+    fn catalog_xml(rewrites: &str) -> String {
+        format!(
+            r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">{rewrites}</catalog>"#
+        )
+    }
+
+    fn code(result: Result<TaxonomyPackage>) -> Option<&'static str> {
+        match result.err()? {
+            Error::InvalidPackage { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_catalog_maps_urls_onto_files() {
+        let catalog = catalog_xml(
+            r#"<rewriteURI uriStartString="https://example.com/t/2025/" rewritePrefix="../t/"/>
+               <rewriteSystem systemIdStartString="https://example.com/t/2025/elts/" rewritePrefix="../elts/"/>"#,
+        );
+        let package = TaxonomyPackage::read(archive(&[
+            ("p/META-INF/taxonomyPackage.xml", METADATA_XML),
+            ("p/META-INF/catalog.xml", &catalog),
+            ("p/t/all.xsd", "all"),
+            ("p/t/a b.xsd", "spaced"),
+            ("p/elts/e.xsd", "element"),
+        ]))
+        .unwrap();
+        assert_eq!(package.layout(), Layout::Standard);
+        let metadata = package.metadata();
+        assert_eq!(metadata.identifier, "http://example.com/taxonomy");
+        assert_eq!(metadata.name, "Example");
+        assert_eq!(metadata.version.as_deref(), Some("2025"));
+        assert_eq!(
+            metadata.entry_points,
+            [EntryPoint {
+                name: Some("All".to_owned()),
+                documents: vec!["https://example.com/t/2025/all.xsd".to_owned()],
+            }]
+        );
+        let document = |url: &str| {
+            package
+                .document(url)
+                .unwrap()
+                .map(|bytes| String::from_utf8(bytes).unwrap())
+        };
+        assert_eq!(
+            document("https://example.com/t/2025/all.xsd").as_deref(),
+            Some("all")
+        );
+        assert_eq!(
+            document("https://example.com/t/2025/a%20b.xsd").as_deref(),
+            Some("spaced")
+        );
+        assert_eq!(
+            document("https://example.com/t/2025/elts/e.xsd").as_deref(),
+            Some("element")
+        );
+        assert_eq!(document("https://example.com/t/2025/none.xsd"), None);
+        assert_eq!(document("http://example.com/t/2025/all.xsd"), None);
+        assert_eq!(document("https://example.com/t/2025/%zz"), None);
+    }
+
+    #[test]
+    fn a_package_without_a_catalog_supplies_nothing() {
+        let package =
+            TaxonomyPackage::read(archive(&[("p/META-INF/taxonomyPackage.xml", METADATA_XML)]))
+                .unwrap();
+        assert_eq!(
+            package
+                .document("https://example.com/t/2025/all.xsd")
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn mirror_archives_map_hosts_over_both_schemes() {
+        let package = TaxonomyPackage::read(archive(&[
+            ("2025/xbrl.sec.gov/dei/2025/dei-2025.xsd", "dei"),
+            ("2025/xbrl.sec.gov/", ""),
+        ]))
+        .unwrap();
+        assert_eq!(package.layout(), Layout::Mirror);
+        assert_eq!(package.metadata(), &Metadata::default());
+        for scheme in ["https", "http"] {
+            let url = format!("{scheme}://xbrl.sec.gov/dei/2025/dei-2025.xsd");
+            assert_eq!(package.document(&url).unwrap(), Some(b"dei".to_vec()));
+        }
+        assert_eq!(
+            package
+                .document("https://example.com/dei-2025.xsd")
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn broken_packages_are_rejected_with_the_codes_of_the_specification() {
+        assert_eq!(
+            code(TaxonomyPackage::read(b"not a zip".to_vec())),
+            Some("tpe:invalidArchiveFormat")
+        );
+        assert_eq!(
+            code(TaxonomyPackage::read(archive(&[
+                ("a/x.xsd", ""),
+                ("b/y.xsd", "")
+            ]))),
+            Some("tpe:invalidDirectoryStructure")
+        );
+        assert_eq!(
+            code(TaxonomyPackage::read(archive(&[("x.xsd", "")]))),
+            Some("tpe:invalidDirectoryStructure")
+        );
+        assert_eq!(
+            code(TaxonomyPackage::read(archive(&[("p/files/x.xsd", "")]))),
+            Some("tpe:metadataDirectoryNotFound")
+        );
+        assert_eq!(
+            code(TaxonomyPackage::read(archive(&[(
+                "p/META-INF/catalog.xml",
+                ""
+            )]))),
+            Some("tpe:metadataFileNotFound")
+        );
+        let package = |metadata: &str, catalog: &str| {
+            TaxonomyPackage::read(archive(&[
+                ("p/META-INF/taxonomyPackage.xml", metadata),
+                ("p/META-INF/catalog.xml", catalog),
+            ]))
+        };
+        let catalog = catalog_xml("");
+        assert_eq!(
+            code(package("<other/>", &catalog)),
+            Some("tpe:invalidMetaDataFile")
+        );
+        assert_eq!(
+            code(package("<tp:taxonomyPackage", &catalog)),
+            Some("tpe:invalidMetaDataFile")
+        );
+        let unnamed = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package"><tp:identifier>i</tp:identifier></tp:taxonomyPackage>"#;
+        assert_eq!(
+            code(package(unnamed, &catalog)),
+            Some("tpe:invalidMetaDataFile")
+        );
+        let anonymous = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package"><tp:name>n</tp:name></tp:taxonomyPackage>"#;
+        assert_eq!(
+            code(package(anonymous, &catalog)),
+            Some("tpe:invalidMetaDataFile")
+        );
+        assert_eq!(
+            code(package(METADATA_XML, "<other/>")),
+            Some("tpe:invalidCatalogFile")
+        );
+        let outside =
+            catalog_xml(r#"<rewriteURI uriStartString="https://e/" rewritePrefix="../../"/>"#);
+        assert_eq!(
+            code(package(METADATA_XML, &outside)),
+            Some("tpe:invalidCatalogFile")
+        );
+        let absolute = catalog_xml(
+            r#"<rewriteURI uriStartString="https://e/" rewritePrefix="file:///etc/"/>"#,
+        );
+        assert_eq!(
+            code(package(METADATA_XML, &absolute)),
+            Some("tpe:invalidCatalogFile")
+        );
+        let twice = catalog_xml(
+            r#"<rewriteURI uriStartString="https://e/" rewritePrefix="../a/"/><rewriteURI uriStartString="https://e/" rewritePrefix="../b/"/>"#,
+        );
+        assert_eq!(
+            code(package(METADATA_XML, &twice)),
+            Some("tpe:multipleRewriteURIsForStartString")
+        );
+    }
+
+    #[test]
+    fn a_folder_and_packages_supply_one_taxonomy() {
+        let filing = std::collections::HashMap::from([(
+            "file:///f/ex.xsd".to_owned(),
+            br#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:ex">
+              <xs:import namespace="urn:std" schemaLocation="https://std.example.com/2025/std.xsd"/>
+            </xs:schema>"#
+                .to_vec(),
+        )]);
+        let package = TaxonomyPackage::read(archive(&[(
+            "2025/std.example.com/2025/std.xsd",
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:std">
+              <xs:element name="B" id="std_B"/></xs:schema>"#,
+        )]))
+        .unwrap();
+        let sources: [&dyn DocumentSource; 2] = [&filing, &package];
+        let taxonomy = crate::dts::TaxonomyLoader::new(&sources)
+            .load(&["ex.xsd".to_owned()], "file:///f/r.htm")
+            .unwrap();
+        assert_eq!(
+            taxonomy.documents,
+            ["file:///f/ex.xsd", "https://std.example.com/2025/std.xsd"]
+        );
+        assert!(
+            taxonomy
+                .concept(&crate::QName::new("urn:std", "B"))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn limits_bound_entries_and_documents() {
+        let limits = Limits {
+            max_package_entries: 1,
+            ..Limits::default()
+        };
+        let two = archive(&[("p/x.example.com/a", ""), ("p/x.example.com/b", "")]);
+        assert!(matches!(
+            TaxonomyPackage::read_with_limits(two, limits),
+            Err(Error::LimitExceeded {
+                limit: Limit::PackageEntries,
+                ..
+            })
+        ));
+        let limits = Limits {
+            max_document_bytes: 4,
+            ..Limits::default()
+        };
+        let package =
+            TaxonomyPackage::read_with_limits(archive(&[("p/x.example.com/big", "12345")]), limits)
+                .unwrap();
+        let error = package.document("https://x.example.com/big").unwrap_err();
+        assert!(error.to_string().contains("document size"), "{error}");
+    }
+}

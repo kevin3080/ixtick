@@ -92,7 +92,8 @@ taxonomy files next to the document (see `ixtick validate` below); the table get
 or any role URI, and concepts without a label in it get their standard label.
 `--language` chooses the language, such as `en-US`. Concepts of the standard
 taxonomies the filing does not ship, such as the cybersecurity (`cyd`) ones, have no
-label, and one warning says how many. In the library,
+label unless their taxonomy package is supplied (see `--taxonomy-package` below), and
+one warning says how many. In the library,
 `Taxonomy::labeler(language)` looks labels up.
 
 A document can address some facts to other target documents with the `target`
@@ -124,7 +125,17 @@ It also loads the filing's taxonomy from the files next to the document, its
 extension schema and linkbases, and reports the ones that are missing or broken.
 ixtick never downloads anything: the standard taxonomies a filing imports (US GAAP,
 DEI) are left out, and the concepts the filing's linkbases take from them are
-identified by their identifiers, with one warning for each. Then it checks the
+identified by their identifiers, with one warning for each. Supply them as taxonomy
+packages instead, with `--taxonomy-package` once for each archive, such as the US
+GAAP and SRT packages FASB publishes and the yearly archive of the SEC taxonomies
+(`https://xbrl.sec.gov/2025.zip`); `extract --labels` takes them too:
+
+```sh
+ixtick validate rivn-20251231.htm --taxonomy-package us-gaap-2025.zip \
+  --taxonomy-package srt-2025.zip --taxonomy-package 2025.zip
+```
+
+Then it checks the
 filing's calculations with Calculation 1.1 semantics, exact decimals and the rounding
 interval each value's `decimals` give it, and warns about every total that does not
 add up; `--calc xbrl21` checks them as XBRL 2.1 does instead. It exits with 1 when the
@@ -136,8 +147,9 @@ JSON.
 Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included, with their footnotes, loads the taxonomy a filing ships with,
 checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a document
-can break on its own, and checks its calculations, and reads the labels of its concepts. The Rust API
-and the output format may still change.
+can break on its own, checks its calculations, and reads the labels of its concepts,
+from the filing and from the taxonomy packages it is given. The Rust API and the
+output format may still change.
 
 ## Performance
 

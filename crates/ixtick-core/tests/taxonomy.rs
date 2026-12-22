@@ -10,6 +10,7 @@
 )]
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -17,7 +18,7 @@ use std::{
 use ixtick_core::{
     Balance, CalculationMode, Concept, ConceptArc, Finding, Label, PeriodType, QName, Report, Rule,
     Taxonomy, Validator,
-    dts::{DocumentSource, SourceError},
+    dts::{DocumentSource, SourceError, TaxonomyPackage},
 };
 use serde_json::{Value, json};
 use url::Url;
@@ -167,15 +168,71 @@ fn filings() -> Vec<(String, Report, Taxonomy)> {
         .iter()
         .map(|filing| {
             let directory = filing["directory"].as_str().unwrap();
-            let path = edgar
-                .join(directory)
-                .join(filing["primary_document"].as_str().unwrap())
-                .canonicalize()
-                .unwrap();
+            let path = primary_document(directory);
             let report = ixtick_core::read_inline(&fs::read(&path).unwrap()).unwrap();
             let url = Url::from_file_path(&path).unwrap();
             let taxonomy = ixtick_core::load_taxonomy(&report, url.as_str(), &Folder).unwrap();
             (directory.to_owned(), report, taxonomy)
+        })
+        .collect()
+}
+
+/// The path of the primary document of the filing in `directory`.
+fn primary_document(directory: &str) -> PathBuf {
+    let edgar = fixtures().join("edgar");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(edgar.join("manifest.json")).unwrap()).unwrap();
+    let filing = manifest
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|filing| filing["directory"] == directory)
+        .unwrap();
+    edgar
+        .join(directory)
+        .join(filing["primary_document"].as_str().unwrap())
+        .canonicalize()
+        .unwrap()
+}
+
+/// The filings whose packages are in `fixtures/packages`, with their taxonomy loaded
+/// from their folder and those packages.
+fn packaged_filings() -> Vec<(String, Report, Taxonomy)> {
+    let folder = fixtures().join("packages");
+    let Ok(manifest) = fs::read_to_string(folder.join("manifest.json")) else {
+        eprintln!("skipped: no packages in {}", folder.display());
+        return Vec::new();
+    };
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    filings()
+        .into_iter()
+        .map(|(directory, report, _)| {
+            let packages: Vec<TaxonomyPackage> = manifest
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|package| {
+                    package["filings"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(directory))
+                })
+                .map(|package| {
+                    let path = folder.join(package["file"].as_str().unwrap());
+                    TaxonomyPackage::read(fs::read(path).unwrap()).unwrap()
+                })
+                .collect();
+            let mut sources: Vec<&dyn DocumentSource> = vec![&Folder];
+            sources.extend(
+                packages
+                    .iter()
+                    .map(|package| package as &dyn DocumentSource),
+            );
+            let path = primary_document(&directory);
+            let url = Url::from_file_path(&path).unwrap();
+            let taxonomy =
+                ixtick_core::load_taxonomy(&report, url.as_str(), sources.as_slice()).unwrap();
+            (directory, report, taxonomy)
         })
         .collect()
 }
@@ -215,42 +272,85 @@ fn edgar_taxonomies_match_the_arelle_references() {
 #[test]
 fn edgar_labels_match_the_arelle_references() {
     for (directory, _, taxonomy) in filings() {
-        let labeler = taxonomy.labeler(Some("en-US"));
-        let mut found = 0;
-        let mut differences = Vec::new();
-        for row in reference("arelle-labels", &directory).as_array().unwrap() {
-            let (namespace, local) = row[0]
-                .as_str()
-                .unwrap()
-                .strip_prefix('{')
-                .unwrap()
-                .split_once('}')
-                .unwrap();
-            let name = QName::new(namespace, local);
-            let standard = row[1].as_str();
-            let terse = row[2].as_str().or(standard);
-            let Some(ours) = labeler.text(&name, None) else {
-                // The standard labels of the taxonomies Arelle loads are not in the folder.
-                let local = taxonomy.labels_of(&name);
-                assert!(
-                    local
-                        .into_iter()
-                        .all(|label| label.role != Label::STANDARD_ROLE),
-                    "{directory} {name}"
-                );
-                continue;
-            };
-            found += 1;
-            let ours_terse = labeler.text(&name, Some(Label::TERSE_ROLE));
-            if (Some(ours), ours_terse) != (standard, terse) {
-                differences.push(format!(
-                    "{name}: {ours:?} {ours_terse:?} != {standard:?} {terse:?}"
-                ));
-            }
-        }
-        assert_eq!(differences, Vec::<String>::new(), "{directory}");
+        let found = compare_labels(&directory, &taxonomy, false);
         eprintln!("{directory}: the labels of {found} concepts match Arelle");
     }
+}
+
+#[test]
+fn edgar_packages_resolve_every_name_and_label() {
+    for (directory, report, taxonomy) in packaged_filings() {
+        let convention: Vec<String> = taxonomy.findings.iter().map(ToString::to_string).collect();
+        assert_eq!(convention, Vec::<String>::new(), "{directory}");
+        // XBRL International publishes no package of its own schemas.
+        let missing: Vec<&String> = taxonomy
+            .missing
+            .iter()
+            .filter(|url| !url.contains("://www.xbrl.org/"))
+            .collect();
+        assert_eq!(missing, Vec::<&String>::new(), "{directory}");
+        let known: HashSet<&QName> = taxonomy
+            .concepts
+            .iter()
+            .map(|concept| &concept.name)
+            .collect();
+        let unknown: Vec<String> = report
+            .facts
+            .iter()
+            .map(|fact| &fact.concept)
+            .filter(|concept| !known.contains(concept))
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(unknown, Vec::<String>::new(), "{directory}");
+        let found = compare_labels(&directory, &taxonomy, true);
+        eprintln!(
+            "{directory}: {} concepts in {} documents; the labels of {found} names match Arelle",
+            taxonomy.concepts.len(),
+            taxonomy.documents.len()
+        );
+    }
+}
+
+/// Compares the labels of every name the facts use with Arelle's, and returns how
+/// many match. Unless `complete`, a name may lack a label when the filing's own
+/// linkbases give it no standard one.
+fn compare_labels(directory: &str, taxonomy: &Taxonomy, complete: bool) -> usize {
+    let labeler = taxonomy.labeler(Some("en-US"));
+    let mut found = 0;
+    let mut differences = Vec::new();
+    for row in reference("arelle-labels", directory).as_array().unwrap() {
+        let (namespace, local) = row[0]
+            .as_str()
+            .unwrap()
+            .strip_prefix('{')
+            .unwrap()
+            .split_once('}')
+            .unwrap();
+        let name = QName::new(namespace, local);
+        let standard = row[1].as_str();
+        let terse = row[2].as_str().or(standard);
+        let Some(ours) = labeler.text(&name, None) else {
+            // The standard labels of the taxonomies Arelle loads are not in the folder.
+            let local = taxonomy.labels_of(&name);
+            assert!(
+                !complete
+                    && local
+                        .into_iter()
+                        .all(|label| label.role != Label::STANDARD_ROLE),
+                "{directory} {name}"
+            );
+            continue;
+        };
+        found += 1;
+        let ours_terse = labeler.text(&name, Some(Label::TERSE_ROLE));
+        if (Some(ours), ours_terse) != (standard, terse) {
+            differences.push(format!(
+                "{name}: {ours:?} {ours_terse:?} != {standard:?} {terse:?}"
+            ));
+        }
+    }
+    assert_eq!(differences, Vec::<String>::new(), "{directory}");
+    found
 }
 
 /// A calculation finding as `code concept context unit`: the fact a finding points

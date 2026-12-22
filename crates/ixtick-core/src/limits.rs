@@ -45,6 +45,9 @@ pub struct Limits {
     /// Maximum number of relationships and labels read from the linkbases of a
     /// taxonomy.
     pub max_relationships: usize,
+    /// Maximum number of files and folders in a taxonomy package. The US GAAP
+    /// package holds about 600.
+    pub max_package_entries: usize,
 }
 
 impl Default for Limits {
@@ -61,6 +64,7 @@ impl Default for Limits {
             max_taxonomy_documents: 4_096,
             max_concepts: 1_000_000,
             max_relationships: 4_000_000,
+            max_package_entries: 100_000,
         }
     }
 }
@@ -87,6 +91,7 @@ impl Limits {
             Limit::TaxonomyDocuments => self.max_taxonomy_documents,
             Limit::Concepts => self.max_concepts,
             Limit::Relationships => self.max_relationships,
+            Limit::PackageEntries => self.max_package_entries,
         }
     }
 
@@ -130,6 +135,8 @@ pub enum Limit {
     Concepts,
     /// Number of relationships and labels in a taxonomy.
     Relationships,
+    /// Number of entries in a taxonomy package.
+    PackageEntries,
 }
 
 impl fmt::Display for Limit {
@@ -146,6 +153,7 @@ impl fmt::Display for Limit {
             Self::TaxonomyDocuments => "taxonomy documents",
             Self::Concepts => "concepts",
             Self::Relationships => "relationships",
+            Self::PackageEntries => "taxonomy package entries",
         })
     }
 }

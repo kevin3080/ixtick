@@ -735,3 +735,91 @@ fn labels_come_from_the_taxonomy_in_the_folder_of_the_document() {
     assert!(output["facts"][1].get("label").is_none());
     assert_eq!(output["warnings"], json!([]));
 }
+
+/// A ZIP archive holding `files`.
+fn zip_archive(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in files {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn taxonomy_packages_supply_the_documents_a_filing_imports() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("r.htm");
+    fs::write(&path, DOCUMENT).unwrap();
+    let us_gaap = "https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd";
+    let import = format!(
+        r#"<xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="{us_gaap}"/><xs:annotation>"#
+    );
+    let appinfo = r#"<link:linkbase><link:labelLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">
+      <link:loc xlink:type="locator" xlink:href="us-gaap-2026.xsd#us-gaap_Assets" xlink:label="a"/>
+      <link:label xlink:type="resource" xlink:label="l" xml:lang="en-US">Assets, from the package</link:label>
+      <link:labelArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/concept-label" xlink:from="a" xlink:to="l"/>
+    </link:labelLink></link:linkbase>"#;
+    fs::write(
+        folder.join("t.xsd"),
+        schema("").replacen("<xs:annotation>", &import, 1),
+    )
+    .unwrap();
+    let elements = ["Assets", "Liabilities", "StatementBusinessSegmentsAxis"]
+        .map(|name| format!(r#"<xs:element name="{name}" id="us-gaap_{name}"/>"#))
+        .concat();
+    let package = zip_archive(&[
+        (
+            "us-gaap-2026/META-INF/taxonomyPackage.xml",
+            r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package"><tp:identifier>http://xbrl.fasb.org/us-gaap/2026</tp:identifier><tp:name>US GAAP</tp:name></tp:taxonomyPackage>"#,
+        ),
+        (
+            "us-gaap-2026/META-INF/catalog.xml",
+            r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><rewriteURI uriStartString="https://xbrl.fasb.org/us-gaap/2026/" rewritePrefix="../"/></catalog>"#,
+        ),
+        (
+            "us-gaap-2026/elts/us-gaap-2026.xsd",
+            &format!(
+                r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink" targetNamespace="http://fasb.org/us-gaap/2026">
+    <xs:annotation><xs:appinfo>{appinfo}</xs:appinfo></xs:annotation>{elements}</xs:schema>"#
+            ),
+        ),
+    ]);
+    let package_path = folder.join("us-gaap-2026.zip");
+    fs::write(&package_path, package).unwrap();
+    let package_path = package_path.to_str().unwrap();
+    let output = output_json(&extract(&path, &["--labels"]));
+    assert!(output["facts"][1].get("label").is_none());
+    let output = output_json(&extract(
+        &path,
+        &["--labels", "--taxonomy-package", package_path],
+    ));
+    assert_eq!(output["facts"][1]["label"], "Assets, from the package");
+
+    let broken = folder.join("broken.zip");
+    fs::write(&broken, "not a zip").unwrap();
+    let output = ixtick(&[
+        "validate",
+        path.to_str().unwrap(),
+        "--taxonomy-package",
+        broken.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("broken.zip") && error.contains("tpe:invalidArchiveFormat"),
+        "{error}"
+    );
+    let output = ixtick(&[
+        "extract",
+        path.to_str().unwrap(),
+        "--taxonomy-package",
+        package_path,
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
