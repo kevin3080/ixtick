@@ -40,6 +40,10 @@ pub struct Limits {
     /// Maximum number of documents in a taxonomy (schemas and linkbases). The
     /// standard US GAAP taxonomy with its linkbases holds a few hundred.
     pub max_taxonomy_documents: usize,
+    /// Maximum number of bytes of all the documents read to load one taxonomy, as
+    /// its source hands them out (decompressed, for a package). The whole US GAAP
+    /// package holds about 110 MB.
+    pub max_taxonomy_bytes: usize,
     /// Maximum number of concepts declared by the schemas of a taxonomy.
     pub max_concepts: usize,
     /// Maximum number of relationships and labels read from the linkbases of a
@@ -62,6 +66,7 @@ impl Default for Limits {
             max_text_bytes: 64 * 1024 * 1024,
             max_namespace_bindings: 512,
             max_taxonomy_documents: 4_096,
+            max_taxonomy_bytes: 1024 * 1024 * 1024,
             max_concepts: 1_000_000,
             max_relationships: 4_000_000,
             max_package_entries: 100_000,
@@ -89,6 +94,7 @@ impl Limits {
             Limit::TextBytes => self.max_text_bytes,
             Limit::NamespaceBindings => self.max_namespace_bindings,
             Limit::TaxonomyDocuments => self.max_taxonomy_documents,
+            Limit::TaxonomyBytes => self.max_taxonomy_bytes,
             Limit::Concepts => self.max_concepts,
             Limit::Relationships => self.max_relationships,
             Limit::PackageEntries => self.max_package_entries,
@@ -131,6 +137,8 @@ pub enum Limit {
     NamespaceBindings,
     /// Number of documents in a taxonomy.
     TaxonomyDocuments,
+    /// Bytes of all the documents read to load a taxonomy.
+    TaxonomyBytes,
     /// Number of concepts in a taxonomy.
     Concepts,
     /// Number of relationships and labels in a taxonomy.
@@ -151,6 +159,7 @@ impl fmt::Display for Limit {
             Self::TextBytes => "text length",
             Self::NamespaceBindings => "namespace declarations",
             Self::TaxonomyDocuments => "taxonomy documents",
+            Self::TaxonomyBytes => "taxonomy size",
             Self::Concepts => "concepts",
             Self::Relationships => "relationships",
             Self::PackageEntries => "taxonomy package entries",
@@ -162,7 +171,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 11] = [
+    const ALL: [Limit; 13] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -174,6 +183,8 @@ mod tests {
         Limit::TaxonomyDocuments,
         Limit::Concepts,
         Limit::Relationships,
+        Limit::TaxonomyBytes,
+        Limit::PackageEntries,
     ];
 
     #[test]

@@ -67,12 +67,13 @@ taxonomy documents. The CLI is the only component that reads files.
 | Circular imports and linkbase references | Discovery keeps the set of URLs seen and reads each once. |
 | Cycles in dimensional and calculation arcs | Traversals are iterative with visited sets. |
 | Many documents, concepts, relationships | `Limits::max_taxonomy_documents`, `max_concepts`, `max_relationships`. |
+| Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source; URLs that differ only in their query name one document, read once. |
 
 ### Taxonomy and report packages (ZIP)
 
 | Threat | Control today |
 |---|---|
-| Zip bombs | Each entry is decompressed with a bound of `max_document_bytes` plus one byte, whatever size it declares. |
+| Zip bombs | Each entry is decompressed with a bound of `max_document_bytes` plus one byte, whatever size it declares; all those read for one taxonomy, with a bound of `max_taxonomy_bytes`. |
 | `../` entries, absolute paths, symlinks | Entries are looked up by name inside the archive; nothing is ever written to disk. Catalog rewrites leading out of the package are rejected. |
 | Many entries | `Limits::max_package_entries`. |
 | Overlapping entries (several names for one compressed stream) | Rejected with `tpe:invalidArchiveFormat` or `rpe:invalidArchiveFormat` before any entry is decompressed, from the offsets of the local headers. |

@@ -20,7 +20,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Report, ReportPackage, Result, TaxonomyLoader,
+    Error, FactValue, Report, ReportPackage, Result, TaxonomyLoader, TaxonomyPackage,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -235,6 +235,10 @@ fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+const METADATA: &[u8] = br#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package">
+    <tp:identifier>urn:hostile</tp:identifier><tp:name>Hostile</tp:name>
+  </tp:taxonomyPackage>"#;
+
 const INLINE_PACKAGE: &str =
     r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}"#;
 
@@ -448,4 +452,61 @@ fn report_package_json_at_the_depth_limit_needs_little_stack() {
         "{}",
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+/// Loads `schema` from `source`, returning the result and the bytes it handed out.
+fn load_counting(source: &(dyn DocumentSource + Send + Sync), schema: &str) -> (Result<()>, usize) {
+    let source = Counting {
+        inner: source,
+        bytes: Cell::new(0),
+    };
+    let loaded = TaxonomyLoader::new(&source).load(&[schema.to_owned()], BASE);
+    (loaded.map(|_| ()), source.bytes.get())
+}
+
+#[test]
+fn a_packaged_document_is_read_once_whatever_its_query() {
+    const REFERENCES: usize = 64;
+    let padding = " ".repeat(1024 * 1024);
+    let big = format!("{LINKBASE}{padding}</link:linkbase>");
+    let references: Vec<String> = (0..REFERENCES)
+        .map(|index| format!("big.xml?{index}"))
+        .collect();
+    let entry = schema(&references, "");
+    let distinct = entry.len().saturating_add(big.len());
+    let report_package = ReportPackage::read(
+        "file:///filings/acme.xbri",
+        archive(&[
+            (
+                "acme/META-INF/reportPackage.json",
+                format!("{INLINE_PACKAGE}}}").as_bytes(),
+            ),
+            ("acme/reports/acme.xhtml", b"<html/>"),
+            ("acme/e/ex.xsd", entry.as_bytes()),
+            ("acme/e/big.xml", big.as_bytes()),
+        ]),
+    )
+    .unwrap();
+    let catalog = br#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+        <rewriteURI uriStartString="http://example.com/" rewritePrefix="../e/"/>
+      </catalog>"#;
+    let taxonomy_package = TaxonomyPackage::read(archive(&[
+        ("t/META-INF/taxonomyPackage.xml", METADATA),
+        ("t/META-INF/catalog.xml", catalog),
+        ("t/e/ex.xsd", entry.as_bytes()),
+        ("t/e/big.xml", big.as_bytes()),
+    ]))
+    .unwrap();
+    let (from_report_package, from_taxonomy_package) = within(LARGE, move || {
+        (
+            load_counting(&report_package, "file:///filings/acme.xbri/acme/e/ex.xsd"),
+            load_counting(&taxonomy_package, "http://example.com/ex.xsd"),
+        )
+    });
+    for (loaded, bytes) in [from_report_package, from_taxonomy_package] {
+        assert!(
+            matches!(loaded, Err(Error::LimitExceeded { .. })) || bytes <= distinct,
+            "read {bytes} bytes from {distinct} bytes of distinct documents"
+        );
+    }
 }

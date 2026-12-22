@@ -186,7 +186,11 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
 
     fn read(&self, url: &Url, discovery: &mut Discovery) -> Result<()> {
         let bytes = match self.source.document(url.as_str()) {
-            Ok(Some(bytes)) => bytes,
+            Ok(Some(bytes)) => {
+                discovery.bytes = discovery.bytes.saturating_add(bytes.len());
+                self.limits.check(Limit::TaxonomyBytes, discovery.bytes)?;
+                bytes
+            }
             Ok(None) => {
                 discovery.taxonomy.missing.push(url.as_str().to_owned());
                 return Ok(());
@@ -256,6 +260,8 @@ struct Discovery {
     namespaces: HashMap<String, String>,
     linkbases: Vec<Linkbase>,
     relationships: usize,
+    /// The bytes of all the documents the source has handed out.
+    bytes: usize,
     /// Where the `typedDomainRef` of each typed dimension points, by its index in
     /// the concepts of the taxonomy.
     typed_domains: Vec<(usize, Target)>,
@@ -840,16 +846,17 @@ mod tests {
         let main = schema(&format!(
             r#"<xs:include schemaLocation="part.xsd"/>{}"#,
             appinfo(&format!(
-                "{}{}",
+                "{}{}{}",
                 linkbase_ref("ex_cal.xml"),
-                linkbase_ref("ex_cal.xml")
+                linkbase_ref("ex_cal.xml"),
+                linkbase_ref("ex_cal.xml?v=2")
             ))
         ));
         let part = schema(CONCEPTS);
         let cal = calculation(
             r#"<link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="assets" xlink:to="cash"/>"#,
         )
-        .replace("ex.xsd#", "part.xsd#");
+        .replace("ex.xsd#", "part.xsd?v=2#");
         let taxonomy = load(&[("ex.xsd", &main), ("part.xsd", &part), ("ex_cal.xml", &cal)]);
         assert_eq!(
             taxonomy.documents,
@@ -1060,6 +1067,23 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            limited(Limits {
+                max_taxonomy_bytes: main.len(),
+                ..Limits::default()
+            }),
+            Err(Error::LimitExceeded {
+                limit: Limit::TaxonomyBytes,
+                ..
+            })
+        ));
+        assert!(
+            limited(Limits {
+                max_taxonomy_bytes: main.len() + cal.len(),
+                ..Limits::default()
+            })
+            .is_ok()
+        );
         assert!(matches!(
             limited(Limits {
                 max_document_bytes: 10,
