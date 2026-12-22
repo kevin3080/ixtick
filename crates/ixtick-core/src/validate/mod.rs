@@ -4,6 +4,7 @@
 mod arcs;
 mod calculations;
 mod concepts;
+mod dimensions;
 mod duplicates;
 mod equality;
 mod interval;
@@ -54,6 +55,7 @@ impl Validator {
     pub fn validate(&self, report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
         let derivations = taxonomy.derivations();
         let mut findings = concepts::check(report, taxonomy, &derivations);
+        findings.extend(dimensions::check(report, taxonomy, &taxonomy.hypercubes()));
         findings.extend(arcs::check(taxonomy, &derivations, self.calculations));
         findings.extend(calculations::check(report, taxonomy, self.calculations));
         findings
