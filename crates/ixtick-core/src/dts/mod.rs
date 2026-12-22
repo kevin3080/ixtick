@@ -12,6 +12,7 @@ mod json;
 mod linkbase;
 mod package;
 mod report_package;
+mod rewrites;
 mod schema;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};

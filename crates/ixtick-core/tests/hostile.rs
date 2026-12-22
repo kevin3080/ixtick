@@ -562,3 +562,42 @@ fn the_large_catalog_of_a_report_package_is_read_in_linear_time() {
     });
     assert_eq!(loaded.unwrap().missing.len(), DOCUMENTS);
 }
+
+#[test]
+fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
+    const LENGTHS: usize = 4_000;
+    let long = format!("http://e.com/{}", "a".repeat(LENGTHS));
+    let mut catalog =
+        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
+    for length in 1..=LENGTHS {
+        let start = long.get(..13 + length).unwrap();
+        write!(
+            catalog,
+            r#"<rewriteURI uriStartString="{start}" rewritePrefix="../a/"/>"#
+        )
+        .unwrap();
+    }
+    catalog.push_str("</catalog>");
+    // As long as the longest start string, and begun by none but the shortest.
+    let unmatched = format!("http://e.com/a{}", "b".repeat(LENGTHS));
+    let references: Vec<String> = (0..LENGTHS)
+        .map(|index| format!("{unmatched}/{index}.xml"))
+        .collect();
+    let entry = schema(&references, "");
+    let bytes = archive(&[
+        (
+            "acme/META-INF/reportPackage.json",
+            format!("{INLINE_PACKAGE}}}").as_bytes(),
+        ),
+        ("acme/META-INF/taxonomyPackage.xml", METADATA),
+        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+        ("acme/e/ex.xsd", entry.as_bytes()),
+    ]);
+    let loaded = within(LARGE, move || {
+        let package = ReportPackage::read("file:///filings/acme.xbri", bytes)?;
+        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
+        TaxonomyLoader::new(&package).load(&[schema], BASE)
+    });
+    assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
+}

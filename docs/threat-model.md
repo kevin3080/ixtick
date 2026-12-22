@@ -67,7 +67,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Circular imports and linkbase references | Discovery keeps the set of URLs seen and reads each once. |
 | Cycles in dimensional and calculation arcs | Traversals are iterative with visited sets. |
 | Many documents, concepts, relationships | `Limits::max_taxonomy_documents`, `max_concepts`, `max_relationships`. |
-| Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source; URLs that differ only in their query name one document, read once. |
+| Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source and however many URLs name one document. Dropping the query from URLs saves reading some of them again, but is not the control: other spellings of one file, such as percent-encoded characters, remain distinct URLs. |
 
 ### Taxonomy and report packages (ZIP)
 
@@ -76,8 +76,8 @@ taxonomy documents. The CLI is the only component that reads files.
 | Zip bombs | Each entry is decompressed with a bound of `max_document_bytes` plus one byte, whatever size it declares; all those read for one taxonomy, with a bound of `max_taxonomy_bytes`. |
 | `../` entries, absolute paths, symlinks | Entries are looked up by name inside the archive; nothing is ever written to disk. Catalog rewrites leading out of the package are rejected. |
 | Many entries | `Limits::max_package_entries`. |
-| Large catalogs | Rewrites are kept in a map: reading the catalog is linear in its rewrites, and finding the folder of a URL tries only the distinct lengths of their start strings. |
-| Overlapping entries (several names for one compressed stream) | Rejected with `tpe:invalidArchiveFormat` or `rpe:invalidArchiveFormat` before any entry is decompressed, from the offsets of the local headers. |
+| Large catalogs | Duplicate start strings are found with a set, in time linear in the catalog. The start strings are kept in a compressed trie whose edges are ranges of them: building it is linear in their bytes, finding the folder of a URL is linear in the URL, and its nodes live in one vector, so no traversal recurses however deep it is. |
+| Overlapping entries (several names for one compressed stream) | Rejected with `tpe:invalidArchiveFormat` or `rpe:invalidArchiveFormat` before any entry is decompressed. Each entry spans from its local header to the end of its data at the compressed size of its central directory record, the size the zip crate bounds the reading with. |
 | Corrupt central directory | The zip crate returns an error. |
 
 ### Report packages (`reportPackage.json`, `.xbri`, `.xbr`, `.zip`)

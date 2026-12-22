@@ -11,7 +11,7 @@ use std::{
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
-use super::{DocumentSource, SourceError};
+use super::{DocumentSource, SourceError, rewrites::Rewrites};
 use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
@@ -59,33 +59,6 @@ pub struct TaxonomyPackage {
     layout: Layout,
     metadata: Metadata,
     rewrites: Rewrites,
-}
-
-/// URL prefixes and the folder of the archive each maps to.
-#[derive(Debug, Clone, Default)]
-struct Rewrites {
-    folders: HashMap<String, String>,
-    /// The distinct lengths of the prefixes, longest first: a lookup tries only
-    /// these, so its cost does not grow with the number of rewrites.
-    lengths: Vec<usize>,
-}
-
-impl Rewrites {
-    fn new(folders: HashMap<String, String>) -> Self {
-        let mut lengths: Vec<usize> = folders.keys().map(String::len).collect();
-        lengths.sort_unstable_by(|a, b| b.cmp(a));
-        lengths.dedup();
-        Self { folders, lengths }
-    }
-
-    /// The longest prefix of `url` that is rewritten, and its folder.
-    fn longest_prefix<'u>(&self, url: &'u str) -> Option<(&'u str, &str)> {
-        self.lengths.iter().find_map(|length| {
-            let prefix = url.get(..*length)?;
-            let folder = self.folders.get(prefix)?;
-            Some((prefix, folder.as_str()))
-        })
-    }
 }
 
 /// How a [`TaxonomyPackage`] maps URLs onto its files.
@@ -287,7 +260,9 @@ pub(super) fn entry(
 
 /// Checks that no two entries of `archive` share bytes. The ZIP format allows several
 /// central directory records to point at one compressed stream, which would then be
-/// decompressed once for each name; the check reads only the local headers.
+/// decompressed once for each name. Each entry spans from its local header to the end
+/// of its data, at the compressed size of its central directory record: the size the
+/// zip crate bounds the reading of the entry with.
 pub(super) fn check_entries_apart(
     archive: &ZipArchive<Cursor<Arc<[u8]>>>,
 ) -> std::result::Result<(), String> {
@@ -298,7 +273,8 @@ pub(super) fn check_entries_apart(
             .by_index_raw(index)
             .map_err(|error| error.to_string())?;
         let name = String::from_utf8_lossy(file.name_raw()).into_owned();
-        // by_index_raw has read the local header, which gives where the data starts.
+        // by_index_raw has read the local header, which gives where the data starts;
+        // the compressed size comes from the central directory.
         let end = file
             .data_start()
             .and_then(|start| start.checked_add(file.compressed_size()))
@@ -975,28 +951,5 @@ mod tests {
                 .as_deref(),
             Some(&b"<schema/>"[..])
         );
-    }
-
-    #[test]
-    fn the_longest_rewritten_prefix_wins() {
-        let rewrites = Rewrites::new(HashMap::from([
-            ("http://a.com/".to_owned(), "t/a/".to_owned()),
-            ("http://a.com/x/".to_owned(), "t/x/".to_owned()),
-            ("http://a.com/x/é".to_owned(), "t/e/".to_owned()),
-        ]));
-        assert_eq!(
-            rewrites.longest_prefix("http://a.com/x/b.xsd"),
-            Some(("http://a.com/x/", "t/x/"))
-        );
-        assert_eq!(
-            rewrites.longest_prefix("http://a.com/b.xsd"),
-            Some(("http://a.com/", "t/a/"))
-        );
-        // A prefix length can fall inside a character of another URL.
-        assert_eq!(
-            rewrites.longest_prefix("http://a.com/x/ü"),
-            Some(("http://a.com/x/", "t/x/"))
-        );
-        assert_eq!(rewrites.longest_prefix("http://b.com/b.xsd"), None);
     }
 }
