@@ -118,6 +118,11 @@ The types of each filing's concepts go to `fixtures/expected/arelle-concepts/`: 
 every concept the facts use or a calculation arc joins, one `[concept, type, xbrli
 base, xsd base, numeric, decimal, monetary, shares]` row, as Arelle derives them.
 
+The dimensional validity of each filing's facts goes to
+`fixtures/expected/arelle-dimensions/`: for every concept and context the facts use,
+one `[concept, context, role, valid]` row for each extended link role where the
+concept has hypercubes, with whether the context meets them.
+
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
 output does not depend on each document's namespace declarations.

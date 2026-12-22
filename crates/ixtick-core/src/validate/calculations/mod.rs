@@ -366,7 +366,9 @@ mod fixtures {
     use jiff::civil;
 
     use super::*;
-    use crate::model::{Context, Decimals, Entity, Period, PeriodDate, Unit};
+    use crate::model::{
+        Context, Decimals, DimensionalAttributes, Entity, Period, PeriodDate, Unit,
+    };
 
     pub(super) const ROLE: &str = "urn:ex:role:balance";
 
@@ -441,6 +443,7 @@ mod fixtures {
             priority: 0,
             prohibited: false,
             preferred_label: None,
+            dimensional: DimensionalAttributes::default(),
         }
     }
 

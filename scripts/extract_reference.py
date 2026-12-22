@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from importlib.metadata import version
 from pathlib import Path
 
-from arelle import Cntlr, PluginManager, ValidateXbrlCalcs, XbrlConst
+from arelle import Cntlr, PluginManager, ValidateXbrlCalcs, ValidateXbrlDimensions, XbrlConst
 from arelle.ModelDtsObject import ModelConcept
 from arelle.ModelInstanceObject import ModelContext, ModelFact, ModelInlineFootnote, ModelUnit
 from arelle.ModelValue import QName
@@ -325,6 +325,26 @@ def concepts_of(model: ModelXbrl) -> list[list[object]]:
     return sorted(rows, key=lambda row: str(row[0]))
 
 
+def dimensional_validity_of(model: ModelXbrl) -> list[list[object]]:
+    """For every concept and context the facts use, each extended link role where the
+    concept has hypercubes and whether the context meets them, as [concept, context,
+    role, valid] rows."""
+    ValidateXbrlDimensions.loadDimensionDefaults(model)
+    rows, seen = [], set()
+    for fact in model.factsInInstance:
+        if fact.concept is None or fact.context is None:
+            continue
+        key = (fact.concept, fact.context)
+        if key in seen:
+            continue
+        seen.add(key)
+        roles = ValidateXbrlDimensions.priItemElrHcRels(model, fact.concept)
+        for role, relationships in roles.items():
+            valid = ValidateXbrlDimensions.checkFactElrHcs(model, fact, role, relationships)
+            rows.append([clark(fact.qname), fact.contextID, role, bool(valid)])
+    return sorted(rows, key=lambda row: (str(row[0]), str(row[1]), str(row[2])))
+
+
 def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict[str, object]]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
@@ -344,6 +364,7 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], 
             "arelle-taxonomy": taxonomy_of(model, document.parent),
             "arelle-labels": labels_of(model),
             "arelle-concepts": concepts_of(model),
+            "arelle-dimensions": dimensional_validity_of(model),
         }
         for folder, mode in CALCULATION_MODES.items():
             references[folder] = calculations_of(model, mode)

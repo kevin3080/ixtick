@@ -139,8 +139,11 @@ Then it checks each fact against the declaration of its concept: the kind of per
 it is reported for, and the unit of monetary and shares facts, which must be one ISO
 4217 currency or `xbrli:shares`. It checks the calculation arcs too: their weights
 against the debit or credit balances of their concepts, and concepts that are not
-numbers. A concept whose type comes from a schema that was not supplied is not
-checked. Last, it checks the
+numbers. It checks the dimensions of each context against XBRL Dimensions 1.0: that
+each is a declared dimension of the right kind with a declared member, given once and
+never as its default, and that each fact's context meets the hypercubes of its
+concept in one of the extended link roles where it has them. A concept, dimension or
+member whose schema was not supplied is not checked. Last, it checks the
 filing's calculations with Calculation 1.1 semantics, exact decimals and the rounding
 interval each value's `decimals` give it, and warns about every total that does not
 add up; `--calc xbrl21` checks them as XBRL 2.1 does instead. It exits with 1 when the
@@ -153,7 +156,7 @@ Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included, with their footnotes, loads the taxonomy a filing ships with,
 checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a document
 can break on its own, checks facts and calculation arcs against the declarations of
-their concepts, checks its calculations, and reads the labels of its concepts,
+their concepts, checks the dimensions of contexts and facts, checks its calculations, and reads the labels of its concepts,
 from the filing and from the taxonomy packages it is given. The Rust API and the
 output format may still change.
 
