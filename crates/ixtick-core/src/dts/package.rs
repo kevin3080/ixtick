@@ -3,6 +3,7 @@
 //! (Taxonomy Packages 1.0).
 
 use std::{
+    collections::HashMap,
     io::{Cursor, Read},
     sync::Arc,
 };
@@ -57,8 +58,34 @@ pub struct TaxonomyPackage {
     limits: Limits,
     layout: Layout,
     metadata: Metadata,
-    /// URL prefixes and the folder of the archive each maps to, longest prefix first.
-    rewrites: Vec<(String, String)>,
+    rewrites: Rewrites,
+}
+
+/// URL prefixes and the folder of the archive each maps to.
+#[derive(Debug, Clone, Default)]
+struct Rewrites {
+    folders: HashMap<String, String>,
+    /// The distinct lengths of the prefixes, longest first: a lookup tries only
+    /// these, so its cost does not grow with the number of rewrites.
+    lengths: Vec<usize>,
+}
+
+impl Rewrites {
+    fn new(folders: HashMap<String, String>) -> Self {
+        let mut lengths: Vec<usize> = folders.keys().map(String::len).collect();
+        lengths.sort_unstable_by(|a, b| b.cmp(a));
+        lengths.dedup();
+        Self { folders, lengths }
+    }
+
+    /// The longest prefix of `url` that is rewritten, and its folder.
+    fn longest_prefix<'u>(&self, url: &'u str) -> Option<(&'u str, &str)> {
+        self.lengths.iter().find_map(|length| {
+            let prefix = url.get(..*length)?;
+            let folder = self.folders.get(prefix)?;
+            Some((prefix, folder.as_str()))
+        })
+    }
 }
 
 /// How a [`TaxonomyPackage`] maps URLs onto its files.
@@ -139,8 +166,7 @@ impl TaxonomyPackage {
                 format!("it has no {metadata}"),
             ));
         }
-        let mut rewrites = mirror(&names, &top)?;
-        rewrites.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        let rewrites = Rewrites::new(mirror(&names, &top)?);
         Ok(Self {
             archive,
             limits,
@@ -162,16 +188,13 @@ impl TaxonomyPackage {
             limits,
             layout: Layout::Standard,
             metadata: Metadata::default(),
-            rewrites: Vec::new(),
+            rewrites: Rewrites::default(),
         };
         package.metadata = read_metadata(&package.file(&format!("{top}/{METADATA}"))?, limits)?;
         let catalog = format!("{top}/{CATALOG}");
         if package.archive.index_for_name(&catalog).is_some() {
-            package.rewrites = read_catalog(&package.file(&catalog)?, top, limits)?;
+            package.rewrites = Rewrites::new(read_catalog(&package.file(&catalog)?, top, limits)?);
         }
-        package
-            .rewrites
-            .sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         Ok(package)
     }
 
@@ -195,10 +218,7 @@ impl TaxonomyPackage {
 
     /// The entry a URL maps to, by the longest prefix that matches it.
     fn entry_of(&self, url: &str) -> Option<String> {
-        let (prefix, folder) = self
-            .rewrites
-            .iter()
-            .find(|(prefix, _)| url.starts_with(prefix.as_str()))?;
+        let (prefix, folder) = self.rewrites.longest_prefix(url)?;
         let rest = url.get(prefix.len()..)?;
         let rest = rest.split(['?', '#']).next().unwrap_or(rest);
         Some(format!("{folder}{}", percent_decode(rest)?))
@@ -323,7 +343,7 @@ fn top_folder(names: &[String]) -> Result<String> {
 }
 
 /// The rewrites of an archive whose folders below `top` are host names.
-fn mirror(names: &[String], top: &str) -> Result<Vec<(String, String)>> {
+fn mirror(names: &[String], top: &str) -> Result<HashMap<String, String>> {
     let mut hosts: Vec<&str> = names
         .iter()
         .filter_map(|name| name.strip_prefix(top)?.strip_prefix('/')?.split_once('/'))
@@ -484,16 +504,16 @@ fn catalog_error(message: impl Into<String>) -> Error {
 
 /// The rewrites of `META-INF/catalog.xml`, with each prefix resolved against the
 /// folder of the catalog inside `top`.
-fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<Vec<(String, String)>> {
+fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<HashMap<String, String>> {
     let mut reader =
         XmlReader::new(bytes, limits).map_err(|error| catalog_error(error.to_string()))?;
     let rewrites = read_rewrites(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
         error => catalog_error(error.to_string()),
     })?;
-    let mut resolved: Vec<(String, String)> = Vec::new();
+    let mut resolved = HashMap::with_capacity(rewrites.len());
     for (start, prefix) in rewrites {
-        if resolved.iter().any(|(other, _)| *other == start) {
+        if resolved.contains_key(&start) {
             return Err(invalid(
                 "tpe:multipleRewriteURIsForStartString",
                 format!("`{start}` is rewritten more than once"),
@@ -502,7 +522,7 @@ fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<Vec<(String, 
         let folder = resolve(&format!("{top}/META-INF/"), &prefix)
             .filter(|folder| folder.starts_with(&format!("{top}/")))
             .ok_or_else(|| catalog_error(format!("`{prefix}` leads out of the package")))?;
-        resolved.push((start, folder));
+        resolved.insert(start, folder);
     }
     Ok(resolved)
 }
@@ -955,5 +975,28 @@ mod tests {
                 .as_deref(),
             Some(&b"<schema/>"[..])
         );
+    }
+
+    #[test]
+    fn the_longest_rewritten_prefix_wins() {
+        let rewrites = Rewrites::new(HashMap::from([
+            ("http://a.com/".to_owned(), "t/a/".to_owned()),
+            ("http://a.com/x/".to_owned(), "t/x/".to_owned()),
+            ("http://a.com/x/é".to_owned(), "t/e/".to_owned()),
+        ]));
+        assert_eq!(
+            rewrites.longest_prefix("http://a.com/x/b.xsd"),
+            Some(("http://a.com/x/", "t/x/"))
+        );
+        assert_eq!(
+            rewrites.longest_prefix("http://a.com/b.xsd"),
+            Some(("http://a.com/", "t/a/"))
+        );
+        // A prefix length can fall inside a character of another URL.
+        assert_eq!(
+            rewrites.longest_prefix("http://a.com/x/ü"),
+            Some(("http://a.com/x/", "t/x/"))
+        );
+        assert_eq!(rewrites.longest_prefix("http://b.com/b.xsd"), None);
     }
 }

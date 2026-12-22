@@ -510,3 +510,55 @@ fn a_packaged_document_is_read_once_whatever_its_query() {
         );
     }
 }
+
+/// A catalog with `rewrites` distinct start strings.
+fn large_catalog(rewrites: usize) -> String {
+    let mut catalog =
+        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
+    for index in 0..rewrites {
+        write!(
+            catalog,
+            r#"<rewriteURI uriStartString="http://example.com/{index}/" rewritePrefix="../a/"/>"#
+        )
+        .unwrap();
+    }
+    catalog.push_str("</catalog>");
+    catalog
+}
+
+#[test]
+fn rewrites_of_a_large_catalog_are_read_in_linear_time() {
+    let catalog = large_catalog(160_000);
+    let bytes = archive(&[
+        ("t/META-INF/taxonomyPackage.xml", METADATA),
+        ("t/META-INF/catalog.xml", catalog.as_bytes()),
+    ]);
+    let package = within(LARGE, move || TaxonomyPackage::read(bytes).map(|_| ()));
+    assert!(package.is_ok());
+}
+
+#[test]
+fn the_large_catalog_of_a_report_package_is_read_in_linear_time() {
+    const DOCUMENTS: usize = 4_000;
+    let catalog = large_catalog(160_000);
+    let references: Vec<String> = (0..DOCUMENTS)
+        .map(|index| format!("http://example.com/{index}/missing.xml"))
+        .collect();
+    let entry = schema(&references, "");
+    let bytes = archive(&[
+        (
+            "acme/META-INF/reportPackage.json",
+            format!("{INLINE_PACKAGE}}}").as_bytes(),
+        ),
+        ("acme/META-INF/taxonomyPackage.xml", METADATA),
+        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+        ("acme/e/ex.xsd", entry.as_bytes()),
+    ]);
+    let loaded = within(LARGE, move || {
+        let package = ReportPackage::read("file:///filings/acme.xbri", bytes)?;
+        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
+        TaxonomyLoader::new(&package).load(&[schema], BASE)
+    });
+    assert_eq!(loaded.unwrap().missing.len(), DOCUMENTS);
+}
