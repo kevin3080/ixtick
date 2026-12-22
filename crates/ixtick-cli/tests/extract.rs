@@ -426,6 +426,69 @@ fn validate_reads_the_taxonomy_in_the_folder_of_the_document() {
     assert!(message.contains("t_lab.xml"), "{message}");
 }
 
+#[test]
+fn report_packages_are_read_with_the_taxonomy_files_inside_them() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("report-package");
+    fs::create_dir_all(&folder).unwrap();
+    let document = DOCUMENT.replace(
+        "</ix:resources><ix:hidden><ix:nonNumeric name=\"dei:DocumentType\" contextRef=\"c-1\">10-K</ix:nonNumeric></ix:hidden>",
+        "</ix:resources>",
+    );
+    let linkbase_ref = r#"<link:linkbaseRef xlink:type="simple" xlink:href="t_lab.xml"/>"#;
+    let report_package_json =
+        r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}}"#;
+    let package = folder.join("acme.xbri");
+    fs::write(
+        &package,
+        zip_archive(&[
+            ("acme/META-INF/reportPackage.json", report_package_json),
+            ("acme/reports/r.htm", &document),
+            ("acme/reports/t.xsd", &schema(linkbase_ref)),
+        ]),
+    )
+    .unwrap();
+    let package = package.to_str().unwrap();
+
+    let output = output_json(&extract(Path::new(package), &[]));
+    assert_eq!(output["document"], "acme.xbri/acme/reports/r.htm");
+    assert_eq!(output["facts"].as_array().unwrap().len(), 2);
+
+    let output = ixtick(&["validate", package, "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["findings"][0]["rule"], "TaxonomyDocumentUnreadable");
+    let message = json["findings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("acme.xbri/acme/reports/t_lab.xml"),
+        "{message}"
+    );
+
+    let unconstrained = folder.join("two.zip");
+    fs::write(
+        &unconstrained,
+        zip_archive(&[
+            ("two/reports/a.htm", &document),
+            ("two/reports/b.htm", &document),
+        ]),
+    )
+    .unwrap();
+    let output = ixtick(&["validate", unconstrained.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("holds 2 reports"), "{error}");
+
+    let without_reports = folder.join("empty.xbri");
+    fs::write(
+        &without_reports,
+        zip_archive(&[("e/META-INF/reportPackage.json", report_package_json)]),
+    )
+    .unwrap();
+    let output = ixtick(&["extract", without_reports.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("rpe:missingReportsDirectory"), "{error}");
+}
+
 fn visible_text(html: &[u8], length: usize) -> String {
     let html = String::from_utf8_lossy(&html[..html.len().min(65_536)]);
     let mut text = String::new();
