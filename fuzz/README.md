@@ -11,6 +11,7 @@ a panic, an infinite loop or unbounded memory use.
 | `numeric_fact` | The content of an `ix:nonFraction`, with a format and scale picked by the first two bytes; values must stay in canonical form |
 | `transforms` | Text given to every registered transformation |
 | `taxonomy` | A schema and, after the first zero byte, a linkbase it can refer to as `ex_lab.xml`, loaded as a taxonomy |
+| `package` | Any bytes, read as a taxonomy package (ZIP) and loaded as a taxonomy from its entry points |
 
 ## Running
 
