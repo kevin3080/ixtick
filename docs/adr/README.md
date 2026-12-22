@@ -15,3 +15,4 @@ one instead of editing it.
 | [0007](0007-taxonomy-loading.md) | Taxonomies load from supplied documents, without downloads | Accepted |
 | [0008](0008-calculation-semantics.md) | Calculations are checked with Calculation 1.1 semantics | Accepted |
 | [0009](0009-taxonomy-packages.md) | Standard taxonomies come from taxonomy packages the user supplies | Accepted |
+| [0010](0010-regulator-registry.md) | Regulators are chosen at run time from a registry | Accepted |

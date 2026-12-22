@@ -50,8 +50,14 @@ use the primary `.htm` of a 10-K downloaded from EDGAR:
 
 ```sh
 cargo install --git https://github.com/kevin3080/ixtick ixtick-cli
-ixtick extract aapl-20260926.htm --pretty
+ixtick extract aapl-20260926.htm --regulator sec --pretty
 ```
+
+`--regulator` chooses the regulator whose extensions apply to the document, such as
+the `ixt-sec` transformations of SEC filings; without it the document is read as
+generic XBRL. A document that uses the transformations of a regulator that was not
+chosen fails with an error that names the option to pass. `ixtick extract --help`
+lists the regulators of the build.
 
 Every fact comes out self-contained, with its entity, period, dimensions and unit
 resolved, and with where it starts in the document and how it was displayed:
@@ -78,7 +84,7 @@ a [JSON Schema](crates/ixtick-cli/schema/extract-v1.schema.json). With
 `--format ndjson` each line is one fact, ready for `jq`, DuckDB or Polars:
 
 ```sh
-ixtick extract aapl-20260926.htm --format ndjson | jq -c '[.concept, .period, .value]'
+ixtick extract aapl-20260926.htm --regulator sec --format ndjson | jq -c '[.concept, .period, .value]'
 ```
 
 Filters select facts in every format, and `--format table` shows them for reading at a
@@ -86,8 +92,8 @@ terminal. The table fits the terminal by wrapping text, never numbers, and shows
 visible text of XHTML values:
 
 ```sh
-ixtick extract aapl-20260926.htm --format table --period 2026-09-26 --no-dimensions \
-  --concept Assets --concept Liabilities --concept StockholdersEquity
+ixtick extract aapl-20260926.htm --regulator sec --format table --period 2026-09-26 \
+  --no-dimensions --concept Assets --concept Liabilities --concept StockholdersEquity
 ```
 
 ```text
@@ -137,7 +143,7 @@ use.
 specification and its schema, and lists every rule it breaks with its line and column:
 
 ```sh
-ixtick validate aapl-20260926.htm
+ixtick validate aapl-20260926.htm --regulator sec
 ```
 
 ```text
@@ -160,7 +166,7 @@ the US GAAP and SRT packages FASB publishes and the yearly archive of the SEC ta
 (`https://xbrl.sec.gov/2025.zip`); `extract --labels` takes them too:
 
 ```sh
-ixtick validate rivn-20251231.htm --taxonomy-package us-gaap-2025.zip \
+ixtick validate rivn-20251231.htm --regulator sec --taxonomy-package us-gaap-2025.zip \
   --taxonomy-package srt-2025.zip --taxonomy-package 2025.zip
 ```
 

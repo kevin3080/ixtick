@@ -10,7 +10,7 @@ use std::{
 };
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use ixtick_core::Reader;
+use ixtick_core::Profile;
 use serde_json::Value;
 
 struct Filing {
@@ -53,7 +53,11 @@ fn filings() -> Vec<Filing> {
 }
 
 fn read_inline(criterion: &mut Criterion) {
-    let reader = Reader::new(ixtick_core::transforms());
+    let Ok(profile) = Profile::named("sec") else {
+        eprintln!("skipping: this build does not include the sec regulator");
+        return;
+    };
+    let reader = profile.reader();
     let mut group = criterion.benchmark_group("read_inline");
     // Each read of the largest filing takes a fraction of a second; the default of 100
     // samples would make one run last minutes without improving the estimate.

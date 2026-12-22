@@ -30,6 +30,7 @@ serde_json.workspace = true
 [[bench]]
 name = "read_inline"
 harness = false
+required-features = ["sec"]
 
 [lints]
 workspace = true

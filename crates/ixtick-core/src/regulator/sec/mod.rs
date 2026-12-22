@@ -61,6 +61,10 @@ impl Regulator for Sec {
         "sec"
     }
 
+    fn transform_namespaces(&self) -> &'static [&'static str] {
+        &[IXT_SEC]
+    }
+
     fn register_transforms(&self, registry: &mut TransformRegistry) {
         for (local_name, function) in TRANSFORMS {
             registry.register(QName::new(IXT_SEC, local_name), function);

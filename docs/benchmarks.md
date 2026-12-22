@@ -15,7 +15,7 @@ because that is what a user waits for.
 flowchart LR
     doc[/"10-K Inline XBRL document (.htm)"/]
 
-    subgraph ixtick ["ixtick extract --format json"]
+    subgraph ixtick ["ixtick extract --regulator sec --format json"]
         direction LR
         i1["Parse XHTML<br/>and ix:header"] --> i2["Resolve contexts<br/>and units"] --> i3["Apply ixt and<br/>ixt-sec formats"] --> i4["Write JSON"]
     end

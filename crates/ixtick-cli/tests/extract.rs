@@ -142,6 +142,32 @@ fn pretty_and_ndjson_hold_the_same_facts() {
 }
 
 #[test]
+fn regulators_are_chosen_with_an_option_that_errors_suggest() {
+    let document = DOCUMENT
+        .replace(
+            "xmlns:ixt=",
+            r#"xmlns:ixt-sec="http://www.sec.gov/inlineXBRL/transformation/2015-08-31" xmlns:ixt="#,
+        )
+        .replace(
+            r#"format="ixt:num-dot-decimal">1,234.5"#,
+            r#"format="ixt-sec:numwordsen">one thousand two hundred thirty-four"#,
+        );
+    let path = write("sec.htm", &document);
+    let generic = ixtick(&["extract", path.to_str().unwrap()]);
+    assert_eq!(generic.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&generic.stderr);
+    assert!(
+        error.contains("the `sec` regulator, which was not chosen")
+            && error.trim_end().ends_with("; pass --regulator sec"),
+        "{error}"
+    );
+    let output = output_json(&extract(&path, &["--regulator", "sec"]));
+    assert_eq!(output["facts"][1]["value"], "1234000000");
+    let unknown = ixtick(&["extract", path.to_str().unwrap(), "--regulator", "nowhere"]);
+    assert_eq!(unknown.status.code(), Some(2));
+}
+
+#[test]
 fn reports_errors_on_standard_error_with_exit_codes() {
     let missing = ixtick(&["extract", "does-not-exist.htm"]);
     assert_eq!(missing.status.code(), Some(1));
@@ -561,7 +587,8 @@ fn edgar_output_matches_the_arelle_references() {
         let path = edgar
             .join(directory)
             .join(filing["primary_document"].as_str().unwrap());
-        let output: Value = serde_json::from_slice(&extract(&path, &[]).stdout).unwrap();
+        let output: Value =
+            serde_json::from_slice(&extract(&path, &["--regulator", "sec"]).stdout).unwrap();
         assert_valid(&output);
 
         let reference_path = fixtures()
@@ -609,9 +636,20 @@ fn edgar_filters_find_the_balance_sheet_totals() {
         eprintln!("skipped: no fixture {}", path.display());
         return;
     }
-    let output: Value =
-        serde_json::from_slice(&extract(&path, &["--concept", "Assets", "--no-dimensions"]).stdout)
-            .unwrap();
+    let output: Value = serde_json::from_slice(
+        &extract(
+            &path,
+            &[
+                "--regulator",
+                "sec",
+                "--concept",
+                "Assets",
+                "--no-dimensions",
+            ],
+        )
+        .stdout,
+    )
+    .unwrap();
     let facts: Vec<(&str, &str)> = output["facts"]
         .as_array()
         .unwrap()

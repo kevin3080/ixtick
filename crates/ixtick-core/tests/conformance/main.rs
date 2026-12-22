@@ -88,7 +88,7 @@ fn run(case: &Case) -> Outcome {
         return Outcome::OutOfScope(reason);
     }
     let read = |target: Option<&str>| {
-        let reader = Reader::new(ixtick_core::transforms());
+        let reader = Reader::new(ixtick_core::Profile::generic().transforms());
         match target {
             Some(target) => reader.with_target(target).read(&input),
             None => reader.read(&input),

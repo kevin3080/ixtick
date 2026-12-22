@@ -14,7 +14,7 @@ use std::{
 /// Each top-level module of `ixtick-core`, with its layer and the layer's rank. A
 /// module may use its own layer and layers of lower rank, never one of equal or
 /// higher rank: `query` and `transform` are independent of each other.
-const MODULES: [(&str, &str, u8); 11] = [
+const MODULES: [(&str, &str, u8); 12] = [
     ("error", "model", 1),
     ("limits", "model", 1),
     ("model", "model", 1),
@@ -26,6 +26,7 @@ const MODULES: [(&str, &str, u8); 11] = [
     ("inline", "reader", 3),
     ("dts", "reader", 3),
     ("regulator", "regulator", 4),
+    ("profile", "facade", 5),
 ];
 
 /// Lints that guard memory safety, exact values or finished code, and the group that
@@ -179,6 +180,38 @@ fn regulators_do_not_depend_on_each_other() {
     assert!(
         violations.is_empty(),
         "regulator dependencies:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// Outside `regulator/`, the library chooses regulators at run time through the
+/// registry, so no code names one or its Cargo feature (ADR 0010).
+#[test]
+fn regulators_are_named_only_in_their_module() {
+    let regulators = source_root().join("regulator");
+    let names: Vec<String> = fs::read_dir(&regulators)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+        .collect();
+    let mut violations = Vec::new();
+    for path in rust_files(&source_root()) {
+        if path.starts_with(&regulators) {
+            continue;
+        }
+        let code = code(&path);
+        for name in &names {
+            let module = format!("regulator::{name}");
+            let feature = format!("feature = \"{name}\"");
+            if code.contains(&module) || code.contains(&feature) {
+                violations.push(format!("{} names {name}", path.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "regulators named outside their module:\n{}",
         violations.join("\n")
     );
 }

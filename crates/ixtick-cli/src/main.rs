@@ -15,14 +15,15 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum, builder::PossibleValuesParser};
 
 use filter::FilterArgs;
 use ixtick_core::{
-    CalculationMode, Report, Taxonomy, Validator,
+    CalculationMode, Error, Profile, Report, Taxonomy, Validator,
     dts::{DocumentSource, TaxonomyPackage},
     inline::Reader,
     query::QueryError,
+    transform::TransformError,
 };
 use labels::LabelArgs;
 use output::{Extraction, OutputError};
@@ -52,6 +53,10 @@ enum Command {
         /// default one.
         #[arg(long, value_name = "NAME")]
         target: Option<String>,
+        /// The regulator whose extensions, such as its transformations, the document is
+        /// read with; `none` reads it as generic XBRL.
+        #[arg(long, value_name = "ID", default_value = Profile::GENERIC, value_parser = regulators())]
+        regulator: String,
         #[command(flatten)]
         filter: FilterArgs,
         #[command(flatten)]
@@ -72,6 +77,10 @@ enum Command {
         /// Check this target document (`target` attribute) instead of the default one.
         #[arg(long, value_name = "NAME")]
         target: Option<String>,
+        /// The regulator whose extensions, such as its transformations, the document is
+        /// read with; `none` reads it as generic XBRL.
+        #[arg(long, value_name = "ID", default_value = Profile::GENERIC, value_parser = regulators())]
+        regulator: String,
         /// How calculations are checked.
         #[arg(long, value_enum, default_value_t = Calc::C11)]
         calc: Calc,
@@ -80,6 +89,11 @@ enum Command {
         #[arg(long = "taxonomy-package", value_name = "FILE")]
         packages: Vec<PathBuf>,
     },
+}
+
+/// The profiles this build offers, for `--regulator`.
+fn regulators() -> PossibleValuesParser {
+    PossibleValuesParser::new(Profile::ids())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -128,6 +142,8 @@ enum CliError {
     Output(#[from] OutputError),
     #[error("{0}")]
     Query(#[from] QueryError),
+    #[error("{0}")]
+    Regulator(#[from] ixtick_core::UnknownRegulator),
     #[error("{path}: {source}")]
     Package {
         path: String,
@@ -150,6 +166,7 @@ fn main() -> ExitCode {
             format,
             pretty,
             target,
+            regulator,
             filter,
             labels,
             packages,
@@ -161,17 +178,20 @@ fn main() -> ExitCode {
                 labels: &labels,
                 packages: &packages,
             };
-            extract(&reader(target), &file, &options).map(|()| true)
+            reader(&regulator, target)
+                .and_then(|reader| extract(&reader, &file, &options).map(|()| true))
         }
         Command::Validate {
             file,
             format,
             target,
+            regulator,
             calc,
             packages,
         } => {
             let validator = Validator::new().with_calculations(calc.into());
-            validate(&reader(target), validator, &file, &packages, format)
+            reader(&regulator, target)
+                .and_then(|reader| validate(&reader, validator, &file, &packages, format))
         }
     };
     match result {
@@ -180,23 +200,38 @@ fn main() -> ExitCode {
         Err(CliError::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
         }
-        Err(error @ CliError::Query(_)) => {
+        Err(error @ (CliError::Query(_) | CliError::Regulator(_))) => {
             eprintln!("error: {error}");
             // Same status as clap's usage errors: the options, not the document, are wrong.
             ExitCode::from(2)
         }
         Err(error) => {
-            eprintln!("error: {error}");
+            match regulator_to_choose(&error) {
+                Some(regulator) => eprintln!("error: {error}; pass --regulator {regulator}"),
+                None => eprintln!("error: {error}"),
+            }
             ExitCode::FAILURE
         }
     }
 }
 
-fn reader(target: Option<String>) -> Reader {
-    let reader = Reader::new(ixtick_core::transforms());
-    match target {
+fn reader(regulator: &str, target: Option<String>) -> Result<Reader, CliError> {
+    let reader = Profile::named(regulator)?.reader();
+    Ok(match target {
         Some(target) => reader.with_target(target),
         None => reader,
+    })
+}
+
+/// The regulator a document needs, when it fails for using a transformation of a
+/// regulator the build includes but the options did not choose.
+fn regulator_to_choose(error: &CliError) -> Option<&str> {
+    match error {
+        CliError::Document(Error::Transform {
+            source: TransformError::NotChosen { regulator, .. },
+            ..
+        }) => Some(regulator),
+        _ => None,
     }
 }
 
