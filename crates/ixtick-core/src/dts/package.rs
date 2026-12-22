@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-const METADATA: &str = "META-INF/taxonomyPackage.xml";
+pub(super) const METADATA: &str = "META-INF/taxonomyPackage.xml";
 const CATALOG: &str = "META-INF/catalog.xml";
 
 /// A taxonomy package, read from the bytes of its ZIP archive. It supplies the
@@ -118,28 +118,17 @@ impl TaxonomyPackage {
         let archive = ZipArchive::new(Cursor::new(Arc::<[u8]>::from(archive)))
             .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
         limits.check(Limit::PackageEntries, archive.len())?;
-        let mut package = Self {
-            archive,
-            limits,
-            layout: Layout::Standard,
-            metadata: Metadata::default(),
-            rewrites: Vec::new(),
-        };
-        let names = package
-            .archive
+        let names = archive
             .file_names()
             .map(|name| name.map(std::borrow::Cow::into_owned))
             .collect::<std::result::Result<Vec<String>, _>>()
             .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
         let top = top_folder(&names)?;
         let metadata = format!("{top}/{METADATA}");
-        if package.archive.index_for_name(&metadata).is_some() {
-            package.metadata = read_metadata(&package.file(&metadata)?, limits)?;
-            let catalog = format!("{top}/{CATALOG}");
-            if package.archive.index_for_name(&catalog).is_some() {
-                package.rewrites = read_catalog(&package.file(&catalog)?, &top, limits)?;
-            }
-        } else if names
+        if archive.index_for_name(&metadata).is_some() {
+            return Self::standard(archive, &top, limits);
+        }
+        if names
             .iter()
             .any(|name| name.starts_with(&format!("{top}/META-INF/")))
         {
@@ -147,9 +136,36 @@ impl TaxonomyPackage {
                 "tpe:metadataFileNotFound",
                 format!("it has no {metadata}"),
             ));
-        } else {
-            package.layout = Layout::Mirror;
-            package.rewrites = mirror(&names, &top)?;
+        }
+        let mut rewrites = mirror(&names, &top)?;
+        rewrites.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        Ok(Self {
+            archive,
+            limits,
+            layout: Layout::Mirror,
+            metadata: Metadata::default(),
+            rewrites,
+        })
+    }
+
+    /// The package whose metadata is in `top/META-INF` of `archive`, which has been
+    /// checked against the limits already.
+    pub(super) fn standard(
+        archive: ZipArchive<Cursor<Arc<[u8]>>>,
+        top: &str,
+        limits: Limits,
+    ) -> Result<Self> {
+        let mut package = Self {
+            archive,
+            limits,
+            layout: Layout::Standard,
+            metadata: Metadata::default(),
+            rewrites: Vec::new(),
+        };
+        package.metadata = read_metadata(&package.file(&format!("{top}/{METADATA}"))?, limits)?;
+        let catalog = format!("{top}/{CATALOG}");
+        if package.archive.index_for_name(&catalog).is_some() {
+            package.rewrites = read_catalog(&package.file(&catalog)?, top, limits)?;
         }
         package
             .rewrites
@@ -171,22 +187,8 @@ impl TaxonomyPackage {
 
     /// The decompressed bytes of the entry `name`.
     fn file(&self, name: &str) -> Result<Vec<u8>> {
-        let error = |error: String| invalid("tpe:invalidArchiveFormat", format!("{name}: {error}"));
-        let mut archive = self.archive.clone();
-        let file = archive
-            .by_name(name)
-            .map_err(|failure| error(failure.to_string()))?;
-        let max = self.limits.max(Limit::DocumentBytes);
-        let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
-        self.limits.check(Limit::DocumentBytes, declared)?;
-        let mut bytes = Vec::new();
-        // The declared size can lie: reading one byte past the limit tells.
-        let bound = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-        file.take(bound)
-            .read_to_end(&mut bytes)
-            .map_err(|failure| error(failure.to_string()))?;
-        self.limits.check(Limit::DocumentBytes, bytes.len())?;
-        Ok(bytes)
+        entry(&self.archive, name, self.limits)
+            .map_err(|error| error.with_code("tpe:invalidArchiveFormat"))
     }
 
     /// The entry a URL maps to, by the longest prefix that matches it.
@@ -213,6 +215,52 @@ impl DocumentSource for TaxonomyPackage {
             .map(Some)
             .map_err(|error| SourceError::new(error.to_string()))
     }
+}
+
+/// Why an entry of an archive could not be read.
+pub(super) enum EntryError {
+    /// The archive is broken.
+    Archive(String),
+    /// The entry is larger than the limits allow.
+    Limit(Error),
+}
+
+impl EntryError {
+    pub(super) fn with_code(self, code: &'static str) -> Error {
+        match self {
+            Self::Archive(message) => invalid(code, message),
+            Self::Limit(error) => error,
+        }
+    }
+}
+
+/// The decompressed bytes of the entry `name` of `archive`, bound by
+/// [`Limits::max_document_bytes`].
+pub(super) fn entry(
+    archive: &ZipArchive<Cursor<Arc<[u8]>>>,
+    name: &str,
+    limits: Limits,
+) -> std::result::Result<Vec<u8>, EntryError> {
+    let error = |error: String| EntryError::Archive(format!("{name}: {error}"));
+    let mut archive = archive.clone();
+    let file = archive
+        .by_name(name)
+        .map_err(|failure| error(failure.to_string()))?;
+    let max = limits.max(Limit::DocumentBytes);
+    let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
+    limits
+        .check(Limit::DocumentBytes, declared)
+        .map_err(EntryError::Limit)?;
+    let mut bytes = Vec::new();
+    // The declared size can lie: reading one byte past the limit tells.
+    let bound = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+    file.take(bound)
+        .read_to_end(&mut bytes)
+        .map_err(|failure| error(failure.to_string()))?;
+    limits
+        .check(Limit::DocumentBytes, bytes.len())
+        .map_err(EntryError::Limit)?;
+    Ok(bytes)
 }
 
 /// The single folder every entry is in.
@@ -278,7 +326,7 @@ fn is_host(name: &str) -> bool {
 
 /// Decodes the `%XX` escapes of a URL path, as archive entries are named without
 /// them.
-fn percent_decode(path: &str) -> Option<String> {
+pub(super) fn percent_decode(path: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(path.len());
     let mut rest = path.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
