@@ -293,3 +293,70 @@ pub(crate) mod link {
         }
     }
 }
+
+pub(crate) const HREF: Name = unqualified("href");
+pub(crate) const URI_START_STRING: Name = unqualified("uriStartString");
+pub(crate) const SYSTEM_ID_START_STRING: Name = unqualified("systemIdStartString");
+pub(crate) const REWRITE_PREFIX: Name = unqualified("rewritePrefix");
+
+/// Elements of the metadata file of a taxonomy package (Taxonomy Packages 1.0).
+pub(crate) mod tp {
+    use super::Elements;
+
+    /// An element of the taxonomy package namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        TaxonomyPackage,
+        Identifier,
+        Name,
+        Version,
+        EntryPoints,
+        EntryPoint,
+        EntryPointDocument,
+        Other,
+    }
+
+    impl Elements for Element {
+        const NAMESPACE: &'static str = "http://xbrl.org/2016/taxonomy-package";
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "taxonomyPackage" => Self::TaxonomyPackage,
+                "identifier" => Self::Identifier,
+                "name" => Self::Name,
+                "version" => Self::Version,
+                "entryPoints" => Self::EntryPoints,
+                "entryPoint" => Self::EntryPoint,
+                "entryPointDocument" => Self::EntryPointDocument,
+                _ => Self::Other,
+            }
+        }
+    }
+}
+
+/// Elements of an OASIS XML catalog, as a taxonomy package uses it.
+pub(crate) mod catalog {
+    use super::Elements;
+
+    /// An element of the XML catalog namespace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Element {
+        Catalog,
+        RewriteUri,
+        RewriteSystem,
+        Other,
+    }
+
+    impl Elements for Element {
+        const NAMESPACE: &'static str = "urn:oasis:names:tc:entity:xmlns:xml:catalog";
+
+        fn from_local_name(local_name: &str) -> Self {
+            match local_name {
+                "catalog" => Self::Catalog,
+                "rewriteURI" => Self::RewriteUri,
+                "rewriteSystem" => Self::RewriteSystem,
+                _ => Self::Other,
+            }
+        }
+    }
+}

@@ -20,6 +20,16 @@ pub enum Error {
         max: usize,
     },
 
+    /// A taxonomy package breaks the Taxonomy Packages 1.0 specification, or is not
+    /// a ZIP archive.
+    #[error("invalid taxonomy package ({code}): {message}")]
+    InvalidPackage {
+        /// The error code of the specification, such as `tpe:metadataFileNotFound`.
+        code: &'static str,
+        /// What is wrong.
+        message: String,
+    },
+
     /// A URL given to locate a document is not a valid absolute URL.
     #[error("invalid URL `{url}`")]
     InvalidUrl {

@@ -3,11 +3,13 @@
 //!
 //! The core never reads files or the network. Documents come from a
 //! [`DocumentSource`], which decides what it supplies: a folder with a filing, a
-//! taxonomy package, or documents held in memory. A document the source does not
-//! supply is listed as missing, so a filing can be checked against its own files
-//! while the standard taxonomies it imports are left out.
+//! [`TaxonomyPackage`], or documents held in memory; a slice of sources asks each in
+//! turn. A document no source supplies is listed as missing, so a filing can be
+//! checked against its own files while the standard taxonomies it imports are left
+//! out.
 
 mod linkbase;
+mod package;
 mod schema;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -25,6 +27,7 @@ use crate::{
     },
 };
 use linkbase::{Linkbase, Target};
+pub use package::{EntryPoint, Layout, Metadata, TaxonomyPackage};
 use schema::Schema;
 
 /// Supplies the documents of a taxonomy, by absolute URL.
@@ -53,6 +56,39 @@ pub trait DocumentSource {
 impl<S: std::hash::BuildHasher> DocumentSource for HashMap<String, Vec<u8>, S> {
     fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
         Ok(self.get(url).cloned())
+    }
+}
+
+/// Sources tried in order: the first that supplies a document, or fails to, answers.
+/// A filing's folder goes first, so that its own documents win over packages.
+///
+/// ```
+/// use std::collections::HashMap;
+/// use ixtick_core::dts::DocumentSource;
+///
+/// let filing = HashMap::from([("file:///f/a.xsd".to_owned(), b"filing".to_vec())]);
+/// let standard = HashMap::from([
+///     ("file:///f/a.xsd".to_owned(), b"other".to_vec()),
+///     ("https://example.com/s.xsd".to_owned(), b"standard".to_vec()),
+/// ]);
+/// let sources: [&dyn DocumentSource; 2] = [&filing, &standard];
+/// assert_eq!(sources.document("file:///f/a.xsd").unwrap(), Some(b"filing".to_vec()));
+/// assert_eq!(sources.document("https://example.com/s.xsd").unwrap(), Some(b"standard".to_vec()));
+/// ```
+impl DocumentSource for [&dyn DocumentSource] {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        for source in self {
+            if let Some(document) = source.document(url)? {
+                return Ok(Some(document));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<const N: usize> DocumentSource for [&dyn DocumentSource; N] {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        self.as_slice().document(url)
     }
 }
 
