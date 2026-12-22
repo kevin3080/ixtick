@@ -1,0 +1,122 @@
+# Threat model
+
+ixtick reads XBRL reports and taxonomies published by third parties, often inside
+corporate environments. This document lists what an attacker could aim at, who the
+attacker is, and, for every input ixtick accepts, what could go wrong and which control
+prevents it today. Inputs without a control are where adversarial testing starts.
+
+Weaknesses found and not yet fixed are tracked privately, following
+[`SECURITY.md`](../SECURITY.md), and are not described here until they are fixed.
+
+## Assets
+
+| Asset | Why it matters |
+|---|---|
+| Host memory and CPU | A filing that exhausts them stops the service reading it, and every other filing in its queue. |
+| Filesystem | Reading files beyond those the caller supplied leaks them; writing anywhere is worse. |
+| Network | A request made while reading a document leaks that it was read, and reaches internal services (SSRF). |
+| Exactness of values | ixtick's promise: a value silently rounded, truncated or with its sign flipped is a wrong financial figure. |
+| Integrity of the output | A report declared valid when it is not, a fact attributed to another concept, or output that breaks its format or the terminal printing it. |
+
+## Actors
+
+- **Filer**: submits a malicious report (an Inline XBRL document, or a folder or package
+  with it and its extension taxonomy). Controls every byte of the report and of the
+  extension schemas and linkbases.
+- **Taxonomy publisher**: publishes a tampered taxonomy package that users load as a
+  trusted standard taxonomy, such as a modified copy of a regulator's package.
+- **Integrator** (not an attacker): calls ixtick from the CLI or a binding and chooses
+  the limits, the sources and the regulator profile. A wrong choice by them is out of
+  scope, but defaults must be safe.
+
+The core performs no I/O: it reads bytes it is given and asks a `DocumentSource` for
+taxonomy documents. The CLI is the only component that reads files.
+
+## Inputs, threats and controls
+
+### Inline XBRL document
+
+| Threat | Control today |
+|---|---|
+| External entities, external DTDs, parameter entities | quick-xml never resolves them; only the five predefined entities and character references are accepted (`xml/mod.rs`). |
+| Entity expansion ("billion laughs") | Entities declared in a DTD are never expanded: their references are errors. |
+| Huge document | `Limits::max_document_bytes`, checked before parsing. |
+| Deep nesting | `Limits::max_depth`, checked on every start tag. |
+| Many facts, contexts, units | `Limits::max_facts`, `max_contexts`, `max_units`. |
+| Long attribute values and texts | `Limits::max_attribute_bytes`, `max_text_bytes`. |
+| Many namespace declarations | `Limits::max_namespace_bindings`. |
+| Continuation cycles and shared continuations | The continuation resolver rejects a continuation reached twice or nested in its own chain. |
+| Duplicate identifiers | Rejected as an error. |
+| Invalid UTF-8 | Rejected by the parser with an error. |
+
+### Fact values and transformations
+
+| Threat | Control today |
+|---|---|
+| Numbers beyond `rust_decimal` | `Decimal::from_str_exact` rejects them; no `f64` anywhere (lint `float_arithmetic`). |
+| Extreme `scale` | Scaling moves the decimal point with checked arithmetic; values that cannot be exact are errors. |
+| Out-of-range `decimals` | Parsed into a bounded integer; out-of-range values are errors. |
+| Doubled signs, exponents, other digits | The lexical patterns of `xs:decimal` and of each transformation reject them. |
+| Transformations of a regulator that was not chosen | The profile decides the registry; the error names the regulator and its option. |
+
+### Taxonomy: schemas and linkbases
+
+| Threat | Control today |
+|---|---|
+| Network access through `schemaRef`, `linkbaseRef`, `xlink:href`, `schemaLocation` | The core never downloads: URLs are passed to the `DocumentSource`, and those it does not supply are listed as missing. |
+| Circular imports and linkbase references | Discovery keeps the set of URLs seen and reads each once. |
+| Cycles in dimensional and calculation arcs | Traversals are iterative with visited sets. |
+| Many documents, concepts, relationships | `Limits::max_taxonomy_documents`, `max_concepts`, `max_relationships`. |
+| Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source and however many URLs name one document. Dropping the query from URLs saves reading some of them again, but is not the control: other spellings of one file, such as percent-encoded characters, remain distinct URLs. |
+
+### Taxonomy and report packages (ZIP)
+
+| Threat | Control today |
+|---|---|
+| Zip bombs | Each entry is decompressed with a bound of `max_document_bytes` plus one byte, whatever size it declares; all those read for one taxonomy, with a bound of `max_taxonomy_bytes`. |
+| `../` entries, absolute paths, symlinks | Entries are looked up by name inside the archive; nothing is ever written to disk. Catalog rewrites leading out of the package are rejected. |
+| Many entries | `Limits::max_package_entries`. |
+| Large catalogs | Duplicate start strings are found with a set, in time linear in the catalog. The start strings are kept in a compressed trie whose edges are ranges of them: building it is linear in their bytes, finding the folder of a URL is linear in the URL, and its nodes live in one vector, so no traversal recurses however deep it is. |
+| Overlapping entries (several names for one compressed stream) | Rejected with `tpe:invalidArchiveFormat` or `rpe:invalidArchiveFormat` before any entry is decompressed. Each entry spans from its local header to the end of its data at the compressed size of its central directory record, the size the zip crate bounds the reading with. |
+| Corrupt central directory | The zip crate returns an error. |
+
+### Report packages (`reportPackage.json`, `.xbri`, `.xbr`, `.zip`)
+
+| Threat | Control today |
+|---|---|
+| `../`, absolute, backslash and duplicate entry names; a file named as a folder | Rejected while reading the package. |
+| Long and deep entry names | Names are checked once sorted, without copying their folders: memory stays linear in the names. |
+| Encrypted entries | Rejected. |
+| References from the report out of the package | Resolved against the package URL; the CLI asks only the package, never the folder holding it. |
+| Strict JSON: duplicate keys, trailing commas, malformed escapes | A strict RFC 8259 reader: `\u` escapes take exactly four hexadecimal digits; duplicate keys are found with a set, in linear time. |
+| Deep nesting in `reportPackage.json` | Bounded at 32 levels, below `Limits::max_depth`, so the recursive reader needs little stack on any thread. |
+
+### URLs and paths (CLI `Folder` source)
+
+| Threat | Control today |
+|---|---|
+| `file:///etc/passwd`, paths outside the filing folder, `..` | Only `file:` URLs below the folder of the document are read, checked before and after canonicalization. |
+| Symlinks leading out of the folder | Canonicalization resolves them; a target outside the folder is not read. |
+| `http:`, `https:`, `jar:`, `data:` and other schemes | Not supplied. |
+
+### Output (CLI)
+
+| Threat | Control today |
+|---|---|
+| Characters breaking JSON or NDJSON | serde_json escapes every control character; NDJSON lines are single JSON values. |
+| ANSI escape sequences and line breaks in `--format table` | Control characters, including C1 and line separators, are replaced before printing. |
+
+### CLI arguments and bindings
+
+The integrator chooses the files and options, so arguments are trusted. The input file
+named on the command line is read whole before `max_document_bytes` is checked. Bindings
+do not exist yet; when they do, each entry point they expose inherits the limits of the
+core and must be added to the fuzz targets and to the hostile corpus.
+
+## Testing
+
+- `fuzz/`: one cargo-fuzz target per public entry point.
+- `fuzz/hostile/`: one minimal synthetic input per attack, explained in its README.
+  Inputs too large to commit are generated by the tests themselves.
+- `crates/ixtick-core/tests/hostile.rs` and `crates/ixtick-cli/tests/hostile.rs`: check
+  the property of each attack with a time limit.

@@ -3,6 +3,7 @@
 //! (Taxonomy Packages 1.0).
 
 use std::{
+    collections::HashMap,
     io::{Cursor, Read},
     sync::Arc,
 };
@@ -10,7 +11,7 @@ use std::{
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
-use super::{DocumentSource, SourceError};
+use super::{DocumentSource, SourceError, rewrites::Rewrites};
 use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
@@ -20,7 +21,7 @@ use crate::{
     },
 };
 
-const METADATA: &str = "META-INF/taxonomyPackage.xml";
+pub(super) const METADATA: &str = "META-INF/taxonomyPackage.xml";
 const CATALOG: &str = "META-INF/catalog.xml";
 
 /// A taxonomy package, read from the bytes of its ZIP archive. It supplies the
@@ -57,8 +58,7 @@ pub struct TaxonomyPackage {
     limits: Limits,
     layout: Layout,
     metadata: Metadata,
-    /// URL prefixes and the folder of the archive each maps to, longest prefix first.
-    rewrites: Vec<(String, String)>,
+    rewrites: Rewrites,
 }
 
 /// How a [`TaxonomyPackage`] maps URLs onto its files.
@@ -118,28 +118,19 @@ impl TaxonomyPackage {
         let archive = ZipArchive::new(Cursor::new(Arc::<[u8]>::from(archive)))
             .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
         limits.check(Limit::PackageEntries, archive.len())?;
-        let mut package = Self {
-            archive,
-            limits,
-            layout: Layout::Standard,
-            metadata: Metadata::default(),
-            rewrites: Vec::new(),
-        };
-        let names = package
-            .archive
+        check_entries_apart(&archive)
+            .map_err(|error| invalid("tpe:invalidArchiveFormat", error))?;
+        let names = archive
             .file_names()
             .map(|name| name.map(std::borrow::Cow::into_owned))
             .collect::<std::result::Result<Vec<String>, _>>()
             .map_err(|error| invalid("tpe:invalidArchiveFormat", error.to_string()))?;
         let top = top_folder(&names)?;
         let metadata = format!("{top}/{METADATA}");
-        if package.archive.index_for_name(&metadata).is_some() {
-            package.metadata = read_metadata(&package.file(&metadata)?, limits)?;
-            let catalog = format!("{top}/{CATALOG}");
-            if package.archive.index_for_name(&catalog).is_some() {
-                package.rewrites = read_catalog(&package.file(&catalog)?, &top, limits)?;
-            }
-        } else if names
+        if archive.index_for_name(&metadata).is_some() {
+            return Self::standard(archive, &top, limits);
+        }
+        if names
             .iter()
             .any(|name| name.starts_with(&format!("{top}/META-INF/")))
         {
@@ -147,13 +138,36 @@ impl TaxonomyPackage {
                 "tpe:metadataFileNotFound",
                 format!("it has no {metadata}"),
             ));
-        } else {
-            package.layout = Layout::Mirror;
-            package.rewrites = mirror(&names, &top)?;
         }
-        package
-            .rewrites
-            .sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        let rewrites = Rewrites::new(mirror(&names, &top)?);
+        Ok(Self {
+            archive,
+            limits,
+            layout: Layout::Mirror,
+            metadata: Metadata::default(),
+            rewrites,
+        })
+    }
+
+    /// The package whose metadata is in `top/META-INF` of `archive`, which has been
+    /// checked against the limits already.
+    pub(super) fn standard(
+        archive: ZipArchive<Cursor<Arc<[u8]>>>,
+        top: &str,
+        limits: Limits,
+    ) -> Result<Self> {
+        let mut package = Self {
+            archive,
+            limits,
+            layout: Layout::Standard,
+            metadata: Metadata::default(),
+            rewrites: Rewrites::default(),
+        };
+        package.metadata = read_metadata(&package.file(&format!("{top}/{METADATA}"))?, limits)?;
+        let catalog = format!("{top}/{CATALOG}");
+        if package.archive.index_for_name(&catalog).is_some() {
+            package.rewrites = Rewrites::new(read_catalog(&package.file(&catalog)?, top, limits)?);
+        }
         Ok(package)
     }
 
@@ -171,30 +185,13 @@ impl TaxonomyPackage {
 
     /// The decompressed bytes of the entry `name`.
     fn file(&self, name: &str) -> Result<Vec<u8>> {
-        let error = |error: String| invalid("tpe:invalidArchiveFormat", format!("{name}: {error}"));
-        let mut archive = self.archive.clone();
-        let file = archive
-            .by_name(name)
-            .map_err(|failure| error(failure.to_string()))?;
-        let max = self.limits.max(Limit::DocumentBytes);
-        let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
-        self.limits.check(Limit::DocumentBytes, declared)?;
-        let mut bytes = Vec::new();
-        // The declared size can lie: reading one byte past the limit tells.
-        let bound = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
-        file.take(bound)
-            .read_to_end(&mut bytes)
-            .map_err(|failure| error(failure.to_string()))?;
-        self.limits.check(Limit::DocumentBytes, bytes.len())?;
-        Ok(bytes)
+        entry(&self.archive, name, self.limits)
+            .map_err(|error| error.with_code("tpe:invalidArchiveFormat"))
     }
 
     /// The entry a URL maps to, by the longest prefix that matches it.
     fn entry_of(&self, url: &str) -> Option<String> {
-        let (prefix, folder) = self
-            .rewrites
-            .iter()
-            .find(|(prefix, _)| url.starts_with(prefix.as_str()))?;
+        let (prefix, folder) = self.rewrites.longest_prefix(url)?;
         let rest = url.get(prefix.len()..)?;
         let rest = rest.split(['?', '#']).next().unwrap_or(rest);
         Some(format!("{folder}{}", percent_decode(rest)?))
@@ -213,6 +210,86 @@ impl DocumentSource for TaxonomyPackage {
             .map(Some)
             .map_err(|error| SourceError::new(error.to_string()))
     }
+}
+
+/// Why an entry of an archive could not be read.
+pub(super) enum EntryError {
+    /// The archive is broken.
+    Archive(String),
+    /// The entry is larger than the limits allow.
+    Limit(Error),
+}
+
+impl EntryError {
+    pub(super) fn with_code(self, code: &'static str) -> Error {
+        match self {
+            Self::Archive(message) => invalid(code, message),
+            Self::Limit(error) => error,
+        }
+    }
+}
+
+/// The decompressed bytes of the entry `name` of `archive`, bound by
+/// [`Limits::max_document_bytes`].
+pub(super) fn entry(
+    archive: &ZipArchive<Cursor<Arc<[u8]>>>,
+    name: &str,
+    limits: Limits,
+) -> std::result::Result<Vec<u8>, EntryError> {
+    let error = |error: String| EntryError::Archive(format!("{name}: {error}"));
+    let mut archive = archive.clone();
+    let file = archive
+        .by_name(name)
+        .map_err(|failure| error(failure.to_string()))?;
+    let max = limits.max(Limit::DocumentBytes);
+    let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
+    limits
+        .check(Limit::DocumentBytes, declared)
+        .map_err(EntryError::Limit)?;
+    let mut bytes = Vec::new();
+    // The declared size can lie: reading one byte past the limit tells.
+    let bound = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+    file.take(bound)
+        .read_to_end(&mut bytes)
+        .map_err(|failure| error(failure.to_string()))?;
+    limits
+        .check(Limit::DocumentBytes, bytes.len())
+        .map_err(EntryError::Limit)?;
+    Ok(bytes)
+}
+
+/// Checks that no two entries of `archive` share bytes. The ZIP format allows several
+/// central directory records to point at one compressed stream, which would then be
+/// decompressed once for each name. Each entry spans from its local header to the end
+/// of its data, at the compressed size of its central directory record: the size the
+/// zip crate bounds the reading of the entry with.
+pub(super) fn check_entries_apart(
+    archive: &ZipArchive<Cursor<Arc<[u8]>>>,
+) -> std::result::Result<(), String> {
+    let mut archive = archive.clone();
+    let mut spans = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index_raw(index)
+            .map_err(|error| error.to_string())?;
+        let name = String::from_utf8_lossy(file.name_raw()).into_owned();
+        // by_index_raw has read the local header, which gives where the data starts;
+        // the compressed size comes from the central directory.
+        let end = file
+            .data_start()
+            .and_then(|start| start.checked_add(file.compressed_size()))
+            .ok_or_else(|| format!("{name}: its data ends beyond the archive"))?;
+        spans.push((file.header_start(), end, name));
+    }
+    spans.sort_unstable();
+    for pair in spans.windows(2) {
+        if let [(_, end, first), (start, _, second)] = pair
+            && start < end
+        {
+            return Err(format!("{first} and {second} overlap in the archive"));
+        }
+    }
+    Ok(())
 }
 
 /// The single folder every entry is in.
@@ -242,7 +319,7 @@ fn top_folder(names: &[String]) -> Result<String> {
 }
 
 /// The rewrites of an archive whose folders below `top` are host names.
-fn mirror(names: &[String], top: &str) -> Result<Vec<(String, String)>> {
+fn mirror(names: &[String], top: &str) -> Result<HashMap<String, String>> {
     let mut hosts: Vec<&str> = names
         .iter()
         .filter_map(|name| name.strip_prefix(top)?.strip_prefix('/')?.split_once('/'))
@@ -278,7 +355,7 @@ fn is_host(name: &str) -> bool {
 
 /// Decodes the `%XX` escapes of a URL path, as archive entries are named without
 /// them.
-fn percent_decode(path: &str) -> Option<String> {
+pub(super) fn percent_decode(path: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(path.len());
     let mut rest = path.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
@@ -403,16 +480,16 @@ fn catalog_error(message: impl Into<String>) -> Error {
 
 /// The rewrites of `META-INF/catalog.xml`, with each prefix resolved against the
 /// folder of the catalog inside `top`.
-fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<Vec<(String, String)>> {
+fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<HashMap<String, String>> {
     let mut reader =
         XmlReader::new(bytes, limits).map_err(|error| catalog_error(error.to_string()))?;
     let rewrites = read_rewrites(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
         error => catalog_error(error.to_string()),
     })?;
-    let mut resolved: Vec<(String, String)> = Vec::new();
+    let mut resolved = HashMap::with_capacity(rewrites.len());
     for (start, prefix) in rewrites {
-        if resolved.iter().any(|(other, _)| *other == start) {
+        if resolved.contains_key(&start) {
             return Err(invalid(
                 "tpe:multipleRewriteURIsForStartString",
                 format!("`{start}` is rewritten more than once"),
@@ -421,7 +498,7 @@ fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<Vec<(String, 
         let folder = resolve(&format!("{top}/META-INF/"), &prefix)
             .filter(|folder| folder.starts_with(&format!("{top}/")))
             .ok_or_else(|| catalog_error(format!("`{prefix}` leads out of the package")))?;
-        resolved.push((start, folder));
+        resolved.insert(start, folder);
     }
     Ok(resolved)
 }
@@ -475,6 +552,105 @@ fn resolve(base: &str, relative: &str) -> Option<String> {
         }
     }
     Some(format!("{}/", segments.join("/")))
+}
+
+/// Patches the tests of packages apply to archives to make them hostile.
+#[cfg(test)]
+pub(super) mod surgery {
+    const END_OF_DIRECTORY: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+
+    fn u16_at(bytes: &[u8], at: usize) -> usize {
+        let field = bytes.get(at..at + 2).unwrap();
+        usize::from(u16::from_le_bytes(field.try_into().unwrap()))
+    }
+
+    fn u32_at(bytes: &[u8], at: usize) -> usize {
+        let field = bytes.get(at..at + 4).unwrap();
+        usize::try_from(u32::from_le_bytes(field.try_into().unwrap())).unwrap()
+    }
+
+    fn put_u32(bytes: &mut [u8], at: usize, value: usize) {
+        let value = u32::try_from(value).unwrap().to_le_bytes();
+        bytes.get_mut(at..at + 4).unwrap().copy_from_slice(&value);
+    }
+
+    /// The offset of the end of central directory record, of the central directory
+    /// and the offsets of its records with their names.
+    fn directory(archive: &[u8]) -> (usize, Vec<(usize, String)>) {
+        let end = archive
+            .windows(4)
+            .rposition(|window| window == END_OF_DIRECTORY)
+            .unwrap();
+        let mut at = u32_at(archive, end + 16);
+        let mut records = Vec::new();
+        for _ in 0..u16_at(archive, end + 10) {
+            let name_length = u16_at(archive, at + 28);
+            let name = archive.get(at + 46..at + 46 + name_length).unwrap();
+            records.push((at, String::from_utf8(name.to_vec()).unwrap()));
+            at += 46 + name_length + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        }
+        (end, records)
+    }
+
+    fn record_of(archive: &[u8], name: &str) -> usize {
+        let (_, records) = directory(archive);
+        records
+            .into_iter()
+            .find_map(|(at, record)| (record == name).then_some(at))
+            .unwrap()
+    }
+
+    /// `archive` with its central directory naming the data of `shared` again under
+    /// each of `aliases`, which have the length of `shared`'s name: entries that
+    /// overlap.
+    pub(in crate::dts) fn overlapping(archive: &[u8], shared: &str, aliases: &[&str]) -> Vec<u8> {
+        let (end, _) = directory(archive);
+        let at = record_of(archive, shared);
+        let length = 46 + shared.len() + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        let record = archive.get(at..at + length).unwrap();
+        let directory_end = u32_at(archive, end + 16) + u32_at(archive, end + 12);
+        let mut patched = archive.get(..directory_end).unwrap().to_vec();
+        for alias in aliases {
+            assert_eq!(alias.len(), shared.len());
+            let mut copy = record.to_vec();
+            copy.get_mut(46..46 + alias.len())
+                .unwrap()
+                .copy_from_slice(alias.as_bytes());
+            patched.extend(copy);
+        }
+        let mut tail = archive.get(end..).unwrap().to_vec();
+        let count = u16::try_from(u16_at(archive, end + 10) + aliases.len())
+            .unwrap()
+            .to_le_bytes();
+        tail.get_mut(8..10).unwrap().copy_from_slice(&count);
+        tail.get_mut(10..12).unwrap().copy_from_slice(&count);
+        put_u32(
+            &mut tail,
+            12,
+            u32_at(archive, end + 12) + aliases.len() * length,
+        );
+        patched.extend(tail);
+        patched
+    }
+
+    /// `archive` with the compressed size of entry `name` declared as `size` in its
+    /// local header and its central directory record, as a lying writer would.
+    pub(in crate::dts) fn declared_compressed_size(
+        archive: &[u8],
+        name: &str,
+        size: usize,
+    ) -> Vec<u8> {
+        let mut patched = archive.to_vec();
+        let at = record_of(archive, name);
+        put_u32(&mut patched, at + 20, size);
+        put_u32(&mut patched, u32_at(archive, at + 42) + 18, size);
+        patched
+    }
+
+    /// The compressed size the central directory declares for entry `name`.
+    pub(in crate::dts) fn compressed_size(archive: &[u8], name: &str) -> usize {
+        u32_at(archive, record_of(archive, name) + 20)
+    }
 }
 
 #[cfg(test)]
@@ -733,5 +909,47 @@ mod tests {
                 .unwrap();
         let error = package.document("https://x.example.com/big").unwrap_err();
         assert!(error.to_string().contains("document size"), "{error}");
+    }
+
+    #[test]
+    fn overlapping_entries_are_rejected_before_any_is_decompressed() {
+        let files = [
+            ("t/META-INF/taxonomyPackage.xml", METADATA_XML),
+            ("t/a.xsd", "<schema/>"),
+        ];
+        let bytes = surgery::overlapping(&archive(&files), "t/a.xsd", &["t/b.xsd"]);
+        assert_eq!(
+            code(TaxonomyPackage::read(bytes)),
+            Some("tpe:invalidArchiveFormat")
+        );
+    }
+
+    #[test]
+    fn data_past_a_declared_compressed_size_is_never_read() {
+        let content = "<schema>".repeat(1024) + "</schema>";
+        let files = [
+            ("t/META-INF/taxonomyPackage.xml", METADATA_XML),
+            (
+                "t/META-INF/catalog.xml",
+                &catalog_xml(
+                    r#"<rewriteURI uriStartString="http://example.com/" rewritePrefix="../e/"/>"#,
+                ),
+            ),
+            ("t/e/a.xsd", &content),
+            ("t/e/b.xsd", "<schema/>"),
+        ];
+        let plain = archive(&files);
+        let half = surgery::compressed_size(&plain, "t/e/a.xsd") / 2;
+        let package =
+            TaxonomyPackage::read(surgery::declared_compressed_size(&plain, "t/e/a.xsd", half))
+                .unwrap();
+        assert!(package.document("http://example.com/a.xsd").is_err());
+        assert_eq!(
+            package
+                .document("http://example.com/b.xsd")
+                .unwrap()
+                .as_deref(),
+            Some(&b"<schema/>"[..])
+        );
     }
 }

@@ -1,0 +1,581 @@
+//! Checks the property of every attack in the hostile corpus (`fuzz/hostile/`, see its
+//! README) and of attacks too large to commit, which are generated here. Each attack
+//! runs with a time limit.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test fails loudly on purpose"
+)]
+
+use std::{
+    cell::Cell,
+    fmt::Write as _,
+    fs,
+    io::{Cursor, Write as _},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, RecvTimeoutError},
+    thread,
+    time::Duration,
+};
+
+use ixtick_core::{
+    Error, FactValue, Report, ReportPackage, Result, Taxonomy, TaxonomyLoader, TaxonomyPackage,
+    dts::{DocumentSource, SourceError},
+};
+use rust_decimal::Decimal;
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+/// Generous for a debug build reading a small input, far below what a superlinear
+/// algorithm needs on the generated attacks.
+const SMALL: Duration = Duration::from_secs(10);
+const LARGE: Duration = Duration::from_secs(30);
+
+fn corpus() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/hostile")
+}
+
+fn input(name: &str) -> Vec<u8> {
+    fs::read(corpus().join(name)).unwrap()
+}
+
+/// Runs `work` on another thread, failing when it panics or takes longer than `limit`.
+fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(work()).unwrap_or_default());
+    match receiver.recv_timeout(limit) {
+        Ok(value) => value,
+        Err(RecvTimeoutError::Timeout) => panic!("took longer than {limit:?}"),
+        Err(RecvTimeoutError::Disconnected) => panic!("panicked"),
+    }
+}
+
+fn read(name: &str) -> Result<Report> {
+    let bytes = input(name);
+    within(SMALL, move || ixtick_core::read_inline(&bytes))
+}
+
+fn is_xml_error(result: &Result<Report>) -> bool {
+    matches!(result, Err(Error::Xml { .. }))
+}
+
+fn is_number_error(result: &Result<Report>) -> bool {
+    matches!(
+        result,
+        Err(Error::InvalidNumber { .. }
+            | Error::NumberOutOfRange { .. }
+            | Error::InvalidAttribute { .. })
+    )
+}
+
+fn text_values(report: &Report) -> Vec<&str> {
+    report
+        .facts
+        .iter()
+        .filter_map(|fact| match &fact.value {
+            FactValue::Text(text) => Some(text.as_str()),
+            FactValue::Nil | FactValue::Numeric(_) => None,
+        })
+        .collect()
+}
+
+/// The property an attack must keep, checked on the result of reading it.
+type Property = fn(&Result<Report>) -> bool;
+
+/// Corpus inputs read as an Inline XBRL document, each with the property it must keep.
+const DOCUMENTS: [(&str, Property); 20] = [
+    ("entities/billion-laughs.htm", is_xml_error),
+    ("entities/xxe-file.htm", is_xml_error),
+    ("entities/xxe-network.htm", is_xml_error),
+    ("entities/external-dtd.htm", is_xml_error),
+    ("entities/parameter-entity.htm", |result| {
+        result
+            .as_ref()
+            .is_ok_and(|report| text_values(report) == ["x"])
+    }),
+    ("exhaustion/deep-nesting.htm", |result| {
+        matches!(result, Err(Error::LimitExceeded { .. }))
+    }),
+    ("cycles/continuation-loop.htm", |result| {
+        matches!(result, Err(Error::ContinuationReused { .. }))
+    }),
+    ("cycles/continuation-self.htm", |result| {
+        matches!(result, Err(Error::ContinuationReused { .. }))
+    }),
+    ("cycles/continuation-nested.htm", |result| {
+        matches!(result, Err(Error::NestedContinuation { .. }))
+    }),
+    ("numbers/beyond-decimal.htm", is_number_error),
+    ("numbers/beyond-decimal-scale.htm", is_number_error),
+    ("numbers/extreme-scale.htm", is_number_error),
+    ("numbers/decimals-out-of-range.htm", is_number_error),
+    ("numbers/doubled-sign.htm", is_number_error),
+    ("numbers/negative-display.htm", is_number_error),
+    ("numbers/exponent.htm", is_number_error),
+    ("numbers/fullwidth-digits.htm", is_number_error),
+    ("encoding/nul-reference.htm", is_xml_error),
+    ("encoding/surrogate-reference.htm", is_xml_error),
+    ("semantic/duplicate-id.htm", |result| {
+        matches!(result, Err(Error::DuplicateId { .. }))
+    }),
+];
+
+const PATHS: [&str; 5] = [
+    "paths/schema-ref-local-file.htm",
+    "paths/schema-ref-outside-folder.htm",
+    "paths/schema-ref-metadata-service.htm",
+    "paths/schema-ref-jar.htm",
+    "paths/schema-ref-data.htm",
+];
+
+/// Corpus inputs checked by their own tests below, or by the CLI hostile tests (the
+/// `output` folder).
+const CHECKED_ELSEWHERE: [&str; 3] = [
+    "semantic/duplicate-context.htm",
+    "regulator/sec-transformation-without-profile.htm",
+    "output/",
+];
+
+fn corpus_files(directory: &Path, files: &mut Vec<String>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            corpus_files(&path, files);
+        } else if path.file_name().is_some_and(|name| name != "README.md") {
+            let relative = path.strip_prefix(corpus()).unwrap();
+            files.push(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn every_corpus_input_is_checked() {
+    let mut files = Vec::new();
+    corpus_files(&corpus(), &mut files);
+    let checked = |file: &str| {
+        DOCUMENTS.iter().any(|(name, _)| *name == file)
+            || PATHS.contains(&file)
+            || CHECKED_ELSEWHERE
+                .iter()
+                .any(|name| file == *name || (name.ends_with('/') && file.starts_with(name)))
+    };
+    let unchecked: Vec<&String> = files.iter().filter(|file| !checked(file)).collect();
+    assert!(unchecked.is_empty(), "no test checks {unchecked:?}");
+}
+
+#[test]
+fn documents_of_the_corpus_keep_their_property() {
+    for (name, holds) in DOCUMENTS {
+        let result = read(name);
+        assert!(holds(&result), "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn duplicate_contexts_are_rejected() {
+    let result = read("semantic/duplicate-context.htm");
+    assert!(
+        matches!(&result, Err(Error::DuplicateId { id, .. }) if id == "c"),
+        "{result:?}"
+    );
+}
+
+/// A source that supplies nothing and notes every URL it is asked for.
+#[derive(Default)]
+struct Recording(std::cell::RefCell<Vec<String>>);
+
+impl DocumentSource for Recording {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        self.0.borrow_mut().push(url.to_owned());
+        Ok(None)
+    }
+}
+
+#[test]
+fn references_out_of_the_filing_are_only_asked_of_the_source() {
+    for name in PATHS {
+        let report = read(name).unwrap();
+        let taxonomy = within(SMALL, move || {
+            let source = Recording::default();
+            let taxonomy =
+                ixtick_core::load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
+            (taxonomy, source.0.into_inner())
+        });
+        let (taxonomy, asked) = taxonomy;
+        assert!(taxonomy.documents.is_empty(), "{name}");
+        assert_eq!(taxonomy.missing, asked, "{name}");
+    }
+}
+
+#[cfg(feature = "sec")]
+#[test]
+fn transformations_of_a_regulator_apply_only_when_it_is_chosen() {
+    let name = "regulator/sec-transformation-without-profile.htm";
+    let error = read(name).unwrap_err();
+    assert!(matches!(error, Error::Transform { .. }), "{error:?}");
+    assert!(error.to_string().contains("`sec` regulator"), "{error}");
+    let sec = ixtick_core::Profile::named("sec").unwrap().reader();
+    let report = sec.read(&input(name)).unwrap();
+    let values: Vec<Option<Decimal>> = report
+        .facts
+        .iter()
+        .map(|fact| fact.value.as_numeric())
+        .collect();
+    assert_eq!(values, [Some(Decimal::ONE)]);
+}
+
+fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in files {
+        writer
+            .start_file(*name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+const METADATA: &[u8] = br#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package">
+    <tp:identifier>urn:hostile</tp:identifier><tp:name>Hostile</tp:name>
+  </tp:taxonomyPackage>"#;
+
+/// The members of the `reportPackage.json` of an Inline XBRL report package, without
+/// the closing brace, so that tests can add more.
+const INLINE_PACKAGE: &str =
+    r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}"#;
+
+const PACKAGE_URL: &str = "file:///filings/acme.xbri";
+
+/// The URL of the extension schema of the packages of [`packaged_taxonomy`].
+const PACKAGED_SCHEMA: &str = "file:///filings/acme.xbri/acme/e/ex.xsd";
+
+/// A report package with `json` as its `reportPackage.json`, one Inline XBRL report
+/// and `files`.
+fn report_package(json: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("acme/META-INF/reportPackage.json", json.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+    ];
+    entries.extend_from_slice(files);
+    archive(&entries)
+}
+
+/// An Inline XBRL report package holding `files`.
+fn inline_package(files: &[(&str, &[u8])]) -> Vec<u8> {
+    report_package(&format!("{INLINE_PACKAGE}}}"), files)
+}
+
+/// An Inline XBRL report package that is also a taxonomy package with `catalog`,
+/// whose extension schema is `schema`.
+fn packaged_taxonomy(catalog: &str, schema: &str) -> Vec<u8> {
+    inline_package(&[
+        ("acme/META-INF/taxonomyPackage.xml", METADATA),
+        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
+        ("acme/e/ex.xsd", schema.as_bytes()),
+    ])
+}
+
+/// Reads the package `bytes` and loads the taxonomy of [`PACKAGED_SCHEMA`] from it,
+/// within the time limit for large inputs.
+fn load_packaged_schema(bytes: Vec<u8>) -> Result<Taxonomy> {
+    within(LARGE, move || {
+        let package = ReportPackage::read(PACKAGE_URL, bytes)?;
+        TaxonomyLoader::new(&package).load(&[PACKAGED_SCHEMA.to_owned()], BASE)
+    })
+}
+
+/// A catalog rewriting each of `starts` to the folder `a`.
+fn catalog(starts: impl IntoIterator<Item = String>) -> String {
+    let mut catalog =
+        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
+    for start in starts {
+        write!(
+            catalog,
+            r#"<rewriteURI uriStartString="{start}" rewritePrefix="../a/"/>"#
+        )
+        .unwrap();
+    }
+    catalog.push_str("</catalog>");
+    catalog
+}
+
+#[test]
+fn report_package_json_with_many_keys_is_read_in_linear_time() {
+    const KEYS: usize = 160_000;
+    let mut json = INLINE_PACKAGE.to_owned();
+    for index in 0..KEYS {
+        write!(json, r#", "k{index}": 0"#).unwrap();
+    }
+    json.push('}');
+    let bytes = report_package(&json, &[]);
+    let package = within(LARGE, move || {
+        ReportPackage::read(PACKAGE_URL, bytes).map(|_| ())
+    });
+    assert!(package.is_ok());
+}
+
+const BASE: &str = "file:///filing/r.htm";
+
+const LINKBASE: &str = r#"<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+    xmlns:xml="http://www.w3.org/XML/1998/namespace">"#;
+
+fn schema(linkbases: &[String], elements: &str) -> String {
+    let mut references = String::new();
+    for href in linkbases {
+        write!(
+            references,
+            r#"<link:linkbaseRef xlink:type="simple" xlink:href="{href}"
+                xlink:arcrole="http://www.w3.org/1999/xlink/properties/linkbase"/>"#
+        )
+        .unwrap();
+    }
+    format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+            xmlns:xbrli="http://www.xbrl.org/2003/instance"
+            xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+            xmlns:link="http://www.xbrl.org/2003/linkbase"
+            xmlns:xlink="http://www.w3.org/1999/xlink" targetNamespace="urn:ex">
+          <xs:annotation><xs:appinfo>{references}</xs:appinfo></xs:annotation>
+          {elements}
+        </xs:schema>"#
+    )
+}
+
+/// A source that hands out the documents of another and counts their bytes.
+struct Counting<'s> {
+    inner: &'s dyn DocumentSource,
+    bytes: Cell<usize>,
+}
+
+impl DocumentSource for Counting<'_> {
+    fn document(&self, url: &str) -> std::result::Result<Option<Vec<u8>>, SourceError> {
+        let document = self.inner.document(url)?;
+        let size = document.as_ref().map_or(0, Vec::len);
+        self.bytes.set(self.bytes.get().saturating_add(size));
+        Ok(document)
+    }
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> usize {
+    let value = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    usize::try_from(value).unwrap()
+}
+
+/// `archive` with its central directory naming the data of `shared` again under each
+/// of `aliases`, which have the length of `shared`'s name: entries that overlap.
+fn overlapping(archive: &[u8], shared: &str, aliases: &[String]) -> Vec<u8> {
+    let end = archive
+        .windows(4)
+        .rposition(|window| window == [0x50, 0x4b, 0x05, 0x06])
+        .unwrap();
+    let entries = u16_at(archive, end + 10);
+    let directory_size = u32_at(archive, end + 12);
+    let directory = u32_at(archive, end + 16);
+    let mut at = directory;
+    let record = loop {
+        let length =
+            46 + u16_at(archive, at + 28) + u16_at(archive, at + 30) + u16_at(archive, at + 32);
+        let record = &archive[at..at + length];
+        if &record[46..46 + u16_at(archive, at + 28)] == shared.as_bytes() {
+            break record;
+        }
+        at += length;
+    };
+    let mut patched = archive[..directory + directory_size].to_vec();
+    for alias in aliases {
+        assert_eq!(alias.len(), shared.len());
+        let mut copy = record.to_vec();
+        copy[46..46 + alias.len()].copy_from_slice(alias.as_bytes());
+        patched.extend(copy);
+    }
+    let added = aliases.len() * record.len();
+    let mut tail = archive[end..].to_vec();
+    let count = u16::try_from(entries + aliases.len())
+        .unwrap()
+        .to_le_bytes();
+    tail[8..10].copy_from_slice(&count);
+    tail[10..12].copy_from_slice(&count);
+    let size = u32::try_from(directory_size + added).unwrap().to_le_bytes();
+    tail[12..16].copy_from_slice(&size);
+    patched.extend(tail);
+    patched
+}
+
+#[test]
+fn overlapping_entries_are_not_decompressed_again() {
+    const COPIES: usize = 64;
+    let padding = " ".repeat(1024 * 1024);
+    let big = format!("{LINKBASE}{padding}</link:linkbase>");
+    let names: Vec<String> = (0..COPIES)
+        .map(|index| format!("acme/e/e{index:02}.xml"))
+        .collect();
+    let references: Vec<String> = (0..COPIES)
+        .map(|index| format!("e{index:02}.xml"))
+        .collect();
+    let entry = schema(&references, "");
+    let plain = inline_package(&[
+        ("acme/e/ex.xsd", entry.as_bytes()),
+        ("acme/e/e00.xml", big.as_bytes()),
+    ]);
+    let bytes = overlapping(&plain, "acme/e/e00.xml", names.get(1..).unwrap());
+    let Ok(package) = ReportPackage::read(PACKAGE_URL, bytes) else {
+        return;
+    };
+    let limit = big.len().saturating_mul(2);
+    let (loaded, bytes) = within(LARGE, move || load_counting(&package, PACKAGED_SCHEMA));
+    assert!(
+        matches!(loaded, Err(Error::LimitExceeded { .. })) || bytes <= limit,
+        "decompressed {bytes} bytes from one entry of {} bytes",
+        big.len()
+    );
+}
+
+fn package_code(result: &Result<ReportPackage>) -> Option<&'static str> {
+    match result {
+        Err(Error::InvalidPackage { code, .. }) => Some(code),
+        _ => None,
+    }
+}
+
+#[test]
+fn report_package_json_rejects_signs_in_unicode_escapes() {
+    let json =
+        r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbr\u+069"}}"#;
+    let result = ReportPackage::read(PACKAGE_URL, report_package(json, &[]));
+    assert_eq!(package_code(&result), Some("rpe:invalidJSON"));
+}
+
+/// Set when this test binary runs again as a child to read a nested JSON on a small
+/// stack, so that a stack overflow aborts the child and not the whole run.
+const NESTED_JSON_CHILD: &str = "IXTICK_HOSTILE_NESTED_JSON_CHILD";
+
+#[test]
+fn report_package_json_at_the_depth_limit_needs_little_stack() {
+    if std::env::var_os(NESTED_JSON_CHILD).is_some() {
+        let depth = ixtick_core::Limits::default().max_depth.saturating_sub(1);
+        let json = format!(
+            r#"{}, "x": {}{}}}"#,
+            INLINE_PACKAGE,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        let bytes = report_package(&json, &[]);
+        let reader = thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || ReportPackage::read(PACKAGE_URL, bytes).map(|_| ()));
+        let result = reader.unwrap().join();
+        assert!(result.is_ok());
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "report_package_json_at_the_depth_limit_needs_little_stack",
+            "--exact",
+        ])
+        .env(NESTED_JSON_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// Loads `schema` from `source`, returning the result and the bytes it handed out.
+fn load_counting(source: &(dyn DocumentSource + Send + Sync), schema: &str) -> (Result<()>, usize) {
+    let source = Counting {
+        inner: source,
+        bytes: Cell::new(0),
+    };
+    let loaded = TaxonomyLoader::new(&source).load(&[schema.to_owned()], BASE);
+    (loaded.map(|_| ()), source.bytes.get())
+}
+
+#[test]
+fn a_packaged_document_is_read_once_whatever_its_query() {
+    const REFERENCES: usize = 64;
+    let padding = " ".repeat(1024 * 1024);
+    let big = format!("{LINKBASE}{padding}</link:linkbase>");
+    let references: Vec<String> = (0..REFERENCES)
+        .map(|index| format!("big.xml?{index}"))
+        .collect();
+    let entry = schema(&references, "");
+    let distinct = entry.len().saturating_add(big.len());
+    let report_package = ReportPackage::read(
+        PACKAGE_URL,
+        inline_package(&[
+            ("acme/e/ex.xsd", entry.as_bytes()),
+            ("acme/e/big.xml", big.as_bytes()),
+        ]),
+    )
+    .unwrap();
+    let catalog = br#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+        <rewriteURI uriStartString="http://example.com/" rewritePrefix="../e/"/>
+      </catalog>"#;
+    let taxonomy_package = TaxonomyPackage::read(archive(&[
+        ("t/META-INF/taxonomyPackage.xml", METADATA),
+        ("t/META-INF/catalog.xml", catalog),
+        ("t/e/ex.xsd", entry.as_bytes()),
+        ("t/e/big.xml", big.as_bytes()),
+    ]))
+    .unwrap();
+    let (from_report_package, from_taxonomy_package) = within(LARGE, move || {
+        (
+            load_counting(&report_package, PACKAGED_SCHEMA),
+            load_counting(&taxonomy_package, "http://example.com/ex.xsd"),
+        )
+    });
+    for (loaded, bytes) in [from_report_package, from_taxonomy_package] {
+        assert!(
+            matches!(loaded, Err(Error::LimitExceeded { .. })) || bytes <= distinct,
+            "read {bytes} bytes from {distinct} bytes of distinct documents"
+        );
+    }
+}
+
+/// A catalog with `rewrites` distinct start strings.
+fn large_catalog(rewrites: usize) -> String {
+    catalog((0..rewrites).map(|index| format!("http://example.com/{index}/")))
+}
+
+#[test]
+fn rewrites_of_a_large_catalog_are_read_in_linear_time() {
+    let catalog = large_catalog(160_000);
+    let bytes = archive(&[
+        ("t/META-INF/taxonomyPackage.xml", METADATA),
+        ("t/META-INF/catalog.xml", catalog.as_bytes()),
+    ]);
+    let package = within(LARGE, move || TaxonomyPackage::read(bytes).map(|_| ()));
+    assert!(package.is_ok());
+}
+
+#[test]
+fn the_large_catalog_of_a_report_package_is_read_in_linear_time() {
+    const DOCUMENTS: usize = 4_000;
+    let catalog = large_catalog(160_000);
+    let references: Vec<String> = (0..DOCUMENTS)
+        .map(|index| format!("http://example.com/{index}/missing.xml"))
+        .collect();
+    let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
+    assert_eq!(loaded.unwrap().missing.len(), DOCUMENTS);
+}
+
+#[test]
+fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
+    const LENGTHS: usize = 4_000;
+    let long = format!("http://e.com/{}", "a".repeat(LENGTHS));
+    let catalog = catalog((1..=LENGTHS).map(|length| long.get(..13 + length).unwrap().to_owned()));
+    // As long as the longest start string, and begun by none but the shortest.
+    let unmatched = format!("http://e.com/a{}", "b".repeat(LENGTHS));
+    let references: Vec<String> = (0..LENGTHS)
+        .map(|index| format!("{unmatched}/{index}.xml"))
+        .collect();
+    let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
+    assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
+}

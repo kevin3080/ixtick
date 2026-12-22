@@ -105,9 +105,12 @@ fn split(href: &str) -> (&str, &str) {
     href.split_once('#').unwrap_or((href, ""))
 }
 
-/// The absolute URL of a document part of an `href`, resolved against `base`.
+/// The absolute URL of a document part of an `href`, resolved against `base`. The
+/// query is dropped too: the folders and packages that supply documents ignore it,
+/// so URLs that differ only in their query name one document, read once.
 fn document_url(base: &Url, document: &str) -> Option<Url> {
     let mut url = base.join(document).ok()?;
+    url.set_query(None);
     url.set_fragment(None);
     Some(url)
 }

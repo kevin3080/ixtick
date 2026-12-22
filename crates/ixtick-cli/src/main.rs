@@ -2,6 +2,7 @@
 
 mod filter;
 mod folder;
+mod input;
 mod labels;
 mod lines;
 mod output;
@@ -18,6 +19,7 @@ use std::{
 use clap::{Parser, Subcommand, ValueEnum, builder::PossibleValuesParser};
 
 use filter::FilterArgs;
+use input::Input;
 use ixtick_core::{
     CalculationMode, Error, Profile, Report, Taxonomy, Validator,
     dts::{DocumentSource, TaxonomyPackage},
@@ -41,7 +43,8 @@ struct Cli {
 enum Command {
     /// Extract every fact of an Inline XBRL document.
     Extract {
-        /// The Inline XBRL document, such as a 10-K `.htm` file.
+        /// The Inline XBRL document, such as a 10-K `.htm` file, or a report package
+        /// (`.xbri`, `.xbr` or `.zip`) holding one.
         file: PathBuf,
         /// Output format.
         #[arg(long, value_enum, default_value_t = Format::Json)]
@@ -69,7 +72,8 @@ enum Command {
     /// Check an Inline XBRL document against the rules of the specification, with
     /// the taxonomy files of its folder. Exits with status 1 when it breaks any.
     Validate {
-        /// The Inline XBRL document, such as a 10-K `.htm` file.
+        /// The Inline XBRL document, such as a 10-K `.htm` file, or a report package
+        /// (`.xbri`, `.xbr` or `.zip`) holding one.
         file: PathBuf,
         /// Output format.
         #[arg(long, value_enum, default_value_t = ValidateFormat::Text)]
@@ -85,7 +89,8 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Calc::C11)]
         calc: Calc,
         /// A taxonomy package (ZIP) with documents the filing refers to, such as the
-        /// US GAAP one. Repeat it for several; the folder of the document goes first.
+        /// US GAAP one. Repeat it for several; the folder of the document, or the
+        /// report package holding it, goes first.
         #[arg(long = "taxonomy-package", value_name = "FILE")]
         packages: Vec<PathBuf>,
     },
@@ -149,6 +154,8 @@ enum CliError {
         path: String,
         source: Box<ixtick_core::Error>,
     },
+    #[error("{0}")]
+    Unsupported(String),
     #[error("cannot write output: {0}")]
     Write(#[from] io::Error),
 }
@@ -242,13 +249,6 @@ fn read_file(file: &Path) -> Result<Vec<u8>, CliError> {
     })
 }
 
-fn file_name(file: &Path) -> String {
-    file.file_name().map_or_else(
-        || file.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
 /// Prints the findings of a document and tells whether it is valid.
 fn validate(
     reader: &Reader,
@@ -257,14 +257,14 @@ fn validate(
     packages: &[PathBuf],
     format: ValidateFormat,
 ) -> Result<bool, CliError> {
-    let input = read_file(file)?;
-    let report = reader.read(&input)?;
-    let taxonomy = taxonomy(file, packages, &report)?;
+    let input = Input::open(file)?;
+    let report = reader.read(&input.bytes)?;
+    let taxonomy = taxonomy(&input, packages, &report)?;
     let checks = validator.validate(&report, &taxonomy);
-    let validation = Validation::new(&report, &checks, &taxonomy, &input);
+    let validation = Validation::new(&report, &checks, &taxonomy, &input.bytes);
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
-        ValidateFormat::Text => validation.write_text(&mut out, &file_name(file))?,
+        ValidateFormat::Text => validation.write_text(&mut out, &input.name)?,
         ValidateFormat::Json => {
             serde_json::to_writer(&mut out, &validation)?;
             out.write_all(b"\n")?;
@@ -274,13 +274,8 @@ fn validate(
     Ok(validation.valid)
 }
 
-/// The taxonomy of `report`, from the files in the folder of `file` and then from
-/// `packages`.
-fn taxonomy(file: &Path, packages: &[PathBuf], report: &Report) -> Result<Taxonomy, CliError> {
-    let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
-        path: file.display().to_string(),
-        source,
-    })?;
+/// The taxonomy of `report`, from the files beside `input` and then from `packages`.
+fn taxonomy(input: &Input, packages: &[PathBuf], report: &Report) -> Result<Taxonomy, CliError> {
     let packages = packages
         .iter()
         .map(|path| {
@@ -290,7 +285,7 @@ fn taxonomy(file: &Path, packages: &[PathBuf], report: &Report) -> Result<Taxono
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut sources: Vec<&dyn DocumentSource> = vec![&folder];
+    let mut sources: Vec<&dyn DocumentSource> = vec![input];
     sources.extend(
         packages
             .iter()
@@ -298,7 +293,7 @@ fn taxonomy(file: &Path, packages: &[PathBuf], report: &Report) -> Result<Taxono
     );
     Ok(ixtick_core::load_taxonomy(
         report,
-        &url,
+        &input.url,
         sources.as_slice(),
     )?)
 }
@@ -320,12 +315,11 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
         labels: label_args,
         packages,
     } = *options;
-    let input = read_file(file)?;
-    let report = reader.read(&input)?;
-    let name = file_name(file);
+    let input = Input::open(file)?;
+    let report = reader.read(&input.bytes)?;
     let filter = filter.to_filter(&report)?;
     let taxonomy = if label_args.wanted() {
-        taxonomy(file, packages, &report)?
+        taxonomy(&input, packages, &report)?
     } else {
         Taxonomy::default()
     };
@@ -333,8 +327,8 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
     let document = Extraction::new(
         &report,
         filter.select(&report),
-        &input,
-        name,
+        &input.bytes,
+        input.name.clone(),
         labels.as_ref(),
     )?;
     let mut out = BufWriter::new(io::stdout().lock());

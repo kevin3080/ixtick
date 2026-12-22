@@ -170,6 +170,16 @@ ixtick validate rivn-20251231.htm --regulator sec --taxonomy-package us-gaap-202
   --taxonomy-package srt-2025.zip --taxonomy-package 2025.zip
 ```
 
+Both commands also read report packages (Report Package 1.0): a `.xbri`, `.xbr` or
+`.zip` archive with the report and the taxonomy files it needs. ixtick checks the
+package against the specification, reporting the `rpe:` code of what it breaks, and
+reads the report and its taxonomy from inside it. For now the package must hold one
+Inline XBRL report of a single document:
+
+```sh
+ixtick validate acme-2025.xbri
+```
+
 Then it checks each fact against the declaration of its concept: the kind of period
 it is reported for, and the unit of monetary and shares facts, which must be one ISO
 4217 currency or `xbrli:shares`. It checks the calculation arcs too: their weights
@@ -196,16 +206,14 @@ checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a docum
 can break on its own, checks facts and calculation arcs against the declarations of
 their concepts, checks the dimensions of contexts and facts, checks its calculations,
 and reads the labels of its concepts, from the filing and from the taxonomy packages
-it is given. The Rust API and the output format may still change.
+it is given. It reads report packages that hold one Inline XBRL document. The Rust API and the output format may still change.
 
 ## Roadmap
 
 Planned, in this order; none of it is implemented yet:
 
-- A registry of regulators, chosen at run time, so that a regulator is added as a new
-  module without changing the rest of ixtick.
-- ESEF, the European single electronic format, as the second regulator: report
-  packages, Inline XBRL document sets and the ESEF rules.
+- ESEF, the European single electronic format, as the second regulator: Inline XBRL
+  document sets and the ESEF rules.
 - The complete XBRL 2.1 and Dimensions 1.0 (the Core module), aiming at the XBRL
   International software certification.
 - Plain XML XBRL instances.
