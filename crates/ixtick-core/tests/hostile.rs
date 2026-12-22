@@ -20,7 +20,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Report, ReportPackage, Result, TaxonomyLoader, TaxonomyPackage,
+    Error, FactValue, Report, ReportPackage, Result, Taxonomy, TaxonomyLoader, TaxonomyPackage,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -239,8 +239,65 @@ const METADATA: &[u8] = br#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/t
     <tp:identifier>urn:hostile</tp:identifier><tp:name>Hostile</tp:name>
   </tp:taxonomyPackage>"#;
 
+/// The members of the `reportPackage.json` of an Inline XBRL report package, without
+/// the closing brace, so that tests can add more.
 const INLINE_PACKAGE: &str =
     r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}"#;
+
+const PACKAGE_URL: &str = "file:///filings/acme.xbri";
+
+/// The URL of the extension schema of the packages of [`packaged_taxonomy`].
+const PACKAGED_SCHEMA: &str = "file:///filings/acme.xbri/acme/e/ex.xsd";
+
+/// A report package with `json` as its `reportPackage.json`, one Inline XBRL report
+/// and `files`.
+fn report_package(json: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("acme/META-INF/reportPackage.json", json.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+    ];
+    entries.extend_from_slice(files);
+    archive(&entries)
+}
+
+/// An Inline XBRL report package holding `files`.
+fn inline_package(files: &[(&str, &[u8])]) -> Vec<u8> {
+    report_package(&format!("{INLINE_PACKAGE}}}"), files)
+}
+
+/// An Inline XBRL report package that is also a taxonomy package with `catalog`,
+/// whose extension schema is `schema`.
+fn packaged_taxonomy(catalog: &str, schema: &str) -> Vec<u8> {
+    inline_package(&[
+        ("acme/META-INF/taxonomyPackage.xml", METADATA),
+        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
+        ("acme/e/ex.xsd", schema.as_bytes()),
+    ])
+}
+
+/// Reads the package `bytes` and loads the taxonomy of [`PACKAGED_SCHEMA`] from it,
+/// within the time limit for large inputs.
+fn load_packaged_schema(bytes: Vec<u8>) -> Result<Taxonomy> {
+    within(LARGE, move || {
+        let package = ReportPackage::read(PACKAGE_URL, bytes)?;
+        TaxonomyLoader::new(&package).load(&[PACKAGED_SCHEMA.to_owned()], BASE)
+    })
+}
+
+/// A catalog rewriting each of `starts` to the folder `a`.
+fn catalog(starts: impl IntoIterator<Item = String>) -> String {
+    let mut catalog =
+        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
+    for start in starts {
+        write!(
+            catalog,
+            r#"<rewriteURI uriStartString="{start}" rewritePrefix="../a/"/>"#
+        )
+        .unwrap();
+    }
+    catalog.push_str("</catalog>");
+    catalog
+}
 
 #[test]
 fn report_package_json_with_many_keys_is_read_in_linear_time() {
@@ -250,12 +307,9 @@ fn report_package_json_with_many_keys_is_read_in_linear_time() {
         write!(json, r#", "k{index}": 0"#).unwrap();
     }
     json.push('}');
-    let bytes = archive(&[
-        ("acme/META-INF/reportPackage.json", json.as_bytes()),
-        ("acme/reports/acme.xhtml", b"<html/>"),
-    ]);
+    let bytes = report_package(&json, &[]);
     let package = within(LARGE, move || {
-        ReportPackage::read("file:///filings/acme.xbri", bytes).map(|_| ())
+        ReportPackage::read(PACKAGE_URL, bytes).map(|_| ())
     });
     assert!(package.is_ok());
 }
@@ -364,30 +418,16 @@ fn overlapping_entries_are_not_decompressed_again() {
         .map(|index| format!("e{index:02}.xml"))
         .collect();
     let entry = schema(&references, "");
-    let plain = archive(&[
-        (
-            "acme/META-INF/reportPackage.json",
-            format!("{INLINE_PACKAGE}}}").as_bytes(),
-        ),
-        ("acme/reports/acme.xhtml", b"<html/>"),
+    let plain = inline_package(&[
         ("acme/e/ex.xsd", entry.as_bytes()),
         ("acme/e/e00.xml", big.as_bytes()),
     ]);
     let bytes = overlapping(&plain, "acme/e/e00.xml", names.get(1..).unwrap());
-    let Ok(package) = ReportPackage::read("file:///filings/acme.xbri", bytes) else {
+    let Ok(package) = ReportPackage::read(PACKAGE_URL, bytes) else {
         return;
     };
     let limit = big.len().saturating_mul(2);
-    let read = within(LARGE, move || {
-        let source = Counting {
-            inner: &package,
-            bytes: Cell::new(0),
-        };
-        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
-        let loaded = TaxonomyLoader::new(&source).load(&[schema], BASE);
-        (loaded.map(|_| ()), source.bytes.get())
-    });
-    let (loaded, bytes) = read;
+    let (loaded, bytes) = within(LARGE, move || load_counting(&package, PACKAGED_SCHEMA));
     assert!(
         matches!(loaded, Err(Error::LimitExceeded { .. })) || bytes <= limit,
         "decompressed {bytes} bytes from one entry of {} bytes",
@@ -406,11 +446,7 @@ fn package_code(result: &Result<ReportPackage>) -> Option<&'static str> {
 fn report_package_json_rejects_signs_in_unicode_escapes() {
     let json =
         r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbr\u+069"}}"#;
-    let bytes = archive(&[
-        ("acme/META-INF/reportPackage.json", json.as_bytes()),
-        ("acme/reports/acme.xhtml", b"<html/>"),
-    ]);
-    let result = ReportPackage::read("file:///filings/acme.xbri", bytes);
+    let result = ReportPackage::read(PACKAGE_URL, report_package(json, &[]));
     assert_eq!(package_code(&result), Some("rpe:invalidJSON"));
 }
 
@@ -428,13 +464,10 @@ fn report_package_json_at_the_depth_limit_needs_little_stack() {
             "[".repeat(depth),
             "]".repeat(depth)
         );
-        let bytes = archive(&[
-            ("acme/META-INF/reportPackage.json", json.as_bytes()),
-            ("acme/reports/acme.xhtml", b"<html/>"),
-        ]);
+        let bytes = report_package(&json, &[]);
         let reader = thread::Builder::new()
             .stack_size(128 * 1024)
-            .spawn(move || ReportPackage::read("file:///filings/acme.xbri", bytes).map(|_| ()));
+            .spawn(move || ReportPackage::read(PACKAGE_URL, bytes).map(|_| ()));
         let result = reader.unwrap().join();
         assert!(result.is_ok());
         return;
@@ -475,13 +508,8 @@ fn a_packaged_document_is_read_once_whatever_its_query() {
     let entry = schema(&references, "");
     let distinct = entry.len().saturating_add(big.len());
     let report_package = ReportPackage::read(
-        "file:///filings/acme.xbri",
-        archive(&[
-            (
-                "acme/META-INF/reportPackage.json",
-                format!("{INLINE_PACKAGE}}}").as_bytes(),
-            ),
-            ("acme/reports/acme.xhtml", b"<html/>"),
+        PACKAGE_URL,
+        inline_package(&[
             ("acme/e/ex.xsd", entry.as_bytes()),
             ("acme/e/big.xml", big.as_bytes()),
         ]),
@@ -499,7 +527,7 @@ fn a_packaged_document_is_read_once_whatever_its_query() {
     .unwrap();
     let (from_report_package, from_taxonomy_package) = within(LARGE, move || {
         (
-            load_counting(&report_package, "file:///filings/acme.xbri/acme/e/ex.xsd"),
+            load_counting(&report_package, PACKAGED_SCHEMA),
             load_counting(&taxonomy_package, "http://example.com/ex.xsd"),
         )
     });
@@ -513,17 +541,7 @@ fn a_packaged_document_is_read_once_whatever_its_query() {
 
 /// A catalog with `rewrites` distinct start strings.
 fn large_catalog(rewrites: usize) -> String {
-    let mut catalog =
-        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
-    for index in 0..rewrites {
-        write!(
-            catalog,
-            r#"<rewriteURI uriStartString="http://example.com/{index}/" rewritePrefix="../a/"/>"#
-        )
-        .unwrap();
-    }
-    catalog.push_str("</catalog>");
-    catalog
+    catalog((0..rewrites).map(|index| format!("http://example.com/{index}/")))
 }
 
 #[test]
@@ -544,22 +562,7 @@ fn the_large_catalog_of_a_report_package_is_read_in_linear_time() {
     let references: Vec<String> = (0..DOCUMENTS)
         .map(|index| format!("http://example.com/{index}/missing.xml"))
         .collect();
-    let entry = schema(&references, "");
-    let bytes = archive(&[
-        (
-            "acme/META-INF/reportPackage.json",
-            format!("{INLINE_PACKAGE}}}").as_bytes(),
-        ),
-        ("acme/META-INF/taxonomyPackage.xml", METADATA),
-        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
-        ("acme/reports/acme.xhtml", b"<html/>"),
-        ("acme/e/ex.xsd", entry.as_bytes()),
-    ]);
-    let loaded = within(LARGE, move || {
-        let package = ReportPackage::read("file:///filings/acme.xbri", bytes)?;
-        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
-        TaxonomyLoader::new(&package).load(&[schema], BASE)
-    });
+    let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
     assert_eq!(loaded.unwrap().missing.len(), DOCUMENTS);
 }
 
@@ -567,37 +570,12 @@ fn the_large_catalog_of_a_report_package_is_read_in_linear_time() {
 fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
     const LENGTHS: usize = 4_000;
     let long = format!("http://e.com/{}", "a".repeat(LENGTHS));
-    let mut catalog =
-        String::from(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">"#);
-    for length in 1..=LENGTHS {
-        let start = long.get(..13 + length).unwrap();
-        write!(
-            catalog,
-            r#"<rewriteURI uriStartString="{start}" rewritePrefix="../a/"/>"#
-        )
-        .unwrap();
-    }
-    catalog.push_str("</catalog>");
+    let catalog = catalog((1..=LENGTHS).map(|length| long.get(..13 + length).unwrap().to_owned()));
     // As long as the longest start string, and begun by none but the shortest.
     let unmatched = format!("http://e.com/a{}", "b".repeat(LENGTHS));
     let references: Vec<String> = (0..LENGTHS)
         .map(|index| format!("{unmatched}/{index}.xml"))
         .collect();
-    let entry = schema(&references, "");
-    let bytes = archive(&[
-        (
-            "acme/META-INF/reportPackage.json",
-            format!("{INLINE_PACKAGE}}}").as_bytes(),
-        ),
-        ("acme/META-INF/taxonomyPackage.xml", METADATA),
-        ("acme/META-INF/catalog.xml", catalog.as_bytes()),
-        ("acme/reports/acme.xhtml", b"<html/>"),
-        ("acme/e/ex.xsd", entry.as_bytes()),
-    ]);
-    let loaded = within(LARGE, move || {
-        let package = ReportPackage::read("file:///filings/acme.xbri", bytes)?;
-        let schema = "file:///filings/acme.xbri/acme/e/ex.xsd".to_owned();
-        TaxonomyLoader::new(&package).load(&[schema], BASE)
-    });
+    let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
     assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
 }
