@@ -1,8 +1,8 @@
 //! Loads a taxonomy of two documents from arbitrary bytes: the schema the report
 //! refers to, and after the first zero byte a linkbase the schema can refer to as
-//! `ex_lab.xml`. Then checks the calculations of the taxonomy, in every mode, over a
-//! fixed report whose facts the seed's calculation arc binds, and looks up the label
-//! of every labelled concept in the languages of its labels.
+//! `ex_lab.xml`. Then validates a fixed report, whose facts the seeds' concepts and
+//! calculation arcs bind, against the taxonomy in every calculation mode, and looks up
+//! the label of every labelled concept in the languages of its labels.
 #![no_main]
 
 use std::{collections::HashMap, sync::LazyLock};
