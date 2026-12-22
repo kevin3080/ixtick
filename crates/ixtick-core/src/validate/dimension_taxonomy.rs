@@ -9,7 +9,11 @@
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use super::groups::{Kind, Kinds};
-use crate::model::{Concept, ConceptArc, Finding, QName, Rule, Taxonomy};
+use crate::{
+    error::Result,
+    limits::Budget,
+    model::{Concept, ConceptArc, Finding, QName, Rule, Taxonomy},
+};
 
 const ARCROLES: [&str; 6] = [
     ConceptArc::ALL,
@@ -21,7 +25,9 @@ const ARCROLES: [&str; 6] = [
 ];
 
 /// The findings of the dimensional declarations and relationships of `taxonomy`.
-pub(super) fn check(taxonomy: &Taxonomy) -> Vec<Finding> {
+///
+/// The walks over the relationship sets spend `budget`.
+pub(super) fn check(taxonomy: &Taxonomy, budget: &mut Budget<'_>) -> Result<Vec<Finding>> {
     let concepts: HashMap<&QName, &Concept> = taxonomy
         .concepts
         .iter()
@@ -52,8 +58,8 @@ pub(super) fn check(taxonomy: &Taxonomy) -> Vec<Finding> {
         domains: by_role_and_source(network(ConceptArc::DIMENSION_DOMAIN)),
         members: by_role_and_source(network(ConceptArc::DOMAIN_MEMBER)),
     };
-    findings.extend(drs.findings(&has_hypercube));
-    findings
+    findings.extend(drs.findings(&has_hypercube, budget)?);
+    Ok(findings)
 }
 
 fn finding(rule: Rule, message: String) -> Finding {
@@ -256,50 +262,120 @@ struct Drs<'t> {
     members: Network<'t>,
 }
 
+/// A role and a concept: where a walk over domain-member relationships stands, and
+/// the arcs that leave it.
+type Step<'t> = (&'t str, &'t QName);
+
+/// An `all` or `notAll` arc and one domain of its hypercube: the role and the
+/// dimension of the dimension-domain arcs.
+type Pair<'t> = (&'t ConceptArc, Step<'t>);
+
 impl<'t> Drs<'t> {
-    fn arcs(network: &Network<'t>, role: &'t str, from: &'t QName) -> Vec<&'t ConceptArc> {
-        network.get(&(role, from)).cloned().unwrap_or_default()
+    fn arcs<'n>(network: &'n Network<'t>, (role, from): Step<'t>) -> &'n [&'t ConceptArc] {
+        network.get(&(role, from)).map_or(&[], Vec::as_slice)
     }
 
     /// The findings of cycles and polymorphism in the relationship sets that start
     /// from each of `has_hypercube`.
-    fn findings(&self, has_hypercube: &[&'t ConceptArc]) -> Vec<Finding> {
-        let domains = has_hypercube.iter().flat_map(|arc| {
-            Self::arcs(&self.hypercube_dimensions, next_role(arc), &arc.to)
-                .into_iter()
+    ///
+    /// Each domain is walked once, however many primary items lead to it, and its
+    /// usable members are kept only while the arcs of that domain are checked, so
+    /// neither time nor memory grows with primary items times domain size.
+    fn findings(
+        &self,
+        has_hypercube: &[&'t ConceptArc],
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<Finding>> {
+        let dimension_arcs = has_hypercube.iter().flat_map(|arc| {
+            Self::arcs(&self.hypercube_dimensions, (next_role(arc), &arc.to))
+                .iter()
                 .map(move |dimension_arc| (*arc, (next_role(dimension_arc), &dimension_arc.to)))
         });
+        let mut pairs: Vec<Pair<'t>> = Vec::new();
         let mut checked = HashSet::new();
-        let mut findings = Vec::new();
-        for (arc, domain) in domains {
+        for (arc, domain) in dimension_arcs {
+            budget.spend(1)?;
             if checked.insert((&arc.from, arc.link_role.as_str(), &arc.to, domain)) {
-                findings.extend(self.dimension(arc, domain));
+                pairs.push((arc, domain));
             }
         }
-        findings
+        // Each pair's group and its place in the group, so the findings keep the
+        // order of the pairs while each domain is checked at once.
+        let mut groups: Vec<(Step<'t>, Vec<Pair<'t>>)> = Vec::new();
+        let mut group_of: HashMap<Step<'t>, usize> = HashMap::new();
+        let mut places = Vec::with_capacity(pairs.len());
+        for pair in &pairs {
+            let (_, domain) = *pair;
+            let group = *group_of.entry(domain).or_insert_with(|| {
+                groups.push((domain, Vec::new()));
+                groups.len().saturating_sub(1)
+            });
+            if let Some((_, members)) = groups.get_mut(group) {
+                places.push((group, members.len()));
+                members.push(*pair);
+            }
+        }
+        let mut outcomes = Vec::with_capacity(groups.len());
+        for (domain, of_domain) in groups {
+            outcomes.push(self.domain(domain, &of_domain, budget)?);
+        }
+        let mut findings = Vec::new();
+        for ((arc, (_, dimension)), (group, place)) in pairs.into_iter().zip(places) {
+            let (cycle, polymorphism) = outcomes
+                .get(group)
+                .and_then(|outcomes| outcomes.get(place))
+                .copied()
+                .unwrap_or_default();
+            if cycle {
+                let message = format!(
+                    "the domain of dimension {dimension} of hypercube {} in {} has a directed cycle",
+                    arc.to, arc.link_role
+                );
+                findings.push(finding(Rule::DRSDirectedCycle, message));
+            }
+            if polymorphism {
+                let message = format!(
+                    "a primary item of {} in {} is also a member of dimension {dimension}",
+                    arc.from, arc.link_role
+                );
+                findings.push(finding(Rule::PrimaryItemPolymorphism, message));
+            }
+        }
+        Ok(findings)
     }
 
-    /// The findings of the domain of one dimension of the hypercube `arc` leads to,
-    /// with the role of its dimension-domain arcs.
-    fn dimension(&self, arc: &ConceptArc, (role, dimension): (&'t str, &'t QName)) -> Vec<Finding> {
-        let mut findings = Vec::new();
-        let start = Self::arcs(&self.domains, role, dimension);
-        if self.has_cycle(&arc.to, dimension, &start) {
-            let message = format!(
-                "the domain of dimension {dimension} of hypercube {} in {} has a directed cycle",
-                arc.to, arc.link_role
-            );
-            findings.push(finding(Rule::DRSDirectedCycle, message));
+    /// For each of `pairs`, all with the same domain: whether the domain has a
+    /// directed cycle back to the hypercube, and whether it has a primary item of
+    /// the arc as a usable member.
+    fn domain(
+        &self,
+        domain: Step<'t>,
+        pairs: &[Pair<'t>],
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<(bool, bool)>> {
+        let start = Self::arcs(&self.domains, domain);
+        let usable = self.usable_members(start, budget)?;
+        let primaries: Vec<Step<'t>> = pairs
+            .iter()
+            .map(|(arc, _)| (arc.link_role.as_str(), &arc.from))
+            .collect();
+        let polymorphic = self.reaching(&primaries, &usable, budget)?;
+        let mut cycles: HashMap<&QName, bool> = HashMap::new();
+        let mut outcomes = Vec::with_capacity(pairs.len());
+        for ((arc, (_, dimension)), primary) in pairs.iter().zip(primaries) {
+            let cycle = match cycles.entry(&arc.to) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    *entry.insert(self.has_cycle(&arc.to, dimension, start, budget)?)
+                }
+            };
+            let (_, item) = primary;
+            outcomes.push((
+                cycle,
+                usable.contains(item) || polymorphic.contains(&primary),
+            ));
         }
-        let primary_items = self.primary_items(&arc.link_role, &arc.from);
-        if self.reaches_usable(&start, &primary_items) {
-            let message = format!(
-                "a primary item of {} in {} is also a member of dimension {dimension}",
-                arc.from, arc.link_role
-            );
-            findings.push(finding(Rule::PrimaryItemPolymorphism, message));
-        }
-        findings
+        Ok(outcomes)
     }
 
     /// Whether the domain-member relationships from `start`, in any role they lead
@@ -310,14 +386,9 @@ impl<'t> Drs<'t> {
         hypercube: &'t QName,
         dimension: &'t QName,
         start: &[&'t ConceptArc],
-    ) -> bool {
-        let roles = self.roles_reached(start);
-        let edges = |concept: &'t QName| -> Vec<&'t ConceptArc> {
-            roles
-                .iter()
-                .flat_map(|role| Self::arcs(&self.members, role, concept))
-                .collect()
-        };
+        budget: &mut Budget<'_>,
+    ) -> Result<bool> {
+        let roles = self.roles_reached(start, budget)?;
         let mut on_path: HashSet<&QName> = HashSet::from([hypercube, dimension]);
         let mut finished: HashSet<&QName> = HashSet::new();
         let mut stack: Vec<(&QName, Vec<&ConceptArc>)> = vec![(dimension, start.to_vec())];
@@ -329,64 +400,108 @@ impl<'t> Drs<'t> {
                     on_path.remove(concept);
                     finished.insert(concept);
                 }
-                Some(arc) if on_path.contains(&arc.to) && is_usable(arc) => return true,
+                Some(arc) if on_path.contains(&arc.to) && is_usable(arc) => return Ok(true),
                 Some(arc) if on_path.contains(&arc.to) || finished.contains(&arc.to) => {}
                 Some(arc) => {
+                    budget.spend(roles.len().saturating_add(1))?;
                     on_path.insert(&arc.to);
-                    stack.push((&arc.to, edges(&arc.to)));
+                    let edges = roles
+                        .iter()
+                        .flat_map(|role| Self::arcs(&self.members, (role, &arc.to)))
+                        .copied()
+                        .collect();
+                    stack.push((&arc.to, edges));
                 }
             }
         }
-        false
+        Ok(false)
     }
 
     /// The roles of the relationships from `start`, those their target roles lead to
     /// included.
-    fn roles_reached(&self, start: &[&'t ConceptArc]) -> HashSet<&'t str> {
+    fn roles_reached(
+        &self,
+        start: &[&'t ConceptArc],
+        budget: &mut Budget<'_>,
+    ) -> Result<HashSet<&'t str>> {
         let mut roles: HashSet<&str> = start.iter().map(|arc| arc.link_role.as_str()).collect();
         let mut seen = HashSet::new();
         let mut stack = start.to_vec();
         while let Some(arc) = stack.pop() {
-            let role = next_role(arc);
-            roles.insert(role);
-            if seen.insert((role, &arc.to)) {
-                stack.extend(Self::arcs(&self.members, role, &arc.to));
+            budget.spend(1)?;
+            let next = (next_role(arc), &arc.to);
+            roles.insert(next.0);
+            if seen.insert(next) {
+                stack.extend(Self::arcs(&self.members, next));
             }
         }
-        roles
+        Ok(roles)
     }
 
-    /// The primary item with the `all` or `notAll` arc and the members its usable
-    /// domain-member arcs lead to, in `role` and the roles they lead to.
-    fn primary_items(&self, role: &'t str, primary: &'t QName) -> HashSet<&'t QName> {
-        let mut items = HashSet::from([primary]);
-        let mut seen = HashSet::new();
-        let mut stack = Self::arcs(&self.members, role, primary);
-        while let Some(arc) = stack.pop() {
-            if is_usable(arc) {
-                items.insert(&arc.to);
-            }
-            let role = next_role(arc);
-            if seen.insert((role, &arc.to)) {
-                stack.extend(Self::arcs(&self.members, role, &arc.to));
-            }
-        }
-        items
-    }
-
-    /// Whether a usable arc of the domain from `start` leads to one of `items`.
-    fn reaches_usable(&self, start: &[&'t ConceptArc], items: &HashSet<&QName>) -> bool {
+    /// The members the usable arcs of the domain from `start` lead to.
+    fn usable_members(
+        &self,
+        start: &[&'t ConceptArc],
+        budget: &mut Budget<'_>,
+    ) -> Result<HashSet<&'t QName>> {
+        let mut usable = HashSet::new();
         let mut seen = HashSet::new();
         let mut stack = start.to_vec();
         while let Some(arc) = stack.pop() {
-            if is_usable(arc) && items.contains(&arc.to) {
-                return true;
+            budget.spend(1)?;
+            if is_usable(arc) {
+                usable.insert(&arc.to);
             }
-            let role = next_role(arc);
-            if seen.insert((role, &arc.to)) {
-                stack.extend(Self::arcs(&self.members, role, &arc.to));
+            let next = (next_role(arc), &arc.to);
+            if seen.insert(next) {
+                stack.extend(Self::arcs(&self.members, next));
             }
         }
-        false
+        Ok(usable)
+    }
+
+    /// Of `starts`, those from which the domain-member relationships, in the roles
+    /// they lead to, reach a usable arc to one of `members`.
+    ///
+    /// The relationships are walked forward once from every start together, noting
+    /// where each step came from, and then backward from the steps with such an arc,
+    /// so starts that share relationships share the work.
+    fn reaching(
+        &self,
+        starts: &[Step<'t>],
+        members: &HashSet<&'t QName>,
+        budget: &mut Budget<'_>,
+    ) -> Result<HashSet<Step<'t>>> {
+        let mut seen: HashSet<Step<'t>> = starts.iter().copied().collect();
+        let mut pending: Vec<(Step<'t>, &'t ConceptArc)> = seen
+            .iter()
+            .flat_map(|step| {
+                Self::arcs(&self.members, *step)
+                    .iter()
+                    .map(|arc| (*step, *arc))
+            })
+            .collect();
+        let mut came_from: HashMap<Step<'t>, Vec<Step<'t>>> = HashMap::new();
+        let mut found = Vec::new();
+        while let Some((step, arc)) = pending.pop() {
+            budget.spend(1)?;
+            if is_usable(arc) && members.contains(&arc.to) {
+                found.push(step);
+            }
+            let next = (next_role(arc), &arc.to);
+            came_from.entry(next).or_default().push(step);
+            if seen.insert(next) {
+                let arcs = Self::arcs(&self.members, next);
+                pending.extend(arcs.iter().map(|arc| (next, *arc)));
+            }
+        }
+        let mut reaching = HashSet::new();
+        while let Some(step) = found.pop() {
+            if reaching.insert(step) {
+                budget.spend(1)?;
+                found.extend(came_from.get(&step).into_iter().flatten());
+            }
+        }
+        Ok(reaching)
     }
 }

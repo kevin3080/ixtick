@@ -1,6 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use super::{ConceptArc, Context, ContextElement, Dimension, QName, Taxonomy};
+use crate::{
+    error::Result,
+    limits::{Budget, Limit, Limits},
+};
 
 impl ConceptArc {
     /// A primary item has a hypercube whose dimensions its facts must meet.
@@ -25,7 +29,7 @@ type Key<'t> = (&'t str, &'t QName);
 /// extended link roles, and which contexts meet them.
 ///
 /// ```
-/// use ixtick_core::{Context, ConceptArc, ContextElement, Dimension, Entity, Period,
+/// use ixtick_core::{Context, ConceptArc, ContextElement, Dimension, Entity, Limits, Period,
 ///     PeriodDate, QName, Taxonomy};
 ///
 /// let name = |local: &str| QName::new("urn:ex", local);
@@ -64,10 +68,11 @@ type Key<'t> = (&'t str, &'t QName);
 ///     period: Period::Forever,
 ///     scenario: vec![],
 /// };
-/// let hypercubes = taxonomy.hypercubes();
+/// let hypercubes = taxonomy.hypercubes(&Limits::default())?;
 /// assert_eq!(hypercubes.roles(&name("Sales"), &context("Europe")), [("urn:ex:sales", true)]);
 /// assert!(!hypercubes.is_valid(&name("Sales"), &context("Asia")));
 /// assert!(hypercubes.is_valid(&name("Other"), &context("Asia")));
+/// # Ok::<(), ixtick_core::Error>(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct Hypercubes<'t> {
@@ -81,8 +86,19 @@ pub struct Hypercubes<'t> {
 
 impl Taxonomy {
     /// The dimensional relationship sets of the taxonomy, from the arcs in effect.
-    #[must_use]
-    pub fn hypercubes(&self) -> Hypercubes<'_> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`](crate::Error::LimitExceeded) when the domains
+    /// of the dimensions need more steps than [`Limits::max_dimensional_steps`] to
+    /// walk.
+    pub fn hypercubes(&self, limits: &Limits) -> Result<Hypercubes<'_>> {
+        self.hypercubes_within(&mut Budget::new(limits, Limit::DimensionalSteps))
+    }
+
+    /// The dimensional relationship sets of the taxonomy, walking the domains of
+    /// the dimensions within `budget`.
+    pub(crate) fn hypercubes_within(&self, budget: &mut Budget<'_>) -> Result<Hypercubes<'_>> {
         let mut has_hypercube: HashMap<&QName, Vec<&ConceptArc>> = HashMap::new();
         for arc in [ConceptArc::ALL, ConceptArc::NOT_ALL]
             .into_iter()
@@ -112,18 +128,18 @@ impl Taxonomy {
         let mut usable = HashMap::new();
         for arc in hypercube_dimensions.values().flatten() {
             let key = (next_role(arc), &arc.to);
-            usable
-                .entry(key)
-                .or_insert_with(|| usable_members(key, &domains, &members_below));
+            if let Entry::Vacant(entry) = usable.entry(key) {
+                entry.insert(usable_members(key, &domains, &members_below, budget)?);
+            }
         }
-        Hypercubes {
+        Ok(Hypercubes {
             has_hypercube,
             hypercube_dimensions,
             members_above,
             defaults,
             typed,
             usable,
-        }
+        })
     }
 }
 
@@ -153,7 +169,8 @@ fn usable_members<'t>(
     (role, dimension): Key<'t>,
     domains: &HashMap<Key<'t>, Vec<&'t ConceptArc>>,
     members_below: &HashMap<Key<'t>, Vec<&'t ConceptArc>>,
-) -> HashSet<&'t QName> {
+    budget: &mut Budget<'_>,
+) -> Result<HashSet<&'t QName>> {
     let mut usable = HashSet::new();
     let mut unusable = HashSet::new();
     let mut visited = HashSet::new();
@@ -164,6 +181,7 @@ fn usable_members<'t>(
         .copied()
         .collect();
     while let Some(arc) = pending.pop() {
+        budget.spend(1)?;
         if arc.dimensional.usable.unwrap_or(true) {
             usable.insert(&arc.to);
         } else {
@@ -175,7 +193,7 @@ fn usable_members<'t>(
         }
     }
     usable.retain(|member| !unusable.contains(member));
-    usable
+    Ok(usable)
 }
 
 impl<'t> Hypercubes<'t> {
@@ -390,7 +408,7 @@ mod tests {
     #[test]
     fn a_has_hypercube_arc_admits_the_members_of_its_domain_and_the_default() {
         let taxonomy = taxonomy(regions());
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         let valid = |context: &Context| hypercubes.is_valid(&name("Sales"), context);
         assert!(valid(&context(vec![], vec![])));
         assert!(valid(&in_segment("RegionAxis", "Asia")));
@@ -416,7 +434,7 @@ mod tests {
             all.dimensional.closed = Some(true);
         }
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("OtherAxis", "Mars")));
         let segment = vec![explicit("RegionAxis", "Asia")];
         let scenario = vec![explicit("OtherAxis", "Mars")];
@@ -450,7 +468,7 @@ mod tests {
             ),
         ]);
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Asia")));
         assert!(hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Europe")));
     }
@@ -485,7 +503,7 @@ mod tests {
             ),
         ];
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         let scenario = |member| context(vec![], vec![explicit("RegionAxis", member)]);
         assert_eq!(
             hypercubes.roles(&name("Sales"), &scenario("Europe")),
@@ -509,7 +527,7 @@ mod tests {
             arc(ConceptArc::DOMAIN_MEMBER, "Goods", "Sales"),
         ]);
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         assert!(!hypercubes.is_valid(&name("Goods"), &in_segment("RegionAxis", "Mars")));
         assert!(hypercubes.is_valid(&name("Services"), &in_segment("RegionAxis", "Mars")));
     }
@@ -537,7 +555,7 @@ mod tests {
             concepts: vec![product],
             ..taxonomy(arcs)
         };
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         let typed = Dimension::Typed {
             dimension: name("ProductAxis"),
             value: "A-1".to_owned(),
@@ -555,7 +573,7 @@ mod tests {
         // A cycle among members ends.
         arcs.push(arc(ConceptArc::DOMAIN_MEMBER, "Europe", "Regions"));
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         assert!(hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars")));
     }
 
@@ -566,7 +584,7 @@ mod tests {
         unusable.dimensional.usable = Some(false);
         arcs.extend([unusable, arc(ConceptArc::DOMAIN_MEMBER, "Europe", "Mars")]);
         let taxonomy = taxonomy(arcs);
-        let hypercubes = taxonomy.hypercubes();
+        let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars")));
     }
 }

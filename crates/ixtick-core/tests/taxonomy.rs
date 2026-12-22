@@ -16,8 +16,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Balance, CalculationMode, Concept, ConceptArc, Finding, Label, PeriodType, QName, Report, Rule,
-    Taxonomy, Validator,
+    Balance, CalculationMode, Concept, ConceptArc, Finding, Label, Limits, PeriodType, QName,
+    Report, Rule, Taxonomy, Validator,
     dts::{DocumentSource, SourceError, TaxonomyPackage},
 };
 use serde_json::{Value, json};
@@ -314,6 +314,7 @@ fn edgar_packages_resolve_every_name_and_label() {
             let findings: Vec<String> = Validator::new()
                 .with_calculations(mode)
                 .validate(&report, &taxonomy)
+                .unwrap()
                 .iter()
                 .filter(|finding| {
                     !matches!(
@@ -386,7 +387,7 @@ fn compare_types(directory: &str, taxonomy: &Taxonomy) -> usize {
 /// concept has hypercubes and whether the context meets them with Arelle, and returns
 /// how many there are.
 fn compare_dimensions(directory: &str, report: &Report, taxonomy: &Taxonomy) -> usize {
-    let hypercubes = taxonomy.hypercubes();
+    let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
     let mut seen = HashSet::new();
     let mut ours = Vec::new();
     for fact in &report.facts {
@@ -476,7 +477,8 @@ fn edgar_calculations_match_the_arelle_references() {
         for (mode, folder) in modes {
             let findings = Validator::new()
                 .with_calculations(mode)
-                .validate(&report, &taxonomy);
+                .validate(&report, &taxonomy)
+                .unwrap();
             let actual = sorted(
                 findings
                     .iter()

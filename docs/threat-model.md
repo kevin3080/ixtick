@@ -67,6 +67,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Circular imports and linkbase references | Discovery keeps the set of URLs seen and reads each once. |
 | Cycles in dimensional and calculation arcs | Traversals are iterative with visited sets. |
 | Many documents, concepts, relationships | `Limits::max_taxonomy_documents`, `max_concepts`, `max_relationships`. |
+| Dimensional relationship sets that are costly to check | Each domain is walked once for all the primary items and hypercubes that lead to it, and primary items that share relationships share one walk, without caches that grow beyond the taxonomy. Work that still grows faster than the taxonomy, such as many dimensions over one large domain, is bounded by `Limits::max_dimensional_steps`, counted over one validation. |
 | Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source and however many URLs name one document. Dropping the query from URLs saves reading some of them again, but is not the control: other spellings of one file, such as percent-encoded characters, remain distinct URLs. |
 
 ### Taxonomy and report packages (ZIP)

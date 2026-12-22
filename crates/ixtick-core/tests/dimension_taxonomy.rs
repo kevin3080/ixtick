@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use ixtick_core::{Rule, Validator, load_taxonomy, read_inline};
+use ixtick_core::{Error, Limit, Limits, Rule, Validator, load_taxonomy, read_inline};
 
 #[test]
 fn dimensional_declarations_and_relationships_are_checked() {
@@ -16,6 +16,7 @@ fn dimensional_declarations_and_relationships_are_checked() {
     let taxonomy = load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
     let mut findings: Vec<Rule> = Validator::new()
         .validate(&report, &taxonomy)
+        .unwrap()
         .into_iter()
         .chain(taxonomy.findings)
         .map(|finding| finding.rule)
@@ -47,4 +48,30 @@ fn dimensional_declarations_and_relationships_are_checked() {
     ];
     expected.sort_by_key(|rule| rule.code());
     assert_eq!(findings, expected);
+}
+
+#[test]
+fn dimensional_checks_stop_at_their_step_limit() {
+    let report = read_inline(include_bytes!("data/dimension_taxonomy/r.htm")).unwrap();
+    let schema = include_bytes!("data/dimension_taxonomy/t.xsd").to_vec();
+    let source = HashMap::from([("file:///filing/t.xsd".to_owned(), schema)]);
+    let taxonomy = load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
+    let validate = |max_dimensional_steps| {
+        let limits = Limits {
+            max_dimensional_steps,
+            ..Limits::default()
+        };
+        Validator::new()
+            .with_limits(limits)
+            .validate(&report, &taxonomy)
+    };
+    assert!(matches!(
+        validate(1),
+        Err(Error::LimitExceeded {
+            limit: Limit::DimensionalSteps,
+            actual: 2,
+            max: 1
+        })
+    ));
+    assert!(validate(1_000).is_ok());
 }

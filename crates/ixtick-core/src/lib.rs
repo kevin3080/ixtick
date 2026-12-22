@@ -154,12 +154,16 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 /// };
 /// let taxonomy = Taxonomy { arcs: vec![arc("Cash"), arc("Loans")], ..Taxonomy::default() };
 ///
-/// let findings = ixtick_core::validate(&report, &taxonomy);
+/// let findings = ixtick_core::validate(&report, &taxonomy)?;
 /// assert_eq!(findings.first().map(|finding| finding.rule), Some(Rule::InconsistentCalculation));
 /// # Ok::<(), ixtick_core::Error>(())
 /// ```
-#[must_use]
-pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
+///
+/// # Errors
+///
+/// Returns [`Error::LimitExceeded`] when the checks of the dimensional relationship
+/// sets need more steps than the default [`Limits`] allow.
+pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Result<Vec<Finding>> {
     Validator::new().validate(report, taxonomy)
 }
 
