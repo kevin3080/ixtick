@@ -6,8 +6,8 @@
 
 Exact, validated Inline XBRL processing, written in Rust.
 
-Extracts every fact of a 10-K 30 to 66 times faster than Arelle, with the same facts
-(measured on 2026-12-20; see [Performance](#performance)).
+Extracts every fact of a 10-K more than 30 times faster than Arelle, with the same
+facts (see [Performance](#performance)).
 
 **ixtick** is pronounced *"icks-tick"*. The name joins *iX*, the Inline XBRL prefix, with
 the auditor's *tick mark*: the check placed next to every figure verified against its
@@ -18,7 +18,7 @@ validates them against the XBRL specifications and the report's taxonomy. It is
 regulator-agnostic by design: the model, the readers and the validation know no
 regulator, and each regulator's rules live in a module of their own. Today the
 supported and tested profile is the SEC's (EDGAR), so the examples below use 10-K
-filings. Numeric values are exact decimals, never floating point, and every release
+filings. Numeric values are exact decimals, never floating point, and every change
 is checked against Arelle, the SEC's own XBRL extraction and the official Inline XBRL
 conformance suite.
 
