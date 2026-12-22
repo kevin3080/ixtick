@@ -2,6 +2,8 @@
 //! RFC 8259 JSON, rejects duplicate keys in an object, and bounds the nesting depth,
 //! as Report Package 1.0 §9 requires of `reportPackage.json`.
 
+use std::collections::HashSet;
+
 /// A JSON value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Value {
@@ -124,10 +126,11 @@ impl Parser<'_> {
         if self.eat('}') {
             return Ok(Value::Object(members));
         }
+        let mut keys = HashSet::new();
         loop {
             self.skip_whitespace();
             let key = self.string()?;
-            if members.iter().any(|(name, _)| *name == key) {
+            if !keys.insert(key.clone()) {
                 return Err(JsonError("an object has a duplicate key"));
             }
             self.skip_whitespace();

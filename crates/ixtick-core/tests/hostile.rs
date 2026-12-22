@@ -9,7 +9,9 @@
 )]
 
 use std::{
+    fmt::Write as _,
     fs,
+    io::{Cursor, Write as _},
     path::{Path, PathBuf},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
@@ -17,14 +19,16 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Report, Result,
+    Error, FactValue, Report, ReportPackage, Result,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 /// Generous for a debug build reading a small input, far below what a superlinear
 /// algorithm needs on the generated attacks.
 const SMALL: Duration = Duration::from_secs(10);
+const LARGE: Duration = Duration::from_secs(30);
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/hostile")
@@ -217,4 +221,36 @@ fn transformations_of_a_regulator_apply_only_when_it_is_chosen() {
         .map(|fact| fact.value.as_numeric())
         .collect();
     assert_eq!(values, [Some(Decimal::ONE)]);
+}
+
+fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in files {
+        writer
+            .start_file(*name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+const INLINE_PACKAGE: &str =
+    r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}"#;
+
+#[test]
+fn report_package_json_with_many_keys_is_read_in_linear_time() {
+    const KEYS: usize = 160_000;
+    let mut json = INLINE_PACKAGE.to_owned();
+    for index in 0..KEYS {
+        write!(json, r#", "k{index}": 0"#).unwrap();
+    }
+    json.push('}');
+    let bytes = archive(&[
+        ("acme/META-INF/reportPackage.json", json.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+    ]);
+    let package = within(LARGE, move || {
+        ReportPackage::read("file:///filings/acme.xbri", bytes).map(|_| ())
+    });
+    assert!(package.is_ok());
 }
