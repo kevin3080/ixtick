@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+    xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:t="urn:t"><head><title>t</title></head><body>
+<div style="display:none"><ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="t.xsd"/></ix:references>
+<ix:resources>
+<xbrli:context id="none"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="europe"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Europe</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="mars"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Mars</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="default"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Regions</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="pluto"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Pluto</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="other"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:Other">t:Europe</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="product"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:ProductAxis">t:Europe</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="typed"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:typedMember dimension="t:RegionAxis"><t:ProductId>1</t:ProductId></xbrldi:typedMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="twice"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Europe</xbrldi:explicitMember><xbrldi:explicitMember dimension="t:RegionAxis">t:Asia</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="both"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="t:RegionAxis">t:Europe</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period><xbrli:scenario><xbrldi:explicitMember dimension="t:RegionAxis">t:Asia</xbrldi:explicitMember></xbrli:scenario></xbrli:context>
+<xbrli:context id="scenario"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period><xbrli:scenario><xbrldi:explicitMember dimension="t:RegionAxis">t:Mars</xbrldi:explicitMember></xbrli:scenario></xbrli:context>
+<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+</ix:resources></ix:header></div>
+<p>
+<ix:nonFraction name="t:Sales" contextRef="none" unitRef="usd" decimals="0">1</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="europe" unitRef="usd" decimals="0">2</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="mars" unitRef="usd" decimals="0">3</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="default" unitRef="usd" decimals="0">4</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="pluto" unitRef="usd" decimals="0">5</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="other" unitRef="usd" decimals="0">6</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="product" unitRef="usd" decimals="0">7</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="typed" unitRef="usd" decimals="0">8</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="twice" unitRef="usd" decimals="0">9</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="both" unitRef="usd" decimals="0">10</ix:nonFraction>
+<ix:nonFraction name="t:Sales" contextRef="scenario" unitRef="usd" decimals="0">11</ix:nonFraction>
+<ix:nonFraction name="t:SalesOfGoods" contextRef="mars" unitRef="usd" decimals="0">20</ix:nonFraction>
+<ix:nonFraction name="t:Other" contextRef="mars" unitRef="usd" decimals="0">30</ix:nonFraction>
+</p></body></html>

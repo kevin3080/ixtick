@@ -69,6 +69,7 @@ impl Taxonomy {
     ///     priority,
     ///     prohibited,
     ///     preferred_label: None,
+    ///     dimensional: Default::default(),
     /// };
     /// let taxonomy = Taxonomy { arcs: vec![arc(0, false), arc(1, true)], ..Taxonomy::default() };
     /// assert!(taxonomy.network(ConceptArc::SUMMATION_ITEM).is_empty());
@@ -99,6 +100,7 @@ struct Equivalence<'t> {
     order: Decimal,
     weight: Option<Decimal>,
     preferred_label: Option<&'t str>,
+    dimensional: &'t DimensionalAttributes,
 }
 
 impl<'t> Equivalence<'t> {
@@ -110,6 +112,7 @@ impl<'t> Equivalence<'t> {
             order: arc.order.normalize(),
             weight: arc.weight.map(|weight| weight.normalize()),
             preferred_label: arc.preferred_label.as_deref(),
+            dimensional: &arc.dimensional,
         }
     }
 }
@@ -134,6 +137,9 @@ pub struct Concept {
     pub is_abstract: bool,
     /// Whether a fact of the concept may be nil.
     pub nillable: bool,
+    /// For a typed dimension, the element its values take (`xbrldt:typedDomainRef`),
+    /// as written.
+    pub typed_domain_ref: Option<String>,
 }
 
 /// Whether the facts of a concept are measured at an instant or over a duration.
@@ -196,6 +202,35 @@ pub struct ConceptArc {
     pub prohibited: bool,
     /// The label role a presentation arc asks for (`preferredLabel`).
     pub preferred_label: Option<String>,
+    /// The attributes XBRL Dimensions gives definition arcs.
+    pub dimensional: DimensionalAttributes,
+}
+
+/// The attributes of XBRL Dimensions 1.0 on a definition arc; all absent on other
+/// arcs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DimensionalAttributes {
+    /// The extended link role where the relationships that follow this one are
+    /// (`xbrldt:targetRole`); the arc's own role when absent.
+    pub target_role: Option<String>,
+    /// Whether a hypercube admits no dimension it does not name (`xbrldt:closed`).
+    pub closed: Option<bool>,
+    /// Where a hypercube's dimensions are in a context (`xbrldt:contextElement`).
+    pub context_element: Option<ContextElement>,
+    /// Whether a member can be a dimension's value (`xbrldt:usable`); true when
+    /// absent.
+    pub usable: Option<bool>,
+}
+
+/// The part of a context that holds dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ContextElement {
+    /// The entity's segment.
+    Segment,
+    /// The scenario.
+    Scenario,
 }
 
 impl ConceptArc {
@@ -258,6 +293,7 @@ mod tests {
             priority,
             prohibited,
             preferred_label: None,
+            dimensional: DimensionalAttributes::default(),
         }
     }
 

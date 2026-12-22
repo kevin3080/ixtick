@@ -304,6 +304,7 @@ fn edgar_packages_resolve_every_name_and_label() {
         assert_eq!(unknown, Vec::<String>::new(), "{directory}");
         let found = compare_labels(&directory, &taxonomy, true);
         let traced = compare_types(&directory, &taxonomy);
+        let roles = compare_dimensions(&directory, &report, &taxonomy);
         for mode in [CalculationMode::Calc11, CalculationMode::Xbrl21] {
             let findings: Vec<String> = Validator::new()
                 .with_calculations(mode)
@@ -320,8 +321,8 @@ fn edgar_packages_resolve_every_name_and_label() {
             assert_eq!(findings, Vec::<String>::new(), "{directory} {mode:?}");
         }
         eprintln!(
-            "{directory}: {} concepts in {} documents; the labels of {found} names and the \
-             types of {traced} concepts match Arelle",
+            "{directory}: {} concepts in {} documents; the labels of {found} names, the types \
+             of {traced} concepts and the dimensional validity in {roles} roles match Arelle",
             taxonomy.concepts.len(),
             taxonomy.documents.len()
         );
@@ -374,6 +375,34 @@ fn compare_types(directory: &str, taxonomy: &Taxonomy) -> usize {
         traced += 1;
     }
     traced
+}
+
+/// Compares, for every concept and context the facts use, each role where the
+/// concept has hypercubes and whether the context meets them with Arelle, and returns
+/// how many there are.
+fn compare_dimensions(directory: &str, report: &Report, taxonomy: &Taxonomy) -> usize {
+    let hypercubes = taxonomy.hypercubes();
+    let mut seen = HashSet::new();
+    let mut ours = Vec::new();
+    for fact in &report.facts {
+        let context = report.context(&fact.context_ref).unwrap();
+        if !seen.insert((&fact.concept, &context.id)) {
+            continue;
+        }
+        for (role, valid) in hypercubes.roles(&fact.concept, context) {
+            let row = json!([clark(&fact.concept), context.id, role, valid]);
+            ours.push(row.to_string());
+        }
+    }
+    let expected: Vec<String> = reference("arelle-dimensions", directory)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let ours = sorted(ours);
+    assert_same(directory, "dimensional roles", &ours, &sorted(expected));
+    ours.len()
 }
 
 /// Compares the labels of every name the facts use with Arelle's, and returns how
