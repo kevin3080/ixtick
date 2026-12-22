@@ -188,6 +188,7 @@ pub(crate) const TYPE: Name = unqualified("type");
 pub(crate) const SUBSTITUTION_GROUP: Name = unqualified("substitutionGroup");
 pub(crate) const ABSTRACT: Name = unqualified("abstract");
 pub(crate) const NILLABLE: Name = unqualified("nillable");
+pub(crate) const BASE: Name = unqualified("base");
 pub(crate) const ROLE_URI: Name = unqualified("roleURI");
 pub(crate) const ARCROLE_URI: Name = unqualified("arcroleURI");
 pub(crate) const WEIGHT: Name = unqualified("weight");
@@ -235,6 +236,10 @@ pub(crate) mod xs {
         Declaration,
         Annotation,
         Appinfo,
+        SimpleType,
+        ComplexType,
+        Restriction,
+        Extension,
         Other,
     }
 
@@ -249,6 +254,10 @@ pub(crate) mod xs {
                 "element" => Self::Declaration,
                 "annotation" => Self::Annotation,
                 "appinfo" => Self::Appinfo,
+                "simpleType" => Self::SimpleType,
+                "complexType" => Self::ComplexType,
+                "restriction" => Self::Restriction,
+                "extension" => Self::Extension,
                 _ => Self::Other,
             }
         }

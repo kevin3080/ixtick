@@ -294,6 +294,7 @@ impl Discovery {
             }
         }
         self.taxonomy.concepts.extend(schema.concepts);
+        self.taxonomy.types.extend(schema.types);
         limits.check(Limit::Concepts, self.taxonomy.concepts.len())?;
         self.taxonomy.role_types.extend(schema.role_types);
         self.taxonomy.arcrole_types.extend(schema.arcrole_types);
@@ -591,6 +592,44 @@ mod tests {
             )]
         );
         assert_eq!(taxonomy.arcrole_types.first().unwrap().uri, "urn:a");
+    }
+
+    #[test]
+    fn schemas_define_types_from_the_base_of_their_derivation() {
+        let types = r#"
+            <xs:simpleType name="Code"><xs:restriction base="xs:token"/></xs:simpleType>
+            <xs:complexType name="Money">
+              <xs:simpleContent><xs:restriction base="xbrli:monetaryItemType">
+                <xs:attribute name="note"><xs:simpleType>
+                  <xs:restriction base="xs:string"/>
+                </xs:simpleType></xs:attribute>
+              </xs:restriction></xs:simpleContent>
+            </xs:complexType>
+            <xs:complexType name="Wide"><xs:complexContent>
+              <xs:extension base="ex:Money"/>
+            </xs:complexContent></xs:complexType>
+            <xs:simpleType name="Codes"><xs:list>
+              <xs:simpleType><xs:restriction base="xs:token"/></xs:simpleType>
+            </xs:list></xs:simpleType>
+            <xs:complexType><xs:simpleContent><xs:restriction base="xs:string"/></xs:simpleContent></xs:complexType>"#;
+        let taxonomy = load(&[("ex.xsd", &schema(types))]);
+        let types: Vec<(&QName, Option<&QName>)> = taxonomy
+            .types
+            .iter()
+            .map(|definition| (&definition.name, definition.base.as_ref()))
+            .collect();
+        let token = QName::new("http://www.w3.org/2001/XMLSchema", "token");
+        let monetary = QName::new("http://www.xbrl.org/2003/instance", "monetaryItemType");
+        let expected = [
+            (&ex("Code"), Some(&token)),
+            (&ex("Money"), Some(&monetary)),
+            (&ex("Wide"), Some(&ex("Money"))),
+            (&ex("Codes"), None),
+        ];
+        assert_eq!(types, expected);
+        let derivations = taxonomy.derivations();
+        assert!(derivations.of(&ex("Wide")).unwrap().is_monetary());
+        assert!(!derivations.of(&ex("Code")).unwrap().is_numeric());
     }
 
     #[test]
