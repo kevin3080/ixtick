@@ -185,9 +185,9 @@ Pre-alpha. ixtick extracts the numeric and text facts of Inline XBRL documents,
 continuations included, with their footnotes, loads the taxonomy a filing ships with,
 checks the rules of the Inline XBRL specification and the XBRL 2.1 rules a document
 can break on its own, checks facts and calculation arcs against the declarations of
-their concepts, checks the dimensions of contexts and facts, checks its calculations, and reads the labels of its concepts,
-from the filing and from the taxonomy packages it is given. The Rust API and the
-output format may still change.
+their concepts, checks the dimensions of contexts and facts, checks its calculations,
+and reads the labels of its concepts, from the filing and from the taxonomy packages
+it is given. The Rust API and the output format may still change.
 
 ## Roadmap
 
