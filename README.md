@@ -171,11 +171,14 @@ against the debit or credit balances of their concepts, and concepts that are no
 numbers. It checks the dimensions of each context against XBRL Dimensions 1.0: that
 each is a declared dimension of the right kind with a declared member, given once and
 never as its default, and that each fact's context meets the hypercubes of its
-concept in one of the extended link roles where it has them. A concept, dimension or
-member whose schema was not supplied is not checked. Last, it checks the
-filing's calculations with Calculation 1.1 semantics, exact decimals and the rounding
-interval each value's `decimals` give it, and warns about every total that does not
-add up; `--calc xbrl21` checks them as XBRL 2.1 does instead. It exits with 1 when the
+concept in one of the extended link roles where it has them. It checks the dimensional
+taxonomy too: that hypercubes and dimensions are abstract, that typed dimensions point
+to an element, that each dimensional arc joins concepts of the right kind, that a
+dimension has one default member at most, and that no domain has cycles or includes
+the primary items it describes. A concept, dimension or member whose schema was not
+supplied is not checked. Last, it checks the filing's calculations with Calculation
+1.1 semantics, exact decimals and the rounding interval each value's `decimals` give
+it, and warns about every total that does not add up; `--calc xbrl21` checks them as XBRL 2.1 does instead. It exits with 1 when the
 document breaks a rule, not for warnings; `--format json` prints the findings as
 JSON.
 

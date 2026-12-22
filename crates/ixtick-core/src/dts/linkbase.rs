@@ -1,7 +1,7 @@
 //! Reads linkbases, standalone or embedded in a schema, into arcs and labels whose
 //! locators are resolved once every schema of the taxonomy is known.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use quick_xml::events::{BytesStart, Event};
 use rust_decimal::Decimal;
@@ -85,6 +85,15 @@ impl Linkbase {
     }
 }
 
+/// The document and the fragment an `href` points to, resolved against `base`.
+pub(super) fn target(base: &Url, href: &str) -> Option<Target> {
+    let (document, fragment) = split(href);
+    document_url(base, document).map(|document| Target {
+        document: document.into(),
+        fragment: fragment.to_owned(),
+    })
+}
+
 /// The URL of the document an `href` points to, resolved against `base`.
 pub(super) fn document(base: &Url, href: &str) -> Option<Url> {
     document_url(base, split(href).0)
@@ -133,6 +142,8 @@ pub(super) fn read_linkbase(
     linkbase: &mut Linkbase,
 ) -> Result<()> {
     let depth = reader.depth();
+    let first_arc = linkbase.arcs.len();
+    let mut role_refs = HashSet::new();
     loop {
         match reader.next()? {
             Event::Start(start) => match reader.attribute(&start, xlink::TYPE)?.as_deref() {
@@ -140,17 +151,37 @@ pub(super) fn read_linkbase(
                     if let Some(href) = reader.attribute(&start, xlink::HREF)? {
                         linkbase.refer(base, &href);
                     }
+                    if reader.element::<link::Element>(&start) == Some(link::Element::RoleRef) {
+                        role_refs.extend(reader.attribute(&start, names::ROLE_URI)?);
+                    }
                     reader.skip()?;
                 }
                 Some("extended") => read_extended(reader, &start, base, linkbase)?,
                 _ => reader.skip()?,
             },
-            Event::End(_) if reader.depth() < depth => return Ok(()),
+            Event::End(_) if reader.depth() < depth => break,
             Event::Eof => return Err(reader.unexpected_eof()),
             _ => {}
         }
     }
+    let unresolved: BTreeSet<&str> = linkbase
+        .arcs
+        .iter()
+        .skip(first_arc)
+        .filter_map(|arc| arc.dimensional.target_role.as_deref())
+        .filter(|role| !role.starts_with(STANDARD_ROLES) && !role_refs.contains(*role))
+        .collect();
+    let findings = unresolved.into_iter().map(|role| {
+        let message = format!("{base}: target role {role} has no roleRef in its linkbase");
+        Finding::new(Rule::TargetRoleNotResolved, message, None)
+    });
+    let findings: Vec<Finding> = findings.collect();
+    linkbase.findings.extend(findings);
+    Ok(())
 }
+
+/// Where the roles XBRL 2.1 defines are, which need no `link:roleRef`.
+const STANDARD_ROLES: &str = "http://www.xbrl.org/2003/role/";
 
 /// Reads an extended link whose start tag was just read: its locators, label
 /// resources and arcs, then joins every node of an arc's `from` label to every node

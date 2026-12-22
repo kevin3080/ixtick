@@ -140,6 +140,8 @@ pub struct Concept {
     /// For a typed dimension, the element its values take (`xbrldt:typedDomainRef`),
     /// as written.
     pub typed_domain_ref: Option<String>,
+    /// The element `typed_domain_ref` points to, when a schema read declares it.
+    pub typed_domain: Option<QName>,
 }
 
 /// Whether the facts of a concept are measured at an instant or over a duration.

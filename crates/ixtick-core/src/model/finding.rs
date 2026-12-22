@@ -167,6 +167,48 @@ pub enum Rule {
     /// A context gives a dimension more than one value, in one context element or in
     /// both.
     RepeatedDimensionInInstance,
+    /// A hypercube is not abstract (XBRL Dimensions 1.0).
+    HypercubeElementIsNotAbstract,
+    /// A dimension is not abstract.
+    DimensionElementIsNotAbstract,
+    /// A concept that is not a dimension has an `xbrldt:typedDomainRef`.
+    TypedDomainRef,
+    /// A typed dimension's `xbrldt:typedDomainRef` names no element: it has no fragment.
+    TypedDimensionURI,
+    /// A typed dimension's `xbrldt:typedDomainRef` points to no element of the schemas read.
+    OutOfDTSSchema,
+    /// A typed dimension's `xbrldt:typedDomainRef` points to an abstract element.
+    TypedDimension,
+    /// An `all` or `notAll` arc does not start from a primary item.
+    HasHypercubeSource,
+    /// An `all` or `notAll` arc does not lead to a hypercube.
+    HasHypercubeTarget,
+    /// An `all` or `notAll` arc has no valid `xbrldt:contextElement`.
+    HasHypercubeMissingContextElementAttribute,
+    /// A hypercube-dimension arc does not start from a hypercube.
+    HypercubeDimensionSource,
+    /// A hypercube-dimension arc does not lead to a dimension.
+    HypercubeDimensionTarget,
+    /// A dimension-domain arc does not start from an explicit dimension.
+    DimensionDomainSource,
+    /// A dimension-domain arc does not lead to a domain member.
+    DimensionDomainTarget,
+    /// A dimension-default arc does not start from an explicit dimension.
+    DimensionDefaultSource,
+    /// A dimension-default arc does not lead to a domain member.
+    DimensionDefaultTarget,
+    /// A dimension has more than one default member.
+    TooManyDefaultMembers,
+    /// A domain-member arc does not start from a domain member.
+    DomainMemberSource,
+    /// A domain-member arc does not lead to a domain member.
+    DomainMemberTarget,
+    /// The domain of a dimension in a dimensional relationship set has a directed cycle.
+    DRSDirectedCycle,
+    /// A primary item of a dimensional relationship set is also a member of one of its dimensions.
+    PrimaryItemPolymorphism,
+    /// An arc's `xbrldt:targetRole` has no `link:roleRef` in its linkbase.
+    TargetRoleNotResolved,
 }
 
 impl Rule {
@@ -237,6 +279,29 @@ impl Rule {
             Self::ExplicitMemberUndefinedQName => "xbrldie:ExplicitMemberUndefinedQNameError",
             Self::DefaultValueUsedInInstance => "xbrldie:DefaultValueUsedInInstanceError",
             Self::RepeatedDimensionInInstance => "xbrldie:RepeatedDimensionInInstanceError",
+            Self::HypercubeElementIsNotAbstract => "xbrldte:HypercubeElementIsNotAbstractError",
+            Self::DimensionElementIsNotAbstract => "xbrldte:DimensionElementIsNotAbstractError",
+            Self::TypedDomainRef => "xbrldte:TypedDomainRefError",
+            Self::TypedDimensionURI => "xbrldte:TypedDimensionURIError",
+            Self::OutOfDTSSchema => "xbrldte:OutOfDTSSchemaError",
+            Self::TypedDimension => "xbrldte:TypedDimensionError",
+            Self::HasHypercubeSource => "xbrldte:HasHypercubeSourceError",
+            Self::HasHypercubeTarget => "xbrldte:HasHypercubeTargetError",
+            Self::HasHypercubeMissingContextElementAttribute => {
+                "xbrldte:HasHypercubeMissingContextElementAttributeError"
+            }
+            Self::HypercubeDimensionSource => "xbrldte:HypercubeDimensionSourceError",
+            Self::HypercubeDimensionTarget => "xbrldte:HypercubeDimensionTargetError",
+            Self::DimensionDomainSource => "xbrldte:DimensionDomainSourceError",
+            Self::DimensionDomainTarget => "xbrldte:DimensionDomainTargetError",
+            Self::DimensionDefaultSource => "xbrldte:DimensionDefaultSourceError",
+            Self::DimensionDefaultTarget => "xbrldte:DimensionDefaultTargetError",
+            Self::TooManyDefaultMembers => "xbrldte:TooManyDefaultMembersError",
+            Self::DomainMemberSource => "xbrldte:DomainMemberSourceError",
+            Self::DomainMemberTarget => "xbrldte:DomainMemberTargetError",
+            Self::DRSDirectedCycle => "xbrldte:DRSDirectedCycleError",
+            Self::PrimaryItemPolymorphism => "xbrldte:PrimaryItemPolymorphismError",
+            Self::TargetRoleNotResolved => "xbrldte:TargetRoleNotResolvedError",
         }
     }
 }
@@ -392,6 +457,37 @@ mod tests {
             assert_eq!(rule.to_string(), code);
         }
         assert_eq!(Severity::Warning.to_string(), "warning");
+    }
+
+    const XBRLDTE: [Rule; 21] = [
+        Rule::HypercubeElementIsNotAbstract,
+        Rule::DimensionElementIsNotAbstract,
+        Rule::TypedDomainRef,
+        Rule::TypedDimensionURI,
+        Rule::OutOfDTSSchema,
+        Rule::TypedDimension,
+        Rule::HasHypercubeSource,
+        Rule::HasHypercubeTarget,
+        Rule::HasHypercubeMissingContextElementAttribute,
+        Rule::HypercubeDimensionSource,
+        Rule::HypercubeDimensionTarget,
+        Rule::DimensionDomainSource,
+        Rule::DimensionDomainTarget,
+        Rule::DimensionDefaultSource,
+        Rule::DimensionDefaultTarget,
+        Rule::TooManyDefaultMembers,
+        Rule::DomainMemberSource,
+        Rule::DomainMemberTarget,
+        Rule::DRSDirectedCycle,
+        Rule::PrimaryItemPolymorphism,
+        Rule::TargetRoleNotResolved,
+    ];
+
+    #[test]
+    fn rules_of_dimensional_taxonomies_take_the_xbrldte_code_of_their_name() {
+        for rule in XBRLDTE {
+            assert_eq!(rule.code(), format!("xbrldte:{rule:?}Error"));
+        }
     }
 
     #[test]

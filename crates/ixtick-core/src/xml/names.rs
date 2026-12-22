@@ -296,6 +296,7 @@ pub(crate) mod link {
         Definition,
         UsedOn,
         Label,
+        RoleRef,
         Other,
     }
 
@@ -311,6 +312,7 @@ pub(crate) mod link {
                 "definition" => Self::Definition,
                 "usedOn" => Self::UsedOn,
                 "label" => Self::Label,
+                "roleRef" => Self::RoleRef,
                 _ => Self::Other,
             }
         }

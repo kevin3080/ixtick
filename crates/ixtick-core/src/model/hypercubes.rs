@@ -531,6 +531,7 @@ mod tests {
             is_abstract: true,
             nillable: false,
             typed_domain_ref: Some("#ProductId".to_owned()),
+            typed_domain: None,
         };
         let taxonomy = Taxonomy {
             concepts: vec![product],

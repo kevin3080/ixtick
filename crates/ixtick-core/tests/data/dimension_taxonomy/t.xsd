@@ -1,0 +1,139 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    xmlns:xbrldt="http://xbrl.org/2005/xbrldt" xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:t="urn:t" targetNamespace="urn:t"
+    elementFormDefault="qualified">
+  <xs:import namespace="http://www.xbrl.org/2003/instance" schemaLocation="http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd"/>
+  <xs:import namespace="http://xbrl.org/2005/xbrldt" schemaLocation="http://www.xbrl.org/2005/xbrldt-2005.xsd"/>
+  <xs:annotation><xs:appinfo>
+    <link:roleType roleURI="http://example.com/role/drs" id="drs"><link:usedOn>link:definitionLink</link:usedOn></link:roleType>
+    <link:roleType roleURI="http://example.com/role/cycle" id="cycle"><link:usedOn>link:definitionLink</link:usedOn></link:roleType>
+    <link:roleType roleURI="http://example.com/role/polymorphism" id="polymorphism"><link:usedOn>link:definitionLink</link:usedOn></link:roleType>
+    <link:roleType roleURI="http://example.com/role/ends" id="ends"><link:usedOn>link:definitionLink</link:usedOn></link:roleType>
+    <link:roleType roleURI="http://example.com/role/unreferenced" id="unreferenced"><link:usedOn>link:definitionLink</link:usedOn></link:roleType>
+    <link:linkbase>
+    <link:roleRef roleURI="http://example.com/role/drs" xlink:type="simple" xlink:href="t.xsd#drs"/>
+    <link:roleRef roleURI="http://example.com/role/cycle" xlink:type="simple" xlink:href="t.xsd#cycle"/>
+    <link:roleRef roleURI="http://example.com/role/polymorphism" xlink:type="simple" xlink:href="t.xsd#polymorphism"/>
+    <link:roleRef roleURI="http://example.com/role/ends" xlink:type="simple" xlink:href="t.xsd#ends"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/all" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#all"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/notAll" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#notAll"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#hypercube-dimension"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#dimension-domain"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/domain-member" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#domain-member"/>
+    <link:arcroleRef arcroleURI="http://xbrl.org/int/dim/arcrole/dimension-default" xlink:type="simple" xlink:href="http://www.xbrl.org/2005/xbrldt-2005.xsd#dimension-default"/>
+    <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/drs">
+      <link:loc xlink:type="locator" xlink:href="#t_Sales" xlink:label="from1"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to1"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="from2"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="to2"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from3"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to3"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from4"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to4"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="from5"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Europe" xlink:label="to5"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="from1" xlink:to="to1" xbrldt:contextElement="segment"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="from2" xlink:to="to2"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from3" xlink:to="to3"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" xlink:from="from4" xlink:to="to4"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from5" xlink:to="to5"/>
+    </link:definitionLink>
+    <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/cycle">
+      <link:loc xlink:type="locator" xlink:href="#t_Cost" xlink:label="from6"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to6"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="from7"/>
+      <link:loc xlink:type="locator" xlink:href="#t_ColorAxis" xlink:label="to7"/>
+      <link:loc xlink:type="locator" xlink:href="#t_ColorAxis" xlink:label="from8"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Colors" xlink:label="to8"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Colors" xlink:label="from9"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Red" xlink:label="to9"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Red" xlink:label="from10"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Colors" xlink:label="to10"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="from6" xlink:to="to6" xbrldt:contextElement="segment"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="from7" xlink:to="to7"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from8" xlink:to="to8"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from9" xlink:to="to9"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from10" xlink:to="to10"/>
+    </link:definitionLink>
+    <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/polymorphism">
+      <link:loc xlink:type="locator" xlink:href="#t_Profit" xlink:label="from11"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to11"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="from12"/>
+      <link:loc xlink:type="locator" xlink:href="#t_SizeAxis" xlink:label="to12"/>
+      <link:loc xlink:type="locator" xlink:href="#t_SizeAxis" xlink:label="from13"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Sizes" xlink:label="to13"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Sizes" xlink:label="from14"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Profit" xlink:label="to14"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="from11" xlink:to="to11" xbrldt:contextElement="segment"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="from12" xlink:to="to12"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from13" xlink:to="to13"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from14" xlink:to="to14"/>
+    </link:definitionLink>
+    <link:definitionLink xlink:type="extended" xlink:role="http://example.com/role/ends">
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from15"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to15"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Cost" xlink:label="from16"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to16"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Cost" xlink:label="from17"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to17"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Sales" xlink:label="from18"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="to18"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="from19"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Europe" xlink:label="to19"/>
+      <link:loc xlink:type="locator" xlink:href="#t_ProductAxis" xlink:label="from20"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to20"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="from21"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to21"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from22"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to22"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from23"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Europe" xlink:label="to23"/>
+      <link:loc xlink:type="locator" xlink:href="#t_ProductAxis" xlink:label="from24"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="to24"/>
+      <link:loc xlink:type="locator" xlink:href="#t_BadAxis" xlink:label="from25"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to25"/>
+      <link:loc xlink:type="locator" xlink:href="#t_RegionAxis" xlink:label="from26"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Europe" xlink:label="to26"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="from27"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Table" xlink:label="to27"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Regions" xlink:label="from28"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Asia" xlink:label="to28"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="from15" xlink:to="to15" xbrldt:contextElement="segment"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="from16" xlink:to="to16" xbrldt:contextElement="segment"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/notAll" xlink:from="from17" xlink:to="to17"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="from18" xlink:to="to18"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="from19" xlink:to="to19"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from20" xlink:to="to20"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from21" xlink:to="to21"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-domain" xlink:from="from22" xlink:to="to22"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" xlink:from="from23" xlink:to="to23"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" xlink:from="from24" xlink:to="to24"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/dimension-default" xlink:from="from25" xlink:to="to25"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from26" xlink:to="to26"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from27" xlink:to="to27"/>
+      <link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/domain-member" xlink:from="from28" xlink:to="to28" xbrldt:targetRole="http://example.com/role/unreferenced"/>
+    </link:definitionLink>
+  </link:linkbase></xs:appinfo></xs:annotation>
+  <xs:element id="t_Sales" name="Sales" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration"/>
+  <xs:element id="t_Cost" name="Cost" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration"/>
+  <xs:element id="t_Profit" name="Profit" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration"/>
+  <xs:element id="t_Tax" name="Tax" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" xbrldt:typedDomainRef="#t_ProductId"/>
+  <xs:element id="t_Table" name="Table" type="xbrli:stringItemType" substitutionGroup="xbrldt:hypercubeItem" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_BadTable" name="BadTable" type="xbrli:stringItemType" substitutionGroup="xbrldt:hypercubeItem" xbrli:periodType="duration"/>
+  <xs:element id="t_RegionAxis" name="RegionAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_ColorAxis" name="ColorAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_SizeAxis" name="SizeAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_BadAxis" name="BadAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration"/>
+  <xs:element id="t_ProductAxis" name="ProductAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true" xbrldt:typedDomainRef="#t_ProductId"/>
+  <xs:element id="t_NoFragmentAxis" name="NoFragmentAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true" xbrldt:typedDomainRef="t.xsd"/>
+  <xs:element id="t_OutsideAxis" name="OutsideAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true" xbrldt:typedDomainRef="#t_Nowhere"/>
+  <xs:element id="t_AbstractTypedAxis" name="AbstractTypedAxis" type="xbrli:stringItemType" substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" abstract="true" xbrldt:typedDomainRef="#t_AbstractId"/>
+  <xs:element id="t_ProductId" name="ProductId" type="xs:string"/>
+  <xs:element id="t_AbstractId" name="AbstractId" type="xs:string" abstract="true"/>
+  <xs:element id="t_Regions" name="Regions" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_Europe" name="Europe" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_Asia" name="Asia" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_Colors" name="Colors" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_Red" name="Red" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+  <xs:element id="t_Sizes" name="Sizes" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" abstract="true"/>
+</xs:schema>

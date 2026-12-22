@@ -138,6 +138,7 @@ fn read_concept(
         typed_domain_ref: reader
             .attribute(start, names::TYPED_DOMAIN_REF)?
             .map(|value| value.trim().to_owned()),
+        typed_domain: None,
     })
 }
 
