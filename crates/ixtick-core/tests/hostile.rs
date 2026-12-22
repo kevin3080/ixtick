@@ -903,3 +903,119 @@ fn totals_reported_in_many_contexts_need_memory_linear_in_the_filing() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+#[test]
+fn facts_of_nested_primary_items_are_checked_in_linear_time() {
+    const PRIMARY_ITEMS: usize = 3_000;
+    const CONTEXTS: usize = 6_000;
+    let mut elements = String::new();
+    let mut links = String::new();
+    for (name, group) in [
+        ("Cube", "xbrldt:hypercubeItem"),
+        ("Dim", "xbrldt:dimensionItem"),
+        ("Dom", "xbrli:item"),
+    ] {
+        write!(
+            elements,
+            r#"<xs:element name="{name}" id="ex_{name}" substitutionGroup="{group}"
+                abstract="true" xbrli:periodType="instant" type="xbrli:stringItemType"/>"#
+        )
+        .unwrap();
+        links.push_str(&locator(name));
+    }
+    let arc = |arcrole: &str, from: &str, to: &str, extra: &str| {
+        format!(
+            r#"<link:definitionArc xlink:type="arc" xlink:from="{from}" xlink:to="{to}"
+                xlink:arcrole="http://xbrl.org/int/dim/arcrole/{arcrole}" {extra}/>"#
+        )
+    };
+    links.push_str(&arc(
+        "all",
+        "P0",
+        "Cube",
+        r#"xbrldt:contextElement="segment""#,
+    ));
+    links.push_str(&arc("hypercube-dimension", "Cube", "Dim", ""));
+    links.push_str(&arc("dimension-domain", "Dim", "Dom", ""));
+    links.push_str(&arc("dimension-default", "Dim", "Dom", ""));
+    for index in 0..=PRIMARY_ITEMS {
+        let name = format!("P{index}");
+        elements.push_str(&monetary(&name));
+        links.push_str(&locator(&name));
+        if index > 0 {
+            links.push_str(&arc("domain-member", &format!("P{}", index - 1), &name, ""));
+        }
+    }
+    let bottom = format!("P{PRIMARY_ITEMS}");
+    let body: String = (0..CONTEXTS)
+        .map(|context| fact(&bottom, context, ""))
+        .collect();
+    let findings = validate_filing(
+        &elements,
+        ("definitionLink", &links),
+        &inline(CONTEXTS, "", &body),
+        Validator::new(),
+    );
+    assert_eq!(findings.unwrap(), []);
+}
+
+#[test]
+fn facts_of_concepts_with_many_inherited_hypercubes_stop_at_the_step_limit() {
+    const PRIMARY_ITEMS: usize = 1_000;
+    let mut elements = String::new();
+    let mut links = String::new();
+    for (name, group) in [
+        ("Cube", "xbrldt:hypercubeItem"),
+        ("Dim", "xbrldt:dimensionItem"),
+        ("Dom", "xbrli:item"),
+    ] {
+        write!(
+            elements,
+            r#"<xs:element name="{name}" id="ex_{name}" substitutionGroup="{group}"
+                abstract="true" xbrli:periodType="instant" type="xbrli:stringItemType"/>"#
+        )
+        .unwrap();
+        links.push_str(&locator(name));
+    }
+    let arc = |arcrole: &str, from: &str, to: &str, extra: &str| {
+        format!(
+            r#"<link:definitionArc xlink:type="arc" xlink:from="{from}" xlink:to="{to}"
+                xlink:arcrole="http://xbrl.org/int/dim/arcrole/{arcrole}" {extra}/>"#
+        )
+    };
+    links.push_str(&arc("hypercube-dimension", "Cube", "Dim", ""));
+    links.push_str(&arc("dimension-domain", "Dim", "Dom", ""));
+    links.push_str(&arc("dimension-default", "Dim", "Dom", ""));
+    let mut body = String::new();
+    for index in 0..PRIMARY_ITEMS {
+        let name = format!("P{index}");
+        elements.push_str(&monetary(&name));
+        links.push_str(&locator(&name));
+        let segment = r#"xbrldt:contextElement="segment""#;
+        links.push_str(&arc("all", &name, "Cube", segment));
+        if let Some(above) = index.checked_sub(1) {
+            links.push_str(&arc("domain-member", &format!("P{above}"), &name, ""));
+        }
+        body.push_str(&fact(&name, index, ""));
+    }
+    // Each concept inherits the hypercubes of every primary item above it, which
+    // XBRL Dimensions requires checking in each context: legitimate work that grows
+    // with the square of the chain, so the budget is what stops it.
+    let limits = Limits {
+        max_dimensional_steps: 100_000,
+        ..Limits::default()
+    };
+    let findings = validate_filing(
+        &elements,
+        ("definitionLink", &links),
+        &inline(PRIMARY_ITEMS, "", &body),
+        Validator::new().with_limits(limits),
+    );
+    assert!(matches!(
+        findings,
+        Err(Error::LimitExceeded {
+            limit: Limit::DimensionalSteps,
+            ..
+        })
+    ));
+}

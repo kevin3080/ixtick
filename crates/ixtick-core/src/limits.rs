@@ -53,10 +53,12 @@ pub struct Limits {
     /// package holds about 600.
     pub max_package_entries: usize,
     /// Maximum number of steps of the walks over the dimensional relationship sets
-    /// of a taxonomy while validating a report against it. Some taxonomies need work
-    /// that grows faster than their size, such as hypercubes with many dimensions over
-    /// the same large domain; this bound stops them. The largest SEC 10-K filings take
-    /// about 10,000, and the whole US GAAP taxonomy about 100,000.
+    /// of a taxonomy while validating a report against it, including the checks of
+    /// each fact against the hypercubes of its concept. Some taxonomies and reports
+    /// need work that grows faster than their size, such as hypercubes with many
+    /// dimensions over the same large domain; this bound stops them. The largest SEC
+    /// 10-K filings take about 100,000, and the whole US GAAP taxonomy about 100,000
+    /// without a report.
     pub max_dimensional_steps: usize,
     /// Maximum number of steps of the calculation checks of one validation: each
     /// total checked in a context and unit, and each concept looked up to add it up.
@@ -145,6 +147,10 @@ impl<'l> Budget<'l> {
             limit,
             spent: 0,
         }
+    }
+
+    pub(crate) fn limits(&self) -> &'l Limits {
+        self.limits
     }
 
     /// Spends `amount`, failing once the total exceeds the maximum.

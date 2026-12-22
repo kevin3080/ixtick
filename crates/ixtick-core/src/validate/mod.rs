@@ -87,7 +87,12 @@ impl Validator {
         let mut findings = concepts::check(report, taxonomy, &derivations);
         let mut budget = Budget::new(&self.limits, Limit::DimensionalSteps);
         let hypercubes = taxonomy.hypercubes_within(&mut budget)?;
-        findings.extend(dimensions::check(report, taxonomy, &hypercubes));
+        findings.extend(dimensions::check(
+            report,
+            taxonomy,
+            &hypercubes,
+            &mut budget,
+        )?);
         findings.extend(dimension_taxonomy::check(taxonomy, &mut budget)?);
         findings.extend(arcs::check(taxonomy, &derivations, self.calculations));
         findings.extend(calculations::check(
