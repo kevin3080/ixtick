@@ -8,8 +8,10 @@
 //! checked against its own files while the standard taxonomies it imports are left
 //! out.
 
+mod json;
 mod linkbase;
 mod package;
+mod report_package;
 mod schema;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -28,6 +30,7 @@ use crate::{
 };
 use linkbase::{Linkbase, Target};
 pub use package::{EntryPoint, Layout, Metadata, TaxonomyPackage};
+pub use report_package::{PackagedReport, ReportFormat, ReportPackage, ReportPackageKind};
 use schema::Schema;
 
 /// Supplies the documents of a taxonomy, by absolute URL.

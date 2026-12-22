@@ -55,3 +55,9 @@ path = "fuzz_targets/package.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "report_package"
+path = "fuzz_targets/report_package.rs"
+test = false
+doc = false

@@ -105,3 +105,23 @@ page:
 ```bash
 IXTICK_UPDATE_CONFORMANCE=1 cargo test -p ixtick-core --test conformance
 ```
+
+## Report packages
+
+ixtick checks report packages against
+[Report Package 1.0](https://www.xbrl.org/Specification/report-package/REC-2023-09-22+corrected-errata-2025-03-11/report-package-REC-2023-09-22+corrected-errata-2025-03-11.html)
+(Recommendation of 2023-09-22 with the errata of 2025-03-11). XBRL International does
+not publish its conformance suite openly, so the reader was compared with Arelle 2.49.0
+on one broken package for each error code, built like the cases of the unit tests in
+`crates/ixtick-core/src/dts/report_package.rs`. Both report the same code on every case
+but four, where ixtick follows the specification:
+
+| Package | Specification | Arelle | ixtick |
+| --- | --- | --- | --- |
+| Entries in two top-level folders, each with a `reports` folder | §4.1: it MUST contain a single top-level directory, else `rpe:invalidDirectoryStructure` | Does not identify it as a report package, raises nothing and reads a report from one folder | `rpe:invalidDirectoryStructure` |
+| `META-INF/reportPackage.json` at the root of the archive, with a Report Package 1.0 document type | §4.1 and §8: it is treated as a future report package; its JSON is checked, and a document type the processor does not support raises `rpe:unsupportedReportPackageVersion` | `rpe:invalidDirectoryStructure` | `rpe:unsupportedReportPackageVersion`, or `rpe:invalidJSON` and `rpe:invalidJSONStructure` for broken JSON |
+| A `.zip` without `META-INF/reportPackage.json` whose `reports` folder breaks a rule, such as holding no report | §4.7, §5.2 and §5.2.1 apply to every report package, with or without the JSON file (§4.4) | Raises nothing: it looks for the `reports` folder under `<folder>//reports`, with two slashes, so it skips these rules unless the JSON file is present | `rpe:missingReport`, `rpe:multipleReportsInSubdirectory` and the rest |
+| A `.zip` with neither `META-INF/reportPackage.json` nor a `reports` folder | §4.3: a processor MAY take it for a taxonomy package; one that processes reports would typically reject it | Takes it for a taxonomy package and loads no report | `rpe:missingReportsDirectory` |
+
+On a real ESEF report package from [filings.xbrl.org](https://filings.xbrl.org),
+neither finds an `rpe:` error and both read the same 422 facts.

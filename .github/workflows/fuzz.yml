@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [inline_document, header, numeric_fact, transforms, taxonomy, package]
+        target: [inline_document, header, numeric_fact, transforms, taxonomy, package, report_package]
     env:
       SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 60 || 900 }}
     steps:
