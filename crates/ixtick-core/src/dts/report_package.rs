@@ -24,6 +24,10 @@ const REPORT_PACKAGE_JSON: &str = "META-INF/reportPackage.json";
 const INLINE_TYPE: &str = "https://xbrl.org/report-package/2023/xbri";
 const NON_INLINE_TYPE: &str = "https://xbrl.org/report-package/2023/xbr";
 const UNCONSTRAINED_TYPE: &str = "https://xbrl.org/report-package/2023";
+/// The deepest nesting of `reportPackage.json`, which needs three levels. The JSON
+/// reader recurses once per level, so a bound far below [`Limits::max_depth`] keeps
+/// the stack it needs small on the threads of any runtime that hosts the library.
+const MAX_JSON_DEPTH: usize = 32;
 
 /// A report package, read from the bytes of its ZIP archive and the URL it was read
 /// from. Its documents have URLs below that URL, such as
@@ -398,7 +402,8 @@ fn document_type(
 ) -> Result<String> {
     let bytes = package::entry(archive, path, limits)
         .map_err(|error| error.with_code("rpe:invalidArchiveFormat"))?;
-    let value = json::parse(&bytes, limits.max(Limit::Depth))
+    let depth = limits.max(Limit::Depth).min(MAX_JSON_DEPTH);
+    let value = json::parse(&bytes, depth)
         .map_err(|error| invalid("rpe:invalidJSON", format!("{path}: {}", error.0)))?;
     match value.pointer(&["documentInfo", "documentType"]) {
         Some(Value::String(document_type)) => Ok(document_type.clone()),
@@ -841,6 +846,26 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(code(result), Some("rpe:invalidArchiveFormat"));
+    }
+
+    #[test]
+    fn report_package_json_nests_at_most_its_own_depth() {
+        let nested = |depth: usize| {
+            let value = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+            format!(r#"{{"documentInfo": {{"documentType": "{INLINE_TYPE}"}}, "x": {value}}}"#)
+        };
+        let read_nested = |depth: usize| {
+            let json = nested(depth);
+            read(
+                "a.xbri",
+                &[
+                    ("a/META-INF/reportPackage.json", &json),
+                    ("a/reports/r.xhtml", "<html/>"),
+                ],
+            )
+        };
+        assert!(read_nested(MAX_JSON_DEPTH - 1).is_ok());
+        assert_eq!(code(read_nested(MAX_JSON_DEPTH)), Some("rpe:invalidJSON"));
     }
 
     #[test]

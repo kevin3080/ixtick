@@ -87,6 +87,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Encrypted entries | Rejected. |
 | References from the report out of the package | Resolved against the package URL; the CLI asks only the package, never the folder holding it. |
 | Strict JSON: duplicate keys, trailing commas, malformed escapes | A strict RFC 8259 reader: `\u` escapes take exactly four hexadecimal digits; duplicate keys are found with a set, in linear time. |
+| Deep nesting in `reportPackage.json` | Bounded at 32 levels, below `Limits::max_depth`, so the recursive reader needs little stack on any thread. |
 
 ### URLs and paths (CLI `Folder` source)
 

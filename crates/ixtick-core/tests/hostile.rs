@@ -409,3 +409,43 @@ fn report_package_json_rejects_signs_in_unicode_escapes() {
     let result = ReportPackage::read("file:///filings/acme.xbri", bytes);
     assert_eq!(package_code(&result), Some("rpe:invalidJSON"));
 }
+
+/// Set when this test binary runs again as a child to read a nested JSON on a small
+/// stack, so that a stack overflow aborts the child and not the whole run.
+const NESTED_JSON_CHILD: &str = "IXTICK_HOSTILE_NESTED_JSON_CHILD";
+
+#[test]
+fn report_package_json_at_the_depth_limit_needs_little_stack() {
+    if std::env::var_os(NESTED_JSON_CHILD).is_some() {
+        let depth = ixtick_core::Limits::default().max_depth.saturating_sub(1);
+        let json = format!(
+            r#"{}, "x": {}{}}}"#,
+            INLINE_PACKAGE,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        let bytes = archive(&[
+            ("acme/META-INF/reportPackage.json", json.as_bytes()),
+            ("acme/reports/acme.xhtml", b"<html/>"),
+        ]);
+        let reader = thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || ReportPackage::read("file:///filings/acme.xbri", bytes).map(|_| ()));
+        let result = reader.unwrap().join();
+        assert!(result.is_ok());
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "report_package_json_at_the_depth_limit_needs_little_stack",
+            "--exact",
+        ])
+        .env(NESTED_JSON_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
