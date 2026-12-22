@@ -9,7 +9,7 @@ use url::Url;
 
 use crate::{
     error::{Error, Result},
-    model::{Finding, Label, Rule},
+    model::{ContextElement, DimensionalAttributes, Finding, Label, Rule},
     xml::{
         XmlReader,
         names::{self, link, xlink},
@@ -35,6 +35,7 @@ pub(super) struct PendingArc {
     pub(super) priority: i32,
     pub(super) prohibited: bool,
     pub(super) preferred_label: Option<String>,
+    pub(super) dimensional: DimensionalAttributes,
 }
 
 /// A label, before the locator of its concept is resolved.
@@ -122,6 +123,7 @@ struct ArcAttributes {
     priority: i32,
     prohibited: bool,
     preferred_label: Option<String>,
+    dimensional: DimensionalAttributes,
 }
 
 /// Reads the linkbase whose start tag was just read, up to its end tag.
@@ -273,6 +275,16 @@ fn read_arc(reader: &XmlReader<'_>, start: &BytesStart<'_>) -> Result<ArcAttribu
                 })
         })
         .transpose()?;
+    // Like Arelle, a value other than true or 1 reads as false: the schema of the
+    // attribute, not this reader, rejects it.
+    let flag = |name| -> Result<Option<bool>> {
+        Ok(text(name)?.map(|value| matches!(value.as_str(), "true" | "1")))
+    };
+    let context_element = match text(names::CONTEXT_ELEMENT)?.as_deref() {
+        Some("segment") => Some(ContextElement::Segment),
+        Some("scenario") => Some(ContextElement::Scenario),
+        _ => None,
+    };
     Ok(ArcAttributes {
         from: text(xlink::FROM)?.unwrap_or_default(),
         to: text(xlink::TO)?.unwrap_or_default(),
@@ -282,6 +294,12 @@ fn read_arc(reader: &XmlReader<'_>, start: &BytesStart<'_>) -> Result<ArcAttribu
         priority: priority.unwrap_or(0),
         prohibited: text(names::USE)?.as_deref() == Some("prohibited"),
         preferred_label: text(names::PREFERRED_LABEL)?,
+        dimensional: DimensionalAttributes {
+            target_role: text(names::TARGET_ROLE)?,
+            closed: flag(names::CLOSED)?,
+            context_element,
+            usable: flag(names::USABLE)?,
+        },
     })
 }
 
@@ -311,6 +329,7 @@ fn connect(
                     priority: arc.priority,
                     prohibited: arc.prohibited,
                     preferred_label: arc.preferred_label.clone(),
+                    dimensional: arc.dimensional.clone(),
                 }),
                 Node::Label {
                     role,

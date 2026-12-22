@@ -43,9 +43,10 @@ pub use error::{Error, Result};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
-    Balance, Concept, ConceptArc, Context, Decimals, Dimension, Entity, Fact, FactValue, Finding,
-    Footnote, InlineSource, Label, Labeler, Period, PeriodDate, PeriodType, QName, Relationship,
-    Report, RoleType, Rule, Severity, Taxonomy, Unit, Warning,
+    Balance, Concept, ConceptArc, Context, ContextElement, Decimals, Dimension,
+    DimensionalAttributes, Entity, Fact, FactValue, Finding, Footnote, InlineSource, Label,
+    Labeler, Period, PeriodDate, PeriodType, QName, Relationship, Report, RoleType, Rule, Severity,
+    Taxonomy, Unit, Warning,
 };
 pub use validate::{CalculationMode, Validator};
 
@@ -166,6 +167,7 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 ///     priority: 0,
 ///     prohibited: false,
 ///     preferred_label: None,
+///     dimensional: Default::default(),
 /// };
 /// let taxonomy = Taxonomy { arcs: vec![arc("Cash"), arc("Loans")], ..Taxonomy::default() };
 ///

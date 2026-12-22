@@ -24,6 +24,9 @@ pub use footnote::{Footnote, Relationship};
 pub use labeler::Labeler;
 pub use qname::QName;
 pub use report::{Report, Warning};
-pub use taxonomy::{Balance, Concept, ConceptArc, Label, PeriodType, RoleType, Taxonomy};
+pub use taxonomy::{
+    Balance, Concept, ConceptArc, ContextElement, DimensionalAttributes, Label, PeriodType,
+    RoleType, Taxonomy,
+};
 pub use types::{Derivation, Derivations, TypeDefinition};
 pub use unit::Unit;
