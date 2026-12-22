@@ -53,11 +53,19 @@ pub struct Limits {
     /// package holds about 600.
     pub max_package_entries: usize,
     /// Maximum number of steps of the walks over the dimensional relationship sets
-    /// of a taxonomy while validating a report against it. Some taxonomies need work
-    /// that grows faster than their size, such as hypercubes with many dimensions over
-    /// the same large domain; this bound stops them. The largest SEC 10-K filings take
-    /// about 10,000, and the whole US GAAP taxonomy about 100,000.
+    /// of a taxonomy while validating a report against it, including the checks of
+    /// each fact against the hypercubes of its concept. Some taxonomies and reports
+    /// need work that grows faster than their size, such as hypercubes with many
+    /// dimensions over the same large domain; this bound stops them. The largest SEC
+    /// 10-K filings take about 100,000, and the whole US GAAP taxonomy about 100,000
+    /// without a report.
     pub max_dimensional_steps: usize,
+    /// Maximum number of steps of the calculation checks of one validation: each
+    /// total checked in a context and unit, and each concept looked up to add it up.
+    /// Some reports need work that grows faster than their size, such as many totals
+    /// reported where many concepts of other totals are; this bound stops them. The
+    /// largest SEC 10-K filings take about 10,000 in either calculation mode.
+    pub max_calculation_steps: usize,
 }
 
 impl Default for Limits {
@@ -77,6 +85,7 @@ impl Default for Limits {
             max_relationships: 4_000_000,
             max_package_entries: 100_000,
             max_dimensional_steps: 2_000_000,
+            max_calculation_steps: 2_000_000,
         }
     }
 }
@@ -106,6 +115,7 @@ impl Limits {
             Limit::Relationships => self.max_relationships,
             Limit::PackageEntries => self.max_package_entries,
             Limit::DimensionalSteps => self.max_dimensional_steps,
+            Limit::CalculationSteps => self.max_calculation_steps,
         }
     }
 
@@ -137,6 +147,10 @@ impl<'l> Budget<'l> {
             limit,
             spent: 0,
         }
+    }
+
+    pub(crate) fn limits(&self) -> &'l Limits {
+        self.limits
     }
 
     /// Spends `amount`, failing once the total exceeds the maximum.
@@ -178,6 +192,8 @@ pub enum Limit {
     PackageEntries,
     /// Steps of the walks over the dimensional relationship sets of a taxonomy.
     DimensionalSteps,
+    /// Steps of the calculation checks.
+    CalculationSteps,
 }
 
 impl fmt::Display for Limit {
@@ -197,6 +213,7 @@ impl fmt::Display for Limit {
             Self::Relationships => "relationships",
             Self::PackageEntries => "taxonomy package entries",
             Self::DimensionalSteps => "dimensional relationship steps",
+            Self::CalculationSteps => "calculation steps",
         })
     }
 }
@@ -205,7 +222,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 14] = [
+    const ALL: [Limit; 15] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -220,6 +237,7 @@ mod tests {
         Limit::TaxonomyBytes,
         Limit::PackageEntries,
         Limit::DimensionalSteps,
+        Limit::CalculationSteps,
     ];
 
     #[test]

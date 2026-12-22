@@ -1,7 +1,7 @@
 //! Reads `ix:relationship`, checks where its references lead, and decides which
 //! relationships, footnotes and facts belong to the target document being read.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use quick_xml::events::BytesStart;
 use rust_decimal::Decimal;
@@ -113,10 +113,11 @@ impl ReportBuilder<'_> {
                 );
                 find(Rule::DanglingRelationshipToRef, message);
             }
+            let to: HashSet<&str> = relationship.to.iter().map(String::as_str).collect();
             for both in relationship
                 .from
                 .iter()
-                .filter(|from| relationship.to.contains(from))
+                .filter(|from| to.contains(from.as_str()))
             {
                 let message = format!("ix:relationship has `{both}` in both fromRefs and toRefs");
                 find(Rule::RelationshipCrossDuplication, message);
@@ -179,15 +180,21 @@ impl ReportBuilder<'_> {
             .map(|fact| fact.id.as_deref().is_some_and(|id| led_to.contains(id)))
             .collect();
         let mut others: Vec<(Option<String>, usize)> = Vec::new();
+        let mut positions: HashMap<Option<String>, usize> = HashMap::new();
         let mut keep = Vec::with_capacity(targets.len());
         for ((target, in_target), copied) in targets.into_iter().zip(in_target).zip(copied) {
             keep.push(in_target || copied);
             if in_target || copied {
                 continue;
             }
-            match others.iter_mut().find(|(other, _)| *other == target) {
-                Some((_, count)) => *count = count.saturating_add(1),
-                None => others.push((target, 1)),
+            if let Some((_, count)) = positions
+                .get(&target)
+                .and_then(|&index| others.get_mut(index))
+            {
+                *count = count.saturating_add(1);
+            } else {
+                positions.insert(target.clone(), others.len());
+                others.push((target, 1));
             }
         }
         let mut keep = keep.into_iter();

@@ -69,9 +69,9 @@ type Key<'t> = (&'t str, &'t QName);
 ///     scenario: vec![],
 /// };
 /// let hypercubes = taxonomy.hypercubes(&Limits::default())?;
-/// assert_eq!(hypercubes.roles(&name("Sales"), &context("Europe")), [("urn:ex:sales", true)]);
-/// assert!(!hypercubes.is_valid(&name("Sales"), &context("Asia")));
-/// assert!(hypercubes.is_valid(&name("Other"), &context("Asia")));
+/// assert_eq!(hypercubes.roles(&name("Sales"), &context("Europe"))?, [("urn:ex:sales", true)]);
+/// assert!(!hypercubes.is_valid(&name("Sales"), &context("Asia"))?);
+/// assert!(hypercubes.is_valid(&name("Other"), &context("Asia"))?);
 /// # Ok::<(), ixtick_core::Error>(())
 /// ```
 #[derive(Debug, Clone)]
@@ -82,7 +82,13 @@ pub struct Hypercubes<'t> {
     defaults: HashMap<&'t QName, &'t QName>,
     typed: HashSet<&'t QName>,
     usable: HashMap<Key<'t>, HashSet<&'t QName>>,
+    /// The limits [`Hypercubes::roles`] and [`Hypercubes::is_valid`] work within.
+    limits: Limits,
 }
+
+/// The has-hypercube arcs of a concept, directly or inherited, by extended link role
+/// in the order found.
+pub(crate) type ByRole<'t> = Vec<(&'t str, Vec<&'t ConceptArc>)>;
 
 impl Taxonomy {
     /// The dimensional relationship sets of the taxonomy, from the arcs in effect.
@@ -139,6 +145,7 @@ impl Taxonomy {
             defaults,
             typed,
             usable,
+            limits: *budget.limits(),
         })
     }
 }
@@ -200,34 +207,26 @@ impl<'t> Hypercubes<'t> {
     /// Each extended link role where `concept` has hypercubes, directly or inherited
     /// from a primary item above it, with whether `context` meets every hypercube
     /// of the role. Empty when the concept has none.
-    #[must_use]
-    pub fn roles(&self, concept: &QName, context: &Context) -> Vec<(&'t str, bool)> {
-        let segment = values(&context.entity.segment);
-        let scenario = values(&context.scenario);
-        let none = HashMap::new();
-        self.has_hypercube_by_role(concept)
-            .into_iter()
-            .map(|(role, arcs)| {
-                let met = arcs.iter().all(|arc| {
-                    let values = match arc.dimensional.context_element {
-                        Some(ContextElement::Segment) => &segment,
-                        Some(ContextElement::Scenario) => &scenario,
-                        None => &none,
-                    };
-                    let meets = self.meets(arc, role, values);
-                    meets == (arc.arcrole == ConceptArc::ALL)
-                });
-                (role, met)
-            })
-            .collect()
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`](crate::Error::LimitExceeded) when it needs
+    /// more steps than [`Limits::max_dimensional_steps`].
+    pub fn roles(&self, concept: &QName, context: &Context) -> Result<Vec<(&'t str, bool)>> {
+        let mut budget = Budget::new(&self.limits, Limit::DimensionalSteps);
+        let by_role = self.by_role_within(concept, &mut budget)?;
+        self.met_within(&by_role, context, &mut budget)
     }
 
     /// Whether a fact of `concept` in `context` is dimensionally valid: its concept
     /// has no hypercube, or `context` meets those of one of its roles.
-    #[must_use]
-    pub fn is_valid(&self, concept: &QName, context: &Context) -> bool {
-        let roles = self.roles(concept, context);
-        roles.is_empty() || roles.iter().any(|(_, met)| *met)
+    ///
+    /// # Errors
+    ///
+    /// As [`Hypercubes::roles`].
+    pub fn is_valid(&self, concept: &QName, context: &Context) -> Result<bool> {
+        let roles = self.roles(concept, context)?;
+        Ok(valid_in_roles(&roles))
     }
 
     /// The member a dimension takes when a context leaves it out.
@@ -237,39 +236,93 @@ impl<'t> Hypercubes<'t> {
     }
 
     /// The has-hypercube arcs of `concept` and of the primary items it inherits from,
-    /// by role in the order found. A primary item inherits through the domain-member
-    /// relationships that lead to it in the role of the has-hypercube arc.
-    fn has_hypercube_by_role(&self, concept: &QName) -> Vec<(&'t str, Vec<&'t ConceptArc>)> {
-        let mut roles: Vec<(&str, Vec<&ConceptArc>)> = Vec::new();
+    /// by role in the order found, within `budget`. A primary item inherits through
+    /// the domain-member relationships that lead to it in the role of the
+    /// has-hypercube arc.
+    pub(crate) fn by_role_within(
+        &self,
+        concept: &QName,
+        budget: &mut Budget<'_>,
+    ) -> Result<ByRole<'t>> {
+        let mut roles: ByRole<'t> = Vec::new();
+        let mut positions: HashMap<&str, usize> = HashMap::new();
         let mut visited = HashSet::new();
         let mut pending: Vec<(&QName, Option<&str>)> = vec![(concept, None)];
         while let Some((item, role)) = pending.pop() {
+            budget.spend(1)?;
             if !visited.insert((item, role)) {
                 continue;
             }
             let in_role = |arc: &&&ConceptArc| role.is_none_or(|role| role == arc.link_role);
-            for arc in self
+            let own: Vec<&&ConceptArc> = self
                 .has_hypercube
                 .get(item)
                 .into_iter()
                 .flatten()
                 .filter(in_role)
-            {
-                match roles.iter_mut().find(|(found, _)| *found == arc.link_role) {
-                    Some((_, arcs)) => arcs.push(arc),
-                    None => roles.push((&arc.link_role, vec![arc])),
-                }
+                .collect();
+            budget.spend(own.len())?;
+            for arc in own {
+                add_to_role(&mut roles, &mut positions, arc);
             }
-            let inherited = self
-                .members_above
-                .get(item)
-                .into_iter()
-                .flatten()
+            let above = self.members_above.get(item).map_or(&[][..], Vec::as_slice);
+            budget.spend(above.len())?;
+            let inherited = above
+                .iter()
                 .filter(|arc| role.is_none_or(|role| role == next_role(arc)))
                 .map(|arc| (&arc.from, Some(arc.link_role.as_str())));
             pending.extend(inherited);
         }
-        roles
+        Ok(roles)
+    }
+
+    /// Each role of `by_role` with whether `context` meets every hypercube of the
+    /// role, within `budget`.
+    pub(crate) fn met_within(
+        &self,
+        by_role: &ByRole<'t>,
+        context: &Context,
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<(&'t str, bool)>> {
+        budget.spend(
+            context
+                .entity
+                .segment
+                .len()
+                .saturating_add(context.scenario.len()),
+        )?;
+        let elements = Elements {
+            segment: values(&context.entity.segment),
+            scenario: values(&context.scenario),
+            none: HashMap::new(),
+        };
+        let mut met = Vec::with_capacity(by_role.len());
+        for (role, arcs) in by_role {
+            met.push((*role, self.role_met(role, arcs, &elements, budget)?));
+        }
+        Ok(met)
+    }
+
+    /// Whether the context elements meet every hypercube of the has-hypercube arcs
+    /// of `role`: each `all` hypercube is met and no `notAll` one is.
+    fn role_met(
+        &self,
+        role: &str,
+        arcs: &[&ConceptArc],
+        elements: &Elements<'_>,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool> {
+        for arc in arcs {
+            let values = match arc.dimensional.context_element {
+                Some(ContextElement::Segment) => &elements.segment,
+                Some(ContextElement::Scenario) => &elements.scenario,
+                None => &elements.none,
+            };
+            if self.meets(arc, role, values, budget)? != (arc.arcrole == ConceptArc::ALL) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether the dimension values of one context element meet the hypercube of a
@@ -279,16 +332,17 @@ impl<'t> Hypercubes<'t> {
         arc: &ConceptArc,
         role: &str,
         values: &HashMap<&QName, Option<&QName>>,
-    ) -> bool {
+        budget: &mut Budget<'_>,
+    ) -> Result<bool> {
         let role = arc.dimensional.target_role.as_deref().unwrap_or(role);
-        let mut unnamed: HashSet<&QName> = values.keys().copied().collect();
-        let mut met = true;
-        for dimension_arc in self
+        let dimension_arcs = self
             .hypercube_dimensions
             .get(&(role, &arc.to))
-            .into_iter()
-            .flatten()
-        {
+            .map_or(&[][..], Vec::as_slice);
+        budget.spend(values.len().saturating_add(dimension_arcs.len()))?;
+        let mut unnamed: HashSet<&QName> = values.keys().copied().collect();
+        let mut met = true;
+        for dimension_arc in dimension_arcs {
             let dimension = &dimension_arc.to;
             let member = if let Some(member) = values.get(dimension) {
                 unnamed.remove(dimension);
@@ -306,8 +360,36 @@ impl<'t> Hypercubes<'t> {
             }
         }
         let closed = arc.dimensional.closed == Some(true);
-        met && (unnamed.is_empty() || !closed)
+        Ok(met && (unnamed.is_empty() || !closed))
     }
+}
+
+/// The dimension values of the context elements a has-hypercube arc can name.
+struct Elements<'c> {
+    segment: HashMap<&'c QName, Option<&'c QName>>,
+    scenario: HashMap<&'c QName, Option<&'c QName>>,
+    none: HashMap<&'c QName, Option<&'c QName>>,
+}
+
+/// Adds `arc` to the arcs of its role, keeping roles in the order first found.
+fn add_to_role<'t>(
+    roles: &mut ByRole<'t>,
+    positions: &mut HashMap<&'t str, usize>,
+    arc: &'t ConceptArc,
+) {
+    let position = *positions.entry(&arc.link_role).or_insert_with(|| {
+        roles.push((&arc.link_role, Vec::new()));
+        roles.len().saturating_sub(1)
+    });
+    if let Some((_, arcs)) = roles.get_mut(position) {
+        arcs.push(arc);
+    }
+}
+
+/// Whether the roles of a concept, with whether a context meets each, make a fact
+/// dimensionally valid: there are none, or one is met.
+pub(crate) fn valid_in_roles(roles: &[(&str, bool)]) -> bool {
+    roles.is_empty() || roles.iter().any(|(_, met)| *met)
 }
 
 /// The value of each dimension of a context element: the member of an explicit
@@ -409,7 +491,7 @@ mod tests {
     fn a_has_hypercube_arc_admits_the_members_of_its_domain_and_the_default() {
         let taxonomy = taxonomy(regions());
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        let valid = |context: &Context| hypercubes.is_valid(&name("Sales"), context);
+        let valid = |context: &Context| hypercubes.is_valid(&name("Sales"), context).unwrap();
         assert!(valid(&context(vec![], vec![])));
         assert!(valid(&in_segment("RegionAxis", "Asia")));
         assert!(!valid(&in_segment("RegionAxis", "Mars")));
@@ -423,7 +505,9 @@ mod tests {
             hypercubes.default_of(&name("RegionAxis")),
             Some(&name("Regions"))
         );
-        let roles = hypercubes.roles(&name("Other"), &in_segment("RegionAxis", "Asia"));
+        let roles = hypercubes
+            .roles(&name("Other"), &in_segment("RegionAxis", "Asia"))
+            .unwrap();
         assert_eq!(roles, []);
     }
 
@@ -435,10 +519,18 @@ mod tests {
         }
         let taxonomy = taxonomy(arcs);
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("OtherAxis", "Mars")));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &in_segment("OtherAxis", "Mars"))
+                .unwrap()
+        );
         let segment = vec![explicit("RegionAxis", "Asia")];
         let scenario = vec![explicit("OtherAxis", "Mars")];
-        assert!(hypercubes.is_valid(&name("Sales"), &context(segment, scenario)));
+        assert!(
+            hypercubes
+                .is_valid(&name("Sales"), &context(segment, scenario))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -469,8 +561,16 @@ mod tests {
         ]);
         let taxonomy = taxonomy(arcs);
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Asia")));
-        assert!(hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Europe")));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &in_segment("RegionAxis", "Asia"))
+                .unwrap()
+        );
+        assert!(
+            hypercubes
+                .is_valid(&name("Sales"), &in_segment("RegionAxis", "Europe"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -506,12 +606,22 @@ mod tests {
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
         let scenario = |member| context(vec![], vec![explicit("RegionAxis", member)]);
         assert_eq!(
-            hypercubes.roles(&name("Sales"), &scenario("Europe")),
+            hypercubes
+                .roles(&name("Sales"), &scenario("Europe"))
+                .unwrap(),
             [(ROLE, true)]
         );
-        assert!(!hypercubes.is_valid(&name("Sales"), &scenario("Asia")));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &scenario("Asia"))
+                .unwrap()
+        );
         // No default: the dimension must be given.
-        assert!(!hypercubes.is_valid(&name("Sales"), &context(vec![], vec![])));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &context(vec![], vec![]))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -528,8 +638,16 @@ mod tests {
         ]);
         let taxonomy = taxonomy(arcs);
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        assert!(!hypercubes.is_valid(&name("Goods"), &in_segment("RegionAxis", "Mars")));
-        assert!(hypercubes.is_valid(&name("Services"), &in_segment("RegionAxis", "Mars")));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Goods"), &in_segment("RegionAxis", "Mars"))
+                .unwrap()
+        );
+        assert!(
+            hypercubes
+                .is_valid(&name("Services"), &in_segment("RegionAxis", "Mars"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -560,8 +678,16 @@ mod tests {
             dimension: name("ProductAxis"),
             value: "A-1".to_owned(),
         };
-        assert!(hypercubes.is_valid(&name("Sales"), &context(vec![typed], vec![])));
-        assert!(!hypercubes.is_valid(&name("Sales"), &context(vec![], vec![])));
+        assert!(
+            hypercubes
+                .is_valid(&name("Sales"), &context(vec![typed], vec![]))
+                .unwrap()
+        );
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &context(vec![], vec![]))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -574,7 +700,11 @@ mod tests {
         arcs.push(arc(ConceptArc::DOMAIN_MEMBER, "Europe", "Regions"));
         let taxonomy = taxonomy(arcs);
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        assert!(hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars")));
+        assert!(
+            hypercubes
+                .is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -585,6 +715,10 @@ mod tests {
         arcs.extend([unusable, arc(ConceptArc::DOMAIN_MEMBER, "Europe", "Mars")]);
         let taxonomy = taxonomy(arcs);
         let hypercubes = taxonomy.hypercubes(&Limits::default()).unwrap();
-        assert!(!hypercubes.is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars")));
+        assert!(
+            !hypercubes
+                .is_valid(&name("Sales"), &in_segment("RegionAxis", "Mars"))
+                .unwrap()
+        );
     }
 }

@@ -3,16 +3,29 @@
 //! the hypercubes of its concept. A name in a namespace no loaded schema declares
 //! is not checked, nor a fact whose concept is not declared.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use super::groups::{Kind, Kinds};
-use crate::model::{
-    Concept, Context, Dimension, Fact, Finding, Hypercubes, QName, Report, Rule, Taxonomy,
+use crate::{
+    error,
+    limits::Budget,
+    model::{
+        ByRole, Concept, Context, Dimension, Fact, Finding, Hypercubes, QName, Report, Rule,
+        Taxonomy, valid_in_roles,
+    },
 };
 
 /// The findings of the contexts and facts of `report` against the dimensions of
-/// `taxonomy`.
-pub(super) fn check(report: &Report, taxonomy: &Taxonomy, hypercubes: &Hypercubes) -> Vec<Finding> {
+/// `taxonomy`, within `budget`.
+///
+/// The roles where a concept has hypercubes are worked out once for the concept and
+/// then checked against each context its facts are in.
+pub(super) fn check<'t>(
+    report: &'t Report,
+    taxonomy: &'t Taxonomy,
+    hypercubes: &Hypercubes<'t>,
+    budget: &mut Budget<'_>,
+) -> error::Result<Vec<Finding>> {
     let declarations = Declarations::of(taxonomy);
     let mut findings = Vec::new();
     for context in &report.contexts {
@@ -26,6 +39,7 @@ pub(super) fn check(report: &Report, taxonomy: &Taxonomy, hypercubes: &Hypercube
         .iter()
         .map(|context| (context.id.as_str(), context))
         .collect();
+    let mut by_concept: HashMap<&QName, ByRole<'t>> = HashMap::new();
     let mut validity: HashMap<(&QName, &str), bool> = HashMap::new();
     for fact in &report.facts {
         let Some(context) = contexts.get(fact.context_ref.as_str()) else {
@@ -34,14 +48,24 @@ pub(super) fn check(report: &Report, taxonomy: &Taxonomy, hypercubes: &Hypercube
         if !declarations.concepts.contains_key(&fact.concept) {
             continue;
         }
-        let valid = *validity
-            .entry((&fact.concept, &context.id))
-            .or_insert_with(|| hypercubes.is_valid(&fact.concept, context));
+        let valid = match validity.entry((&fact.concept, &context.id)) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let by_role = match by_concept.entry(&fact.concept) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        entry.insert(hypercubes.by_role_within(&fact.concept, budget)?)
+                    }
+                };
+                let roles = hypercubes.met_within(by_role, context, budget)?;
+                *entry.insert(valid_in_roles(&roles))
+            }
+        };
         if !valid {
             findings.push(invalid(fact));
         }
     }
-    findings
+    Ok(findings)
 }
 
 fn invalid(fact: &Fact) -> Finding {

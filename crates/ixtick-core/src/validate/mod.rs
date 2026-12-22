@@ -80,16 +80,27 @@ impl Validator {
     ///
     /// Returns [`Error::LimitExceeded`](crate::Error::LimitExceeded) when the
     /// dimensional relationship sets need more steps than
-    /// [`Limits::max_dimensional_steps`].
+    /// [`Limits::max_dimensional_steps`], or the calculations more than
+    /// [`Limits::max_calculation_steps`].
     pub fn validate(&self, report: &Report, taxonomy: &Taxonomy) -> Result<Vec<Finding>> {
         let derivations = taxonomy.derivations();
         let mut findings = concepts::check(report, taxonomy, &derivations);
         let mut budget = Budget::new(&self.limits, Limit::DimensionalSteps);
         let hypercubes = taxonomy.hypercubes_within(&mut budget)?;
-        findings.extend(dimensions::check(report, taxonomy, &hypercubes));
+        findings.extend(dimensions::check(
+            report,
+            taxonomy,
+            &hypercubes,
+            &mut budget,
+        )?);
         findings.extend(dimension_taxonomy::check(taxonomy, &mut budget)?);
         findings.extend(arcs::check(taxonomy, &derivations, self.calculations));
-        findings.extend(calculations::check(report, taxonomy, self.calculations));
+        findings.extend(calculations::check(
+            report,
+            taxonomy,
+            self.calculations,
+            &self.limits,
+        )?);
         Ok(findings)
     }
 }

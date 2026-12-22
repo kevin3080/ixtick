@@ -13,7 +13,14 @@ use super::{
     describe,
     equality::{ContextKey, Equivalences, UnitKey},
 };
-use crate::model::{ConceptArc, Fact, FactValue, Finding, QName, Report, Rule, Taxonomy};
+use crate::{
+    error::Result,
+    limits::{Budget, Limit, Limits},
+    model::{ConceptArc, Fact, FactValue, Finding, QName, Report, Rule, Taxonomy},
+};
+
+/// How many contributing concepts no fact reports a finding names; it counts the rest.
+const MISSING_SHOWN: usize = 25;
 
 /// How calculations are checked.
 ///
@@ -35,11 +42,18 @@ pub enum CalculationMode {
     Xbrl21,
 }
 
-/// The findings of the calculation networks of `taxonomy` over the facts of `report`.
-pub(super) fn check(report: &Report, taxonomy: &Taxonomy, mode: CalculationMode) -> Vec<Finding> {
+/// The findings of the calculation networks of `taxonomy` over the facts of `report`,
+/// within [`Limits::max_calculation_steps`].
+pub(super) fn check(
+    report: &Report,
+    taxonomy: &Taxonomy,
+    mode: CalculationMode,
+    limits: &Limits,
+) -> Result<Vec<Finding>> {
+    let budget = Budget::new(limits, Limit::CalculationSteps);
     match mode {
-        CalculationMode::Calc11 => run(&calc11::Calc11, report, taxonomy),
-        CalculationMode::Xbrl21 => run(&xbrl21::Xbrl21, report, taxonomy),
+        CalculationMode::Calc11 => run(&calc11::Calc11, report, taxonomy, budget),
+        CalculationMode::Xbrl21 => run(&xbrl21::Xbrl21, report, taxonomy, budget),
     }
 }
 
@@ -91,7 +105,12 @@ enum Value<K> {
     Known(K),
 }
 
-fn run<S: Semantics>(semantics: &S, report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
+fn run<S: Semantics>(
+    semantics: &S,
+    report: &Report,
+    taxonomy: &Taxonomy,
+    budget: Budget<'_>,
+) -> Result<Vec<Finding>> {
     let equivalences = Equivalences::of(report);
     let mut checker = Checker {
         semantics,
@@ -99,6 +118,7 @@ fn run<S: Semantics>(semantics: &S, report: &Report, taxonomy: &Taxonomy) -> Vec
         facts: Facts::of(report, &equivalences),
         values: HashMap::new(),
         findings: Vec::new(),
+        budget,
     };
     for arcrole in S::ARCROLES {
         let network = taxonomy.network(arcrole);
@@ -106,10 +126,10 @@ fn run<S: Semantics>(semantics: &S, report: &Report, taxonomy: &Taxonomy) -> Vec
             if S::DUPLICATE_RELATIONSHIPS {
                 checker.duplicate_relationships(&total);
             }
-            checker.total(&total);
+            checker.total(&total)?;
         }
     }
-    checker.findings
+    Ok(checker.findings)
 }
 
 /// A total and the concepts that add up to it, in one extended link role.
@@ -117,6 +137,9 @@ struct Total<'t> {
     link_role: &'t str,
     concept: &'t QName,
     items: Vec<(&'t QName, Decimal)>,
+    /// Where each contributing concept is in `items`: more than once when the total
+    /// has several arcs to it.
+    positions: HashMap<&'t QName, Vec<usize>>,
 }
 
 /// The totals of a network, in the order their first arc appears. An arc without a
@@ -132,11 +155,19 @@ fn totals<'t>(network: &[&'t ConceptArc]) -> Vec<Total<'t>> {
             .entry((arc.link_role.as_str(), &arc.from))
             .or_insert(totals.len());
         match totals.get_mut(index) {
-            Some(total) => total.items.push((&arc.to, weight)),
+            Some(total) => {
+                total
+                    .positions
+                    .entry(&arc.to)
+                    .or_default()
+                    .push(total.items.len());
+                total.items.push((&arc.to, weight));
+            }
             None => totals.push(Total {
                 link_role: &arc.link_role,
                 concept: &arc.from,
                 items: vec![(&arc.to, weight)],
+                positions: HashMap::from([(&arc.to, vec![0])]),
             }),
         }
     }
@@ -150,6 +181,8 @@ type Binding<'a> = (&'a ContextKey<'a>, &'a UnitKey<'a>);
 struct Facts<'a> {
     sets: HashMap<(&'a QName, Binding<'a>), Vec<&'a Fact>>,
     bindings: HashMap<&'a QName, Vec<Binding<'a>>>,
+    /// The concepts reported in each binding, in the order of their first fact.
+    concepts: HashMap<Binding<'a>, Vec<&'a QName>>,
     /// The prefix the report gives each namespace, to name concepts the taxonomy
     /// declares without one.
     prefixes: HashMap<&'a str, &'a str>,
@@ -159,6 +192,7 @@ impl<'a> Facts<'a> {
     fn of(report: &'a Report, equivalences: &'a Equivalences<'a>) -> Self {
         let mut sets: HashMap<_, Vec<&Fact>> = HashMap::new();
         let mut bindings: HashMap<_, Vec<_>> = HashMap::new();
+        let mut concepts: HashMap<_, Vec<_>> = HashMap::new();
         let mut prefixes = HashMap::new();
         for fact in &report.facts {
             if let Some(prefix) = fact.concept.prefix() {
@@ -174,12 +208,14 @@ impl<'a> Facts<'a> {
             let set = sets.entry((&fact.concept, binding)).or_default();
             if set.is_empty() {
                 bindings.entry(&fact.concept).or_default().push(binding);
+                concepts.entry(binding).or_default().push(&fact.concept);
             }
             set.push(fact);
         }
         Self {
             sets,
             bindings,
+            concepts,
             prefixes,
         }
     }
@@ -203,16 +239,21 @@ struct Checker<'a, S: Semantics> {
     semantics: &'a S,
     taxonomy: &'a Taxonomy,
     facts: Facts<'a>,
+    /// The values of the concepts reported in a binding, worked out once. Concepts no
+    /// fact reports are not kept, so this grows with the facts.
     values: HashMap<(&'a QName, Binding<'a>), Value<S::Known>>,
     findings: Vec<Finding>,
+    budget: Budget<'a>,
 }
 
 impl<'a, S: Semantics> Checker<'a, S> {
     /// One finding for each contributing concept `total` has more than one arc to.
     fn duplicate_relationships(&mut self, total: &Total<'a>) {
-        for (index, (item, _)) in total.items.iter().enumerate() {
-            let earlier = total.items.iter().take(index);
-            if earlier.filter(|(other, _)| other == item).count() == 1 {
+        let mut arcs: HashMap<&QName, usize> = HashMap::new();
+        for (item, _) in &total.items {
+            let count = arcs.entry(item).or_default();
+            *count = count.saturating_add(1);
+            if *count == 2 {
                 let message = format!(
                     "{} has more than one calculation arc to {} in link role {}",
                     self.facts.name(total.concept),
@@ -231,7 +272,7 @@ impl<'a, S: Semantics> Checker<'a, S> {
     /// Checks `total` in every binding where it is reported. Its contributing facts
     /// are read first, so their findings come even when the total itself cannot be
     /// checked.
-    fn total(&mut self, total: &Total<'a>) {
+    fn total(&mut self, total: &Total<'a>) -> Result<()> {
         let bindings = self
             .facts
             .bindings
@@ -239,7 +280,8 @@ impl<'a, S: Semantics> Checker<'a, S> {
             .cloned()
             .unwrap_or_default();
         for binding in bindings {
-            let Some(sum) = self.sum(total, binding) else {
+            self.budget.spend(1)?;
+            let Some(sum) = self.sum(total, binding)? else {
                 continue;
             };
             if !self
@@ -251,24 +293,24 @@ impl<'a, S: Semantics> Checker<'a, S> {
             if let Value::Known(reported) = self.value(total.concept, binding)
                 && let Some(computed) = self.semantics.disagreement(reported, &sum.value)
             {
-                let finding = self.inconsistency(total, binding, &computed, &sum.missing);
+                let finding = self.inconsistency(total, binding, &computed, sum.missing);
                 self.findings.push(finding);
             }
         }
+        Ok(())
     }
 
     /// The sum of the contributing facts of `total` in `binding`, or `None` when no
     /// fact contributes, a contributing value is blocked or the sum cannot be worked
     /// out.
-    fn sum(&mut self, total: &Total<'a>, binding: Binding<'a>) -> Option<Sum<'a, S::Sum>> {
+    fn sum(&mut self, total: &Total<'a>, binding: Binding<'a>) -> Result<Option<Sum<S::Sum>>> {
+        let reported = self.reported(total, binding)?;
         let mut value = Some(self.semantics.zero());
         let mut contributes = false;
         let mut blocked = false;
-        let mut missing = Vec::new();
-        for &(item, weight) in &total.items {
+        for &(item, weight) in reported.iter().filter_map(|index| total.items.get(*index)) {
             match self.value(item, binding) {
-                Value::Absent => missing.push(item),
-                Value::Nil => {}
+                Value::Absent | Value::Nil => {}
                 Value::Blocked => blocked = true,
                 Value::Known(known) => {
                     value = value.and_then(|sum| self.semantics.add(sum, known, weight));
@@ -276,8 +318,41 @@ impl<'a, S: Semantics> Checker<'a, S> {
                 }
             }
         }
-        let value = value.filter(|_| contributes && !blocked)?;
-        Some(Sum { value, missing })
+        let missing = total.items.len().saturating_sub(reported.len());
+        Ok(value
+            .filter(|_| contributes && !blocked)
+            .map(|value| Sum { value, missing }))
+    }
+
+    /// The positions in `total` of the contributing concepts some fact reports in
+    /// `binding`, in order. It looks through the concepts of the binding or the
+    /// contributing concepts, whichever are fewer, so a total with many contributing
+    /// concepts costs little where few of them are reported.
+    fn reported(&mut self, total: &Total<'a>, binding: Binding<'a>) -> Result<Vec<usize>> {
+        let concepts = self
+            .facts
+            .concepts
+            .get(&binding)
+            .map_or(&[][..], Vec::as_slice);
+        if concepts.len() < total.items.len() {
+            self.budget.spend(concepts.len())?;
+            let mut reported: Vec<usize> = concepts
+                .iter()
+                .filter_map(|concept| total.positions.get(concept))
+                .flatten()
+                .copied()
+                .collect();
+            reported.sort_unstable();
+            return Ok(reported);
+        }
+        self.budget.spend(total.items.len())?;
+        Ok(total
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, (item, _))| !self.facts.set(item, binding).is_empty())
+            .map(|(index, _)| index)
+            .collect())
     }
 
     /// The value of `concept` in `binding`, worked out once, so findings about its
@@ -287,11 +362,10 @@ impl<'a, S: Semantics> Checker<'a, S> {
             return *value;
         }
         let set = self.facts.set(concept, binding);
-        let value = if set.is_empty() {
-            Value::Absent
-        } else {
-            self.semantics.value(set, &mut self.findings)
-        };
+        if set.is_empty() {
+            return Value::Absent;
+        }
+        let value = self.semantics.value(set, &mut self.findings);
         self.values.insert((concept, binding), value);
         value
     }
@@ -301,7 +375,7 @@ impl<'a, S: Semantics> Checker<'a, S> {
         total: &Total<'a>,
         binding: Binding<'a>,
         computed: &str,
-        missing: &[&QName],
+        missing: usize,
     ) -> Finding {
         let set = self.facts.set(total.concept, binding);
         let first = set.first();
@@ -311,15 +385,7 @@ impl<'a, S: Semantics> Checker<'a, S> {
                 reported.push(value);
             }
         }
-        let missing = if missing.is_empty() {
-            String::new()
-        } else {
-            let missing: Vec<String> = missing
-                .iter()
-                .map(|concept| self.facts.name(concept))
-                .collect();
-            format!(" ({} not reported)", missing.join(", "))
-        };
+        let missing = self.missing(total, binding, missing);
         let place = first.map_or_else(String::new, |fact| {
             format!(
                 ": context {}, unit {}",
@@ -340,6 +406,26 @@ impl<'a, S: Semantics> Checker<'a, S> {
         Finding::new(S::INCONSISTENCY, message, position)
     }
 
+    /// The contributing concepts of `total` no fact reports in `binding`, `missing` of
+    /// them, as a finding names them: the first few, and how many more.
+    fn missing(&self, total: &Total<'a>, binding: Binding<'a>, missing: usize) -> String {
+        if missing == 0 {
+            return String::new();
+        }
+        let mut names: Vec<String> = total
+            .items
+            .iter()
+            .filter(|(item, _)| self.facts.set(item, binding).is_empty())
+            .take(MISSING_SHOWN)
+            .map(|(item, _)| self.facts.name(item))
+            .collect();
+        let more = missing.saturating_sub(names.len());
+        if more > 0 {
+            names.push(format!("{more} more"));
+        }
+        format!(" ({} not reported)", names.join(", "))
+    }
+
     /// The definition of a link role, or its URI when the taxonomy gives none.
     fn role<'r>(&'r self, uri: &'r str) -> &'r str {
         self.taxonomy
@@ -351,11 +437,11 @@ impl<'a, S: Semantics> Checker<'a, S> {
     }
 }
 
-/// The contributing facts of a total, added up, and the contributing concepts no
+/// The contributing facts of a total, added up, and how many contributing concepts no
 /// fact reports.
-struct Sum<'a, T> {
+struct Sum<T> {
     value: T,
-    missing: Vec<&'a QName>,
+    missing: usize,
 }
 
 /// Reports and taxonomies the tests of every mode share.
@@ -465,7 +551,7 @@ mod fixtures {
         taxonomy: &Taxonomy,
         facts: &[&str],
     ) -> Vec<Finding> {
-        check(&report(facts), taxonomy, mode)
+        check(&report(facts), taxonomy, mode, &Limits::default()).unwrap()
     }
 
     pub(super) fn rules_in(
@@ -512,6 +598,47 @@ mod tests {
             "ex:Assets is 13 (decimals 0) but its contributing facts add up to 10 to 12 \
              (ex:Allowance not reported): context c, unit usd, link role urn:ex:role:balance"
         );
+    }
+
+    #[test]
+    fn findings_name_a_few_contributing_concepts_not_reported_and_count_the_rest() {
+        let mut taxonomy = taxonomy(ConceptArc::SUMMATION_ITEM_11);
+        taxonomy.arcs = (0..30)
+            .map(|index| format!("Item{index}"))
+            .chain(["Cash".to_owned()])
+            .map(|item| arc(ConceptArc::SUMMATION_ITEM_11, "Assets", &item, Some(1)))
+            .collect();
+        let found = check_in(CalculationMode::Calc11, &taxonomy, &["Assets=13", "Cash=7"]);
+        let shown: Vec<String> = (0..MISSING_SHOWN)
+            .map(|index| format!("ex:Item{index}"))
+            .collect();
+        let message = &found.first().unwrap().message;
+        assert!(
+            message.contains(&format!("({}, 5 more not reported)", shown.join(", "))),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn calculations_stop_at_their_step_limit() {
+        let limits = Limits {
+            max_calculation_steps: 1,
+            ..Limits::default()
+        };
+        let report = report(&["Assets=13", "Cash=7", "Loans=4"]);
+        for (mode, arcrole) in MODES {
+            let found = check(&report, &taxonomy(arcrole), mode, &limits);
+            assert!(
+                matches!(
+                    found,
+                    Err(crate::Error::LimitExceeded {
+                        limit: Limit::CalculationSteps,
+                        ..
+                    })
+                ),
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]

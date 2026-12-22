@@ -395,7 +395,7 @@ fn compare_dimensions(directory: &str, report: &Report, taxonomy: &Taxonomy) -> 
         if !seen.insert((&fact.concept, &context.id)) {
             continue;
         }
-        for (role, valid) in hypercubes.roles(&fact.concept, context) {
+        for (role, valid) in hypercubes.roles(&fact.concept, context).unwrap() {
             let row = json!([clark(&fact.concept), context.id, role, valid]);
             ours.push(row.to_string());
         }

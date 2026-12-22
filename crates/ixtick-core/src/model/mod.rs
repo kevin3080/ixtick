@@ -23,6 +23,7 @@ pub use fact::{Fact, FactValue, InlineSource};
 pub use finding::{Finding, Rule, Severity};
 pub use footnote::{Footnote, Relationship};
 pub use hypercubes::Hypercubes;
+pub(crate) use hypercubes::{ByRole, valid_in_roles};
 pub use labeler::Labeler;
 pub use qname::QName;
 pub use report::{Report, Warning};
