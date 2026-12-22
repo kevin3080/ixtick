@@ -299,6 +299,32 @@ def labels_of(model: ModelXbrl) -> list[list[str | None]]:
     return sorted(rows, key=lambda row: row[0] or "")
 
 
+def concepts_of(model: ModelXbrl) -> list[list[object]]:
+    """What Arelle knows of the type of every concept the facts use or a calculation arc
+    joins, as [concept, type, xbrli base, xsd base, numeric, decimal, monetary, shares]
+    rows."""
+    concepts = {fact.concept for fact in model.factsInInstance if fact.concept is not None}
+    for arcrole in (XbrlConst.summationItem, XbrlConst.summationItem11):
+        for relationship in model.relationshipSet(arcrole).modelRelationships:
+            for end in (relationship.fromModelObject, relationship.toModelObject):
+                if isinstance(end, ModelConcept):
+                    concepts.add(end)
+    rows = [
+        [
+            clark(concept.qname),
+            clark(concept.typeQname),
+            concept.baseXbrliType,
+            concept.baseXsdType,
+            concept.isNumeric,
+            concept.isDecimal,
+            concept.isMonetary,
+            concept.isShares,
+        ]
+        for concept in concepts
+    ]
+    return sorted(rows, key=lambda row: str(row[0]))
+
+
 def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], dict[str, object]]:
     model = cntlr.modelManager.load(str(document))
     if model is None:
@@ -317,6 +343,7 @@ def extract(cntlr: Cntlr.Cntlr, document: Path) -> tuple[list[dict], list[str], 
         references: dict[str, object] = {
             "arelle-taxonomy": taxonomy_of(model, document.parent),
             "arelle-labels": labels_of(model),
+            "arelle-concepts": concepts_of(model),
         }
         for folder, mode in CALCULATION_MODES.items():
             references[folder] = calculations_of(model, mode)
