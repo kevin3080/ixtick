@@ -329,6 +329,7 @@ impl Discovery {
                     priority: arc.priority,
                     prohibited: arc.prohibited,
                     preferred_label: arc.preferred_label,
+                    dimensional: arc.dimensional,
                 })
             });
             self.taxonomy.arcs.extend(arcs.collect::<Vec<_>>());
@@ -429,7 +430,7 @@ mod tests {
     use rust_decimal::Decimal;
 
     use super::*;
-    use crate::model::{Balance, PeriodType, Severity};
+    use crate::model::{Balance, ContextElement, DimensionalAttributes, PeriodType, Severity};
 
     const BASE: &str = "file:///filing/r.htm";
     const EX: &str = "http://example.com/ex";
@@ -735,6 +736,38 @@ mod tests {
         let taxonomy = load(&[("ex.xsd", &schema(&format!("{CONCEPTS}{embedded}")))]);
         assert_eq!(taxonomy.arcs.len(), 1);
         assert_eq!(taxonomy.documents.len(), 1);
+    }
+
+    #[test]
+    fn definition_arcs_keep_their_dimensional_attributes() {
+        let arcs = r#"
+            <link:calculationArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all"
+              xlink:from="assets" xlink:to="cash" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:closed="1" xbrldt:contextElement="scenario" xbrldt:targetRole=" urn:t "/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="cash"
+              xlink:to="assets" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:usable="no" xbrldt:closed="false" xbrldt:contextElement="entity"/>"#;
+        let axis = r#"<xs:element name="Axis" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+            xbrldt:typedDomainRef="ex.xsd#Id"/>"#;
+        let embedded = appinfo(&calculation(arcs));
+        let taxonomy = load(&[("ex.xsd", &schema(&format!("{CONCEPTS}{axis}{embedded}")))]);
+        let attributes: Vec<&DimensionalAttributes> =
+            taxonomy.arcs.iter().map(|arc| &arc.dimensional).collect();
+        let all = DimensionalAttributes {
+            target_role: Some("urn:t".to_owned()),
+            closed: Some(true),
+            context_element: Some(ContextElement::Scenario),
+            usable: None,
+        };
+        let other = DimensionalAttributes {
+            target_role: None,
+            closed: Some(false),
+            context_element: None,
+            usable: Some(false),
+        };
+        assert_eq!(attributes, [&all, &other]);
+        let axis = taxonomy.concept(&ex("Axis")).unwrap();
+        assert_eq!(axis.typed_domain_ref.as_deref(), Some("ex.xsd#Id"));
     }
 
     #[test]

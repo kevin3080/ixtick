@@ -195,6 +195,20 @@ pub(crate) const WEIGHT: Name = unqualified("weight");
 pub(crate) const PRIORITY: Name = unqualified("priority");
 pub(crate) const USE: Name = unqualified("use");
 pub(crate) const PREFERRED_LABEL: Name = unqualified("preferredLabel");
+pub(crate) const XBRLDT: &str = "http://xbrl.org/2005/xbrldt";
+
+const fn xbrldt(local_name: &'static str) -> Name {
+    Name {
+        namespace: XBRLDT,
+        local_name,
+    }
+}
+
+pub(crate) const TARGET_ROLE: Name = xbrldt("targetRole");
+pub(crate) const CLOSED: Name = xbrldt("closed");
+pub(crate) const CONTEXT_ELEMENT: Name = xbrldt("contextElement");
+pub(crate) const USABLE: Name = xbrldt("usable");
+pub(crate) const TYPED_DOMAIN_REF: Name = xbrldt("typedDomainRef");
 pub(crate) const PERIOD_TYPE: Name = Name {
     namespace: XBRLI,
     local_name: "periodType",

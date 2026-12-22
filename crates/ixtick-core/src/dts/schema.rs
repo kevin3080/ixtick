@@ -135,6 +135,9 @@ fn read_concept(
         balance,
         is_abstract: flag(names::ABSTRACT)?,
         nillable: flag(names::NILLABLE)?,
+        typed_domain_ref: reader
+            .attribute(start, names::TYPED_DOMAIN_REF)?
+            .map(|value| value.trim().to_owned()),
     })
 }
 

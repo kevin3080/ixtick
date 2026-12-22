@@ -151,6 +151,22 @@ pub enum Rule {
     /// A calculation arc has a concept that is not decimal at one end, such as a
     /// float (Calculation 1.1).
     NonDecimalItemNode,
+    /// A fact's context meets the hypercubes of no extended link role where its concept
+    /// has them (XBRL Dimensions 1.0).
+    PrimaryItemDimensionallyInvalid,
+    /// A context gives an explicit member to something that is not an explicit
+    /// dimension.
+    ExplicitMemberNotExplicitDimension,
+    /// A context gives a typed member to something that is not a typed dimension.
+    TypedMemberNotTypedDimension,
+    /// A context gives an explicit dimension a member no schema declares.
+    ExplicitMemberUndefinedQName,
+    /// A context gives an explicit dimension its default member, which contexts leave
+    /// out.
+    DefaultValueUsedInInstance,
+    /// A context gives a dimension more than one value, in one context element or in
+    /// both.
+    RepeatedDimensionInInstance,
 }
 
 impl Rule {
@@ -213,6 +229,14 @@ impl Rule {
             Self::NonNumericCalc => "xbrl.5.2.5.2:nonNumericCalc",
             Self::ZeroWeight => "xbrl.5.2.5.2.1:zeroWeight",
             Self::NonDecimalItemNode => "calc11e:nonDecimalItemNode",
+            Self::PrimaryItemDimensionallyInvalid => "xbrldie:PrimaryItemDimensionallyInvalidError",
+            Self::ExplicitMemberNotExplicitDimension => {
+                "xbrldie:ExplicitMemberNotExplicitDimensionError"
+            }
+            Self::TypedMemberNotTypedDimension => "xbrldie:TypedMemberNotTypedDimensionError",
+            Self::ExplicitMemberUndefinedQName => "xbrldie:ExplicitMemberUndefinedQNameError",
+            Self::DefaultValueUsedInInstance => "xbrldie:DefaultValueUsedInInstanceError",
+            Self::RepeatedDimensionInInstance => "xbrldie:RepeatedDimensionInInstanceError",
         }
     }
 }
@@ -248,97 +272,122 @@ impl fmt::Display for Severity {
 mod tests {
     use super::*;
 
+    const CODES: [(Rule, &str); 41] = [
+        (Rule::HeaderAbsent, "HeaderAbsent"),
+        (Rule::ReferencesAbsent, "ReferencesAbsent"),
+        (Rule::ResourcesAbsent, "ResourcesAbsent"),
+        (Rule::MisplacedIxElement, "MisplacedIXElement"),
+        (Rule::InvalidAttributeContent, "InvalidAttributeContent"),
+        (Rule::UnexpectedElement, "UnexpectedElement"),
+        (Rule::EmptyElement, "EmptyElement"),
+        (Rule::UnexpectedAttribute, "UnexpectedAttribute"),
+        (Rule::PeriodStartAfterEnd, "xbrl.4.7.2:periodStartBeforeEnd"),
+        (
+            Rule::SegmentXbrliElement,
+            "xbrl.4.7.3.2:segmentXbrliElement",
+        ),
+        (
+            Rule::ScenarioXbrliElement,
+            "xbrl.4.7.4:scenarioXbrliElement",
+        ),
+        (
+            Rule::InconsistentDuplicateFacts,
+            "InconsistentDuplicateFacts",
+        ),
+        (
+            Rule::FootnoteWithoutXmlLangInScope,
+            "FootnoteWithoutXmlLangInScope",
+        ),
+        (
+            Rule::DanglingRelationshipFromRef,
+            "DanglingRelationshipFromRef",
+        ),
+        (Rule::DanglingRelationshipToRef, "DanglingRelationshipToRef"),
+        (
+            Rule::RelationshipCrossDuplication,
+            "RelationshipCrossDuplication",
+        ),
+        (Rule::RelationshipMixedToRefs, "RelationshipMixedToRefs"),
+        (
+            Rule::TaxonomyDocumentUnreadable,
+            "TaxonomyDocumentUnreadable",
+        ),
+        (Rule::UnresolvedLocator, "UnresolvedLocator"),
+        (
+            Rule::ConceptsResolvedByConvention,
+            "ConceptsResolvedByConvention",
+        ),
+        (Rule::LocatorOutsideTaxonomy, "LocatorOutsideTaxonomy"),
+        (
+            Rule::InconsistentCalculation,
+            "calc11e:inconsistentCalculationUsingRounding",
+        ),
+        (Rule::ExcessDigits, "calc11e:excessDigits"),
+        (
+            Rule::DuplicateCalculationRelationships,
+            "calc11e:duplicateCalculationRelationships",
+        ),
+        (
+            Rule::CalculationInconsistency,
+            "xbrl.5.2.5.2:calcInconsistency",
+        ),
+        (Rule::ContextPeriodType, "xbrl.4.7.2:contextPeriodType"),
+        (
+            Rule::MonetaryUnitNotSingleMeasure,
+            "xbrl.4.8.2:monetaryFactUnit-notSingleMeasure",
+        ),
+        (
+            Rule::MonetaryUnitNotMonetaryMeasure,
+            "xbrl.4.8.2:monetaryFactUnit-notMonetaryMeasure",
+        ),
+        (
+            Rule::SharesUnitNotSingleMeasure,
+            "xbrl.4.8.2:sharesFactUnit-notSingleMeasure",
+        ),
+        (
+            Rule::SharesUnitNotSharesMeasure,
+            "xbrl.4.8.2:sharesFactUnit-notSharesMeasure",
+        ),
+        (
+            Rule::BalanceCalcWeightIllegalNegative,
+            "xbrl.5.1.1.2:balanceCalcWeightIllegalNegative",
+        ),
+        (
+            Rule::BalanceCalcWeightIllegalPositive,
+            "xbrl.5.1.1.2:balanceCalcWeightIllegalPositive",
+        ),
+        (Rule::NonNumericCalc, "xbrl.5.2.5.2:nonNumericCalc"),
+        (Rule::ZeroWeight, "xbrl.5.2.5.2.1:zeroWeight"),
+        (Rule::NonDecimalItemNode, "calc11e:nonDecimalItemNode"),
+        (
+            Rule::PrimaryItemDimensionallyInvalid,
+            "xbrldie:PrimaryItemDimensionallyInvalidError",
+        ),
+        (
+            Rule::ExplicitMemberNotExplicitDimension,
+            "xbrldie:ExplicitMemberNotExplicitDimensionError",
+        ),
+        (
+            Rule::TypedMemberNotTypedDimension,
+            "xbrldie:TypedMemberNotTypedDimensionError",
+        ),
+        (
+            Rule::ExplicitMemberUndefinedQName,
+            "xbrldie:ExplicitMemberUndefinedQNameError",
+        ),
+        (
+            Rule::DefaultValueUsedInInstance,
+            "xbrldie:DefaultValueUsedInInstanceError",
+        ),
+        (
+            Rule::RepeatedDimensionInInstance,
+            "xbrldie:RepeatedDimensionInInstanceError",
+        ),
+    ];
+
     #[test]
     fn codes_are_those_of_the_conformance_suites_or_arelle() {
-        let codes = [
-            (Rule::HeaderAbsent, "HeaderAbsent"),
-            (Rule::ReferencesAbsent, "ReferencesAbsent"),
-            (Rule::ResourcesAbsent, "ResourcesAbsent"),
-            (Rule::MisplacedIxElement, "MisplacedIXElement"),
-            (Rule::InvalidAttributeContent, "InvalidAttributeContent"),
-            (Rule::UnexpectedElement, "UnexpectedElement"),
-            (Rule::EmptyElement, "EmptyElement"),
-            (Rule::UnexpectedAttribute, "UnexpectedAttribute"),
-            (Rule::PeriodStartAfterEnd, "xbrl.4.7.2:periodStartBeforeEnd"),
-            (
-                Rule::SegmentXbrliElement,
-                "xbrl.4.7.3.2:segmentXbrliElement",
-            ),
-            (
-                Rule::ScenarioXbrliElement,
-                "xbrl.4.7.4:scenarioXbrliElement",
-            ),
-            (
-                Rule::InconsistentDuplicateFacts,
-                "InconsistentDuplicateFacts",
-            ),
-            (
-                Rule::FootnoteWithoutXmlLangInScope,
-                "FootnoteWithoutXmlLangInScope",
-            ),
-            (
-                Rule::DanglingRelationshipFromRef,
-                "DanglingRelationshipFromRef",
-            ),
-            (Rule::DanglingRelationshipToRef, "DanglingRelationshipToRef"),
-            (
-                Rule::RelationshipCrossDuplication,
-                "RelationshipCrossDuplication",
-            ),
-            (Rule::RelationshipMixedToRefs, "RelationshipMixedToRefs"),
-            (
-                Rule::TaxonomyDocumentUnreadable,
-                "TaxonomyDocumentUnreadable",
-            ),
-            (Rule::UnresolvedLocator, "UnresolvedLocator"),
-            (
-                Rule::ConceptsResolvedByConvention,
-                "ConceptsResolvedByConvention",
-            ),
-            (Rule::LocatorOutsideTaxonomy, "LocatorOutsideTaxonomy"),
-            (
-                Rule::InconsistentCalculation,
-                "calc11e:inconsistentCalculationUsingRounding",
-            ),
-            (Rule::ExcessDigits, "calc11e:excessDigits"),
-            (
-                Rule::DuplicateCalculationRelationships,
-                "calc11e:duplicateCalculationRelationships",
-            ),
-            (
-                Rule::CalculationInconsistency,
-                "xbrl.5.2.5.2:calcInconsistency",
-            ),
-            (Rule::ContextPeriodType, "xbrl.4.7.2:contextPeriodType"),
-            (
-                Rule::MonetaryUnitNotSingleMeasure,
-                "xbrl.4.8.2:monetaryFactUnit-notSingleMeasure",
-            ),
-            (
-                Rule::MonetaryUnitNotMonetaryMeasure,
-                "xbrl.4.8.2:monetaryFactUnit-notMonetaryMeasure",
-            ),
-            (
-                Rule::SharesUnitNotSingleMeasure,
-                "xbrl.4.8.2:sharesFactUnit-notSingleMeasure",
-            ),
-            (
-                Rule::SharesUnitNotSharesMeasure,
-                "xbrl.4.8.2:sharesFactUnit-notSharesMeasure",
-            ),
-            (
-                Rule::BalanceCalcWeightIllegalNegative,
-                "xbrl.5.1.1.2:balanceCalcWeightIllegalNegative",
-            ),
-            (
-                Rule::BalanceCalcWeightIllegalPositive,
-                "xbrl.5.1.1.2:balanceCalcWeightIllegalPositive",
-            ),
-            (Rule::NonNumericCalc, "xbrl.5.2.5.2:nonNumericCalc"),
-            (Rule::ZeroWeight, "xbrl.5.2.5.2.1:zeroWeight"),
-            (Rule::NonDecimalItemNode, "calc11e:nonDecimalItemNode"),
-        ];
-        for (rule, code) in codes {
+        for (rule, code) in CODES {
             assert_eq!(rule.code(), code);
             assert_eq!(rule.to_string(), code);
         }
