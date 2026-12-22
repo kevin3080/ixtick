@@ -196,7 +196,7 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
         match self.parse(url, &bytes) {
             Ok(document) => {
                 discovery.taxonomy.documents.push(url.as_str().to_owned());
-                discovery.add(url.as_str(), document, &self.limits)
+                discovery.add(url, document, &self.limits)
             }
             Err(error @ Error::LimitExceeded { .. }) => Err(error),
             Err(error) => {
@@ -253,6 +253,9 @@ struct Discovery {
     namespaces: HashMap<String, String>,
     linkbases: Vec<Linkbase>,
     relationships: usize,
+    /// Where the `typedDomainRef` of each typed dimension points, by its index in
+    /// the concepts of the taxonomy.
+    typed_domains: Vec<(usize, Target)>,
 }
 
 impl Discovery {
@@ -268,7 +271,7 @@ impl Discovery {
             .push(Finding::new(rule, message, None));
     }
 
-    fn add(&mut self, url: &str, document: Document, limits: &Limits) -> Result<()> {
+    fn add(&mut self, url: &Url, document: Document, limits: &Limits) -> Result<()> {
         let linkbase = match document {
             Document::Schema(schema) => self.add_schema(url, schema, limits)?,
             Document::Linkbase(linkbase) => linkbase,
@@ -286,14 +289,21 @@ impl Discovery {
     }
 
     /// Adds what a schema declares, and returns the linkbases it embeds.
-    fn add_schema(&mut self, url: &str, schema: Schema, limits: &Limits) -> Result<Linkbase> {
-        let ids = self.ids.entry(url.to_owned()).or_default();
+    fn add_schema(&mut self, base: &Url, schema: Schema, limits: &Limits) -> Result<Linkbase> {
+        let ids = self.ids.entry(base.as_str().to_owned()).or_default();
         for concept in &schema.concepts {
             if let Some(id) = &concept.id {
                 ids.insert(id.clone(), concept.name.clone());
             }
         }
+        let first = self.taxonomy.concepts.len();
         self.taxonomy.concepts.extend(schema.concepts);
+        let typed_domains = self.taxonomy.concepts.iter().enumerate().skip(first);
+        let typed_domains = typed_domains.filter_map(|(index, concept)| {
+            let href = concept.typed_domain_ref.as_deref()?;
+            Some((index, linkbase::target(base, href)?))
+        });
+        self.typed_domains.extend(typed_domains.collect::<Vec<_>>());
         self.taxonomy.types.extend(schema.types);
         limits.check(Limit::Concepts, self.taxonomy.concepts.len())?;
         self.taxonomy.role_types.extend(schema.role_types);
@@ -309,6 +319,15 @@ impl Discovery {
 
     /// Resolves the locators of every arc and label, now that every schema is known.
     fn finish(mut self) -> Taxonomy {
+        for (index, target) in std::mem::take(&mut self.typed_domains) {
+            let element = shorthand(&target.fragment)
+                .zip(self.ids.get(&target.document))
+                .and_then(|(id, ids)| ids.get(id))
+                .cloned();
+            if let Some(concept) = self.taxonomy.concepts.get_mut(index) {
+                concept.typed_domain = element;
+            }
+        }
         let mut resolver = Resolver {
             ids: &self.ids,
             namespaces: &self.namespaces,
@@ -768,6 +787,49 @@ mod tests {
         assert_eq!(attributes, [&all, &other]);
         let axis = taxonomy.concept(&ex("Axis")).unwrap();
         assert_eq!(axis.typed_domain_ref.as_deref(), Some("ex.xsd#Id"));
+    }
+
+    #[test]
+    fn typed_domains_point_to_the_element_their_reference_names() {
+        let axes = r##"
+            <xs:element name="ProductId" id="ex_ProductId"/>
+            <xs:element name="Axis" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+                xbrldt:typedDomainRef="#ex_ProductId"/>
+            <xs:element name="Outside" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+                xbrldt:typedDomainRef="other.xsd#ex_ProductId"/>"##;
+        let taxonomy = load(&[("ex.xsd", &schema(axes))]);
+        let typed_domain = |name| taxonomy.concept(&ex(name)).unwrap().typed_domain.clone();
+        assert_eq!(typed_domain("Axis"), Some(ex("ProductId")));
+        assert_eq!(typed_domain("Outside"), None);
+        assert_eq!(typed_domain("ProductId"), None);
+    }
+
+    #[test]
+    fn target_roles_other_than_the_standard_ones_need_a_role_ref() {
+        let arcs = r#"
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:a" xlink:from="assets"
+              xlink:to="cash" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:targetRole="urn:r"/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:b" xlink:from="assets"
+              xlink:to="cash" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:targetRole="http://www.xbrl.org/2003/role/link"/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:c" xlink:from="assets"
+              xlink:to="cash" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:targetRole="urn:unreferenced"/>
+            <link:calculationArc xlink:type="arc" xlink:arcrole="urn:d" xlink:from="cash"
+              xlink:to="assets" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+              xbrldt:targetRole="urn:unreferenced"/>"#;
+        let embedded = appinfo(&calculation(arcs));
+        let taxonomy = load(&[("ex.xsd", &schema(&format!("{CONCEPTS}{embedded}")))]);
+        assert_eq!(rules(&taxonomy), [Rule::TargetRoleNotResolved]);
+        assert!(
+            taxonomy
+                .findings
+                .first()
+                .unwrap()
+                .message
+                .contains("urn:unreferenced")
+        );
     }
 
     #[test]

@@ -167,6 +167,8 @@ pub enum Rule {
     /// A context gives a dimension more than one value, in one context element or in
     /// both.
     RepeatedDimensionInInstance,
+    /// An arc's `xbrldt:targetRole` has no `link:roleRef` in its linkbase.
+    TargetRoleNotResolved,
 }
 
 impl Rule {
@@ -237,6 +239,7 @@ impl Rule {
             Self::ExplicitMemberUndefinedQName => "xbrldie:ExplicitMemberUndefinedQNameError",
             Self::DefaultValueUsedInInstance => "xbrldie:DefaultValueUsedInInstanceError",
             Self::RepeatedDimensionInInstance => "xbrldie:RepeatedDimensionInInstanceError",
+            Self::TargetRoleNotResolved => "xbrldte:TargetRoleNotResolvedError",
         }
     }
 }
@@ -392,6 +395,15 @@ mod tests {
             assert_eq!(rule.to_string(), code);
         }
         assert_eq!(Severity::Warning.to_string(), "warning");
+    }
+
+    const XBRLDTE: [Rule; 1] = [Rule::TargetRoleNotResolved];
+
+    #[test]
+    fn rules_of_dimensional_taxonomies_take_the_xbrldte_code_of_their_name() {
+        for rule in XBRLDTE {
+            assert_eq!(rule.code(), format!("xbrldte:{rule:?}Error"));
+        }
     }
 
     #[test]
