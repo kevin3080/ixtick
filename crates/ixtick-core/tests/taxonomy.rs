@@ -303,12 +303,77 @@ fn edgar_packages_resolve_every_name_and_label() {
             .collect();
         assert_eq!(unknown, Vec::<String>::new(), "{directory}");
         let found = compare_labels(&directory, &taxonomy, true);
+        let traced = compare_types(&directory, &taxonomy);
+        for mode in [CalculationMode::Calc11, CalculationMode::Xbrl21] {
+            let findings: Vec<String> = Validator::new()
+                .with_calculations(mode)
+                .validate(&report, &taxonomy)
+                .iter()
+                .filter(|finding| {
+                    !matches!(
+                        finding.rule,
+                        Rule::InconsistentCalculation | Rule::CalculationInconsistency
+                    )
+                })
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(findings, Vec::<String>::new(), "{directory} {mode:?}");
+        }
         eprintln!(
-            "{directory}: {} concepts in {} documents; the labels of {found} names match Arelle",
+            "{directory}: {} concepts in {} documents; the labels of {found} names and the \
+             types of {traced} concepts match Arelle",
             taxonomy.concepts.len(),
             taxonomy.documents.len()
         );
     }
+}
+
+fn from_clark(name: &Value) -> QName {
+    let (namespace, local) = name
+        .as_str()
+        .unwrap()
+        .strip_prefix('{')
+        .unwrap()
+        .split_once('}')
+        .unwrap();
+    QName::new(namespace, local)
+}
+
+/// Compares what the taxonomy tells of the type of every concept the facts use or a
+/// calculation arc joins with Arelle, and returns how many types it traces. Only
+/// types of XBRL International, which publishes no package, may stay unknown.
+fn compare_types(directory: &str, taxonomy: &Taxonomy) -> usize {
+    let derivations = taxonomy.derivations();
+    let mut traced = 0;
+    for row in reference("arelle-concepts", directory).as_array().unwrap() {
+        let name = from_clark(&row[0]);
+        let data_type = taxonomy.concept(&name).unwrap().data_type.as_ref().unwrap();
+        assert_eq!(from_clark(&row[1]), *data_type, "{directory} {name}");
+        let Some(derivation) = derivations.of(data_type) else {
+            assert!(
+                ["http://www.xbrl.org/", "http://xbrl.org/"]
+                    .iter()
+                    .any(|host| data_type.namespace().starts_with(host)),
+                "{directory} {name}: {data_type} is not traced"
+            );
+            continue;
+        };
+        let ours = json!([
+            derivation.item_type,
+            derivation.xsd_type,
+            derivation.is_numeric(),
+            derivation.is_decimal(),
+            derivation.is_monetary(),
+            derivation.is_shares(),
+        ]);
+        assert_eq!(
+            ours,
+            json!(row.as_array().unwrap().get(2..).unwrap()),
+            "{directory} {name}"
+        );
+        traced += 1;
+    }
+    traced
 }
 
 /// Compares the labels of every name the facts use with Arelle's, and returns how
@@ -319,14 +384,7 @@ fn compare_labels(directory: &str, taxonomy: &Taxonomy, complete: bool) -> usize
     let mut found = 0;
     let mut differences = Vec::new();
     for row in reference("arelle-labels", directory).as_array().unwrap() {
-        let (namespace, local) = row[0]
-            .as_str()
-            .unwrap()
-            .strip_prefix('{')
-            .unwrap()
-            .split_once('}')
-            .unwrap();
-        let name = QName::new(namespace, local);
+        let name = from_clark(&row[0]);
         let standard = row[1].as_str();
         let terse = row[2].as_str().or(standard);
         let Some(ours) = labeler.text(&name, None) else {

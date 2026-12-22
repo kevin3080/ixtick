@@ -13,5 +13,6 @@ committed. See [`scripts/README.md`](../scripts/README.md) to regenerate it.
 | `expected/arelle-calculations/` | Calculation 1.1 findings of each filing, checked by Arelle |
 | `expected/arelle-calculations-xbrl21/` | XBRL 2.1 calculation findings of each filing, checked by Arelle |
 | `expected/arelle-labels/` | Standard and terse labels of the names each filing's facts use, as Arelle reads them |
+| `expected/arelle-concepts/` | Types of the concepts each filing's facts and calculation arcs use, as Arelle derives them |
 | `expected/comparison.json` | Fact-by-fact agreement between both references |
 | `conformance/` | XBRL International Inline XBRL 1.1 conformance suite |

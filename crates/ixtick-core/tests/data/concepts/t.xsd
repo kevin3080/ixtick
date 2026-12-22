@@ -1,0 +1,28 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xbrli="http://www.xbrl.org/2003/instance"
+    xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:t="urn:t" targetNamespace="urn:t" elementFormDefault="qualified">
+  <xs:import namespace="http://www.xbrl.org/2003/instance" schemaLocation="http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd"/>
+  <xs:annotation><xs:appinfo><link:linkbase>
+    <link:calculationLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">
+      <link:loc xlink:type="locator" xlink:href="#t_Cash" xlink:label="cash"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Equity" xlink:label="equity"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Receivables" xlink:label="receivables"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Ratio" xlink:label="ratio"/>
+      <link:loc xlink:type="locator" xlink:href="#t_Note" xlink:label="note"/>
+      <link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="cash" xlink:to="equity" weight="1"/>
+      <link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="cash" xlink:to="receivables" weight="-1"/>
+      <link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="cash" xlink:to="ratio" weight="0"/>
+      <link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="cash" xlink:to="note" weight="1"/>
+    </link:calculationLink>
+  </link:linkbase></xs:appinfo></xs:annotation>
+  <xs:complexType name="CashType"><xs:simpleContent><xs:restriction base="xbrli:monetaryItemType"/></xs:simpleContent></xs:complexType>
+  <xs:complexType name="SharesType"><xs:simpleContent><xs:restriction base="xbrli:sharesItemType"/></xs:simpleContent></xs:complexType>
+  <xs:element id="t_Cash" name="Cash" type="t:CashType" substitutionGroup="xbrli:item" xbrli:periodType="instant" xbrli:balance="debit" nillable="true"/>
+  <xs:element id="t_Receivables" name="Receivables" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="instant" xbrli:balance="debit" nillable="true"/>
+  <xs:element id="t_Equity" name="Equity" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="instant" xbrli:balance="credit" nillable="true"/>
+  <xs:element id="t_Revenue" name="Revenue" type="xbrli:monetaryItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" xbrli:balance="credit" nillable="true"/>
+  <xs:element id="t_Shares" name="Shares" type="t:SharesType" substitutionGroup="xbrli:item" xbrli:periodType="instant" nillable="true"/>
+  <xs:element id="t_Treasury" name="Treasury" type="xbrli:sharesItemType" substitutionGroup="xbrli:item" xbrli:periodType="instant" nillable="true"/>
+  <xs:element id="t_Ratio" name="Ratio" type="xbrli:floatItemType" substitutionGroup="xbrli:item" xbrli:periodType="instant" nillable="true"/>
+  <xs:element id="t_Note" name="Note" type="xbrli:stringItemType" substitutionGroup="xbrli:item" xbrli:periodType="duration" nillable="true"/>
+</xs:schema>

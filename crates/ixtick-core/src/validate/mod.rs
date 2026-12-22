@@ -1,7 +1,9 @@
 //! Rules over a whole report, independent of the format it was read from: they look
 //! at the model only, so every reader shares them.
 
+mod arcs;
 mod calculations;
+mod concepts;
 mod duplicates;
 mod equality;
 mod interval;
@@ -15,7 +17,9 @@ pub(crate) fn report(report: &Report) -> Vec<Finding> {
     duplicates::inconsistent(report)
 }
 
-/// Checks a report against its taxonomy: today, its calculations. The findings of
+/// Checks a report against its taxonomy: the periods and units of facts against the
+/// declarations of their concepts, the calculation arcs, and the calculations over
+/// the facts. The findings of
 /// reading the report and of loading the taxonomy stay in
 /// [`Report::findings`] and [`Taxonomy::findings`].
 ///
@@ -48,7 +52,11 @@ impl Validator {
     /// The findings of `report` against `taxonomy`.
     #[must_use]
     pub fn validate(&self, report: &Report, taxonomy: &Taxonomy) -> Vec<Finding> {
-        calculations::check(report, taxonomy, self.calculations)
+        let derivations = taxonomy.derivations();
+        let mut findings = concepts::check(report, taxonomy, &derivations);
+        findings.extend(arcs::check(taxonomy, &derivations, self.calculations));
+        findings.extend(calculations::check(report, taxonomy, self.calculations));
+        findings
     }
 }
 

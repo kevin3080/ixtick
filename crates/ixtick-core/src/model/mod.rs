@@ -13,6 +13,7 @@ mod labeler;
 mod qname;
 mod report;
 mod taxonomy;
+mod types;
 mod unit;
 
 pub use context::{Context, Dimension, Entity, Period, PeriodDate};
@@ -24,4 +25,5 @@ pub use labeler::Labeler;
 pub use qname::QName;
 pub use report::{Report, Warning};
 pub use taxonomy::{Balance, Concept, ConceptArc, Label, PeriodType, RoleType, Taxonomy};
+pub use types::{Derivation, Derivations, TypeDefinition};
 pub use unit::Unit;

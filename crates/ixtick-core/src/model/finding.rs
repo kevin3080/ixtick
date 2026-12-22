@@ -129,6 +129,28 @@ pub enum Rule {
     /// rounded to its `decimals` and multiplied by the weight of its calculation arc,
     /// once the sum is rounded to the `decimals` of the total (XBRL 2.1 §5.2.5.2).
     CalculationInconsistency,
+    /// A fact's context has a period of the other kind than its concept's
+    /// `periodType`: an instant for a duration concept, or the reverse.
+    ContextPeriodType,
+    /// A monetary fact's unit is not one measure alone.
+    MonetaryUnitNotSingleMeasure,
+    /// A monetary fact's unit is not an ISO 4217 currency, such as `iso4217:USD`.
+    MonetaryUnitNotMonetaryMeasure,
+    /// A shares fact's unit is not one measure alone.
+    SharesUnitNotSingleMeasure,
+    /// A shares fact's unit is not `xbrli:shares`.
+    SharesUnitNotSharesMeasure,
+    /// A calculation arc between concepts of the same balance has a negative weight.
+    BalanceCalcWeightIllegalNegative,
+    /// A calculation arc between a debit and a credit concept has a positive weight.
+    BalanceCalcWeightIllegalPositive,
+    /// A calculation arc has a concept that is not numeric at one end.
+    NonNumericCalc,
+    /// A calculation arc has a weight of zero.
+    ZeroWeight,
+    /// A calculation arc has a concept that is not decimal at one end, such as a
+    /// float (Calculation 1.1).
+    NonDecimalItemNode,
 }
 
 impl Rule {
@@ -175,6 +197,22 @@ impl Rule {
             Self::ExcessDigits => "calc11e:excessDigits",
             Self::DuplicateCalculationRelationships => "calc11e:duplicateCalculationRelationships",
             Self::CalculationInconsistency => "xbrl.5.2.5.2:calcInconsistency",
+            Self::ContextPeriodType => "xbrl.4.7.2:contextPeriodType",
+            Self::MonetaryUnitNotSingleMeasure => "xbrl.4.8.2:monetaryFactUnit-notSingleMeasure",
+            Self::MonetaryUnitNotMonetaryMeasure => {
+                "xbrl.4.8.2:monetaryFactUnit-notMonetaryMeasure"
+            }
+            Self::SharesUnitNotSingleMeasure => "xbrl.4.8.2:sharesFactUnit-notSingleMeasure",
+            Self::SharesUnitNotSharesMeasure => "xbrl.4.8.2:sharesFactUnit-notSharesMeasure",
+            Self::BalanceCalcWeightIllegalNegative => {
+                "xbrl.5.1.1.2:balanceCalcWeightIllegalNegative"
+            }
+            Self::BalanceCalcWeightIllegalPositive => {
+                "xbrl.5.1.1.2:balanceCalcWeightIllegalPositive"
+            }
+            Self::NonNumericCalc => "xbrl.5.2.5.2:nonNumericCalc",
+            Self::ZeroWeight => "xbrl.5.2.5.2.1:zeroWeight",
+            Self::NonDecimalItemNode => "calc11e:nonDecimalItemNode",
         }
     }
 }
@@ -271,6 +309,34 @@ mod tests {
                 Rule::CalculationInconsistency,
                 "xbrl.5.2.5.2:calcInconsistency",
             ),
+            (Rule::ContextPeriodType, "xbrl.4.7.2:contextPeriodType"),
+            (
+                Rule::MonetaryUnitNotSingleMeasure,
+                "xbrl.4.8.2:monetaryFactUnit-notSingleMeasure",
+            ),
+            (
+                Rule::MonetaryUnitNotMonetaryMeasure,
+                "xbrl.4.8.2:monetaryFactUnit-notMonetaryMeasure",
+            ),
+            (
+                Rule::SharesUnitNotSingleMeasure,
+                "xbrl.4.8.2:sharesFactUnit-notSingleMeasure",
+            ),
+            (
+                Rule::SharesUnitNotSharesMeasure,
+                "xbrl.4.8.2:sharesFactUnit-notSharesMeasure",
+            ),
+            (
+                Rule::BalanceCalcWeightIllegalNegative,
+                "xbrl.5.1.1.2:balanceCalcWeightIllegalNegative",
+            ),
+            (
+                Rule::BalanceCalcWeightIllegalPositive,
+                "xbrl.5.1.1.2:balanceCalcWeightIllegalPositive",
+            ),
+            (Rule::NonNumericCalc, "xbrl.5.2.5.2:nonNumericCalc"),
+            (Rule::ZeroWeight, "xbrl.5.2.5.2.1:zeroWeight"),
+            (Rule::NonDecimalItemNode, "calc11e:nonDecimalItemNode"),
         ];
         for (rule, code) in codes {
             assert_eq!(rule.code(), code);

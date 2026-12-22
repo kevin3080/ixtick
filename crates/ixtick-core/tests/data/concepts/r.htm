@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+    xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase"
+    xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+    xmlns:t="urn:t"><head><title>t</title></head><body>
+<ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="t.xsd"/></ix:references>
+<ix:resources>
+<xbrli:context id="year"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity>
+<xbrli:period><xbrli:startDate>2026-01-01</xbrli:startDate><xbrli:endDate>2026-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="end"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity>
+<xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="ever"><xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity>
+<xbrli:period><xbrli:forever/></xbrli:period></xbrli:context>
+<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+<xbrli:unit id="usdLower"><xbrli:measure>iso4217:usd</xbrli:measure></xbrli:unit>
+<xbrli:unit id="shares"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>
+<xbrli:unit id="usdPerShare"><xbrli:divide><xbrli:unitNumerator><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unitNumerator>
+<xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator></xbrli:divide></xbrli:unit>
+</ix:resources></ix:header>
+<p>
+<ix:nonFraction name="t:Cash" contextRef="year" unitRef="usd" decimals="0">1</ix:nonFraction>
+<ix:nonFraction name="t:Revenue" contextRef="end" unitRef="usd" decimals="0">2</ix:nonFraction>
+<ix:nonFraction name="t:Revenue" contextRef="ever" unitRef="usd" decimals="0">3</ix:nonFraction>
+<ix:nonFraction name="t:Equity" contextRef="end" unitRef="shares" decimals="0">4</ix:nonFraction>
+<ix:nonFraction name="t:Receivables" contextRef="end" unitRef="usdPerShare" decimals="0">5</ix:nonFraction>
+<ix:nonFraction name="t:Cash" contextRef="end" unitRef="usdLower" decimals="0">6</ix:nonFraction>
+<ix:nonFraction name="t:Shares" contextRef="end" unitRef="usd" decimals="0">7</ix:nonFraction>
+<ix:nonFraction name="t:Treasury" contextRef="end" unitRef="usdPerShare" decimals="0">8</ix:nonFraction>
+<ix:nonFraction name="t:Ratio" contextRef="end" unitRef="shares" decimals="2">0.5</ix:nonFraction>
+<ix:nonNumeric name="t:Note" contextRef="year">text</ix:nonNumeric>
+</p></body></html>

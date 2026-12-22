@@ -114,6 +114,10 @@ The labels of each filing go to `fixtures/expected/arelle-labels/`: the standard
 terse label in `en-US` Arelle gives every concept, dimension and member the facts use,
 one `[concept, standard, terse]` row each, with null where it finds none.
 
+The types of each filing's concepts go to `fixtures/expected/arelle-concepts/`: for
+every concept the facts use or a calculation arc joins, one `[concept, type, xbrli
+base, xsd base, numeric, decimal, monetary, shares]` row, as Arelle derives them.
+
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
 output does not depend on each document's namespace declarations.

@@ -7,7 +7,7 @@ use url::Url;
 use super::linkbase::{self, Linkbase};
 use crate::{
     error::Result,
-    model::{Balance, Concept, PeriodType, QName, RoleType},
+    model::{Balance, Concept, PeriodType, QName, RoleType, TypeDefinition},
     xml::{
         XmlReader,
         names::{self, link, xlink, xs},
@@ -18,6 +18,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub(super) struct Schema {
     pub(super) concepts: Vec<Concept>,
+    pub(super) types: Vec<TypeDefinition>,
     pub(super) role_types: Vec<RoleType>,
     pub(super) arcrole_types: Vec<RoleType>,
     /// The namespace of each imported schema, by its absolute URL.
@@ -75,6 +76,15 @@ pub(super) fn read_schema(
                         .push(read_concept(reader, &child, &namespace)?);
                     reader.skip()?;
                 }
+                Some(xs::Element::SimpleType | xs::Element::ComplexType) => {
+                    if let Some(name) = reader.attribute(&child, names::NAME)? {
+                        let name = QName::new(&namespace, name.trim());
+                        let base = read_type_base(reader)?;
+                        schema.types.push(TypeDefinition { name, base });
+                    } else {
+                        reader.skip()?;
+                    }
+                }
                 Some(xs::Element::Annotation) => read_annotation(reader, base, &mut schema)?,
                 _ => reader.skip()?,
             },
@@ -126,6 +136,35 @@ fn read_concept(
         is_abstract: flag(names::ABSTRACT)?,
         nillable: flag(names::NILLABLE)?,
     })
+}
+
+/// Reads a type definition whose start tag was just read, up to its end tag, for
+/// the type it restricts or extends. That is named by an `xs:restriction` or
+/// `xs:extension` directly inside it, or inside its `xs:simpleContent` or
+/// `xs:complexContent`; deeper ones belong to anonymous types within.
+fn read_type_base(reader: &mut XmlReader<'_>) -> Result<Option<QName>> {
+    let depth = reader.depth();
+    let mut base = None;
+    loop {
+        match reader.next()? {
+            Event::Start(child)
+                if base.is_none()
+                    && reader.depth() <= depth.saturating_add(2)
+                    && matches!(
+                        reader.element::<xs::Element>(&child),
+                        Some(xs::Element::Restriction | xs::Element::Extension)
+                    ) =>
+            {
+                base = reader
+                    .attribute(&child, names::BASE)?
+                    .map(|value| reader.resolve_qname(&value))
+                    .transpose()?;
+            }
+            Event::End(_) if reader.depth() < depth => return Ok(base),
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
 }
 
 /// Reads an `xs:annotation`, whose `xs:appinfo` holds linkbase references, role

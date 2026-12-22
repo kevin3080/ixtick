@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use rust_decimal::Decimal;
 
-use super::{Finding, QName};
+use super::{Finding, QName, TypeDefinition};
 
 /// The taxonomy of a report: the concepts its schemas declare and the relationships
 /// and labels its linkbases hold, as far as the documents supplied allow.
@@ -29,6 +29,9 @@ pub struct Taxonomy {
     pub arcs: Vec<ConceptArc>,
     /// Labels of concepts, in document order.
     pub labels: Vec<Label>,
+    /// Named data types the schemas define, to tell what a concept's type derives
+    /// from with [`Taxonomy::derivations`].
+    pub types: Vec<TypeDefinition>,
     /// Rules the taxonomy documents break, and limits of what could be resolved.
     pub findings: Vec<Finding>,
 }
