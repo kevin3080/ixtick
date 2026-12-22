@@ -23,11 +23,9 @@ fn corpus(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Runs `ixtick` with `args`, killing it and failing when it runs longer than
-/// [`LIMIT`].
-fn ixtick(args: &[&str]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ixtick"))
-        .args(args)
+/// Runs `command`, killing it and failing when it runs longer than [`LIMIT`].
+fn run(mut command: Command) -> Output {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -36,11 +34,18 @@ fn ixtick(args: &[&str]) -> Output {
     while child.try_wait().unwrap().is_none() {
         if start.elapsed() > LIMIT {
             child.kill().unwrap();
-            panic!("ixtick {args:?} took longer than {LIMIT:?}");
+            panic!("{command:?} took longer than {LIMIT:?}");
         }
         thread::sleep(Duration::from_millis(20));
     }
     child.wait_with_output().unwrap()
+}
+
+/// Runs `ixtick` with `args` within [`LIMIT`].
+fn ixtick(args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ixtick"));
+    command.args(args);
+    run(command)
 }
 
 fn stdout(output: &Output) -> String {
@@ -112,21 +117,9 @@ fn contained(args: &[&str]) -> Output {
         env!("CARGO_BIN_EXE_ixtick"),
     ];
     shell.extend_from_slice(args);
-    let mut child = Command::new("sh")
-        .args(&shell)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let start = Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > LIMIT {
-            child.kill().unwrap();
-            panic!("ixtick {args:?} took longer than {LIMIT:?}");
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    child.wait_with_output().unwrap()
+    let mut command = Command::new("sh");
+    command.args(&shell);
+    run(command)
 }
 
 #[cfg(unix)]
