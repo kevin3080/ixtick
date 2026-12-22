@@ -15,6 +15,7 @@ fn contexts_and_facts_are_checked_against_the_dimensions_of_the_taxonomy() {
     let taxonomy = load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
     let mut findings: Vec<(String, String)> = Validator::new()
         .validate(&report, &taxonomy)
+        .unwrap()
         .into_iter()
         .map(|finding| {
             let subject = finding

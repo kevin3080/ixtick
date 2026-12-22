@@ -17,6 +17,7 @@ fn rules(mode: CalculationMode) -> BTreeMap<String, usize> {
     for finding in Validator::new()
         .with_calculations(mode)
         .validate(&report, &taxonomy)
+        .unwrap()
     {
         *rules.entry(finding.rule.to_string()).or_default() += 1;
     }

@@ -260,7 +260,7 @@ fn validate(
     let input = Input::open(file)?;
     let report = reader.read(&input.bytes)?;
     let taxonomy = taxonomy(&input, packages, &report)?;
-    let checks = validator.validate(&report, &taxonomy);
+    let checks = validator.validate(&report, &taxonomy)?;
     let validation = Validation::new(&report, &checks, &taxonomy, &input.bytes);
     let mut out = BufWriter::new(io::stdout().lock());
     match format {

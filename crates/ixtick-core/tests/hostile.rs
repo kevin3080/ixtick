@@ -10,6 +10,7 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     fmt::Write as _,
     fs,
     io::{Cursor, Write as _},
@@ -20,7 +21,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Report, ReportPackage, Result, Taxonomy, TaxonomyLoader, TaxonomyPackage,
+    Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Taxonomy, TaxonomyLoader,
+    TaxonomyPackage, Validator,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -578,4 +580,189 @@ fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
         .collect();
     let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
     assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
+}
+
+fn filing(documents: [(&str, String); 2]) -> HashMap<String, Vec<u8>> {
+    documents
+        .into_iter()
+        .map(|(name, content)| (format!("file:///filing/{name}"), content.into_bytes()))
+        .collect()
+}
+
+#[test]
+fn unresolved_locators_resolve_in_linear_time() {
+    const LOCATORS: usize = 40_000;
+    let mut links = String::from(LINKBASE);
+    links.push_str(
+        r#"<link:labelLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">"#,
+    );
+    for index in 0..LOCATORS {
+        write!(
+            links,
+            r#"<link:loc xlink:type="locator" xlink:href="ex.xsd#m{index}" xlink:label="l{index}"/>
+            <link:label xlink:type="resource" xlink:label="t{index}" xml:lang="en"
+                xlink:role="http://www.xbrl.org/2003/role/label">x</link:label>
+            <link:labelArc xlink:type="arc" xlink:from="l{index}" xlink:to="t{index}"
+                xlink:arcrole="http://www.xbrl.org/2003/arcrole/concept-label"/>"#
+        )
+        .unwrap();
+    }
+    links.push_str("</link:labelLink></link:linkbase>");
+    let source = filing([
+        ("ex.xsd", schema(&["lab.xml".to_owned()], "")),
+        ("lab.xml", links),
+    ]);
+    let taxonomy = within(LARGE, move || {
+        TaxonomyLoader::new(&source).load(&["ex.xsd".to_owned()], BASE)
+    });
+    assert_eq!(taxonomy.unwrap().findings.len(), LOCATORS);
+}
+
+/// A schema and a definition linkbase built from concept names and dimensional arcs.
+#[derive(Default)]
+struct Dimensional {
+    elements: String,
+    links: String,
+    concepts: usize,
+}
+
+impl Dimensional {
+    fn concept(&mut self, name: &str, group: &str, is_abstract: bool) {
+        write!(
+            self.elements,
+            r#"<xs:element name="{name}" id="ex_{name}" substitutionGroup="{group}"
+                abstract="{is_abstract}" xbrli:periodType="instant" type="xbrli:stringItemType"/>"#
+        )
+        .unwrap();
+        write!(
+            self.links,
+            r#"<link:loc xlink:type="locator" xlink:href="ex.xsd#ex_{name}" xlink:label="{name}"/>"#
+        )
+        .unwrap();
+        self.concepts += 1;
+    }
+
+    fn arc(&mut self, arcrole: &str, from: &str, to: &str) {
+        let element = if arcrole == "all" {
+            r#"xbrldt:contextElement="segment""#
+        } else {
+            ""
+        };
+        write!(
+            self.links,
+            r#"<link:definitionArc xlink:type="arc" xlink:from="{from}" xlink:to="{to}"
+                xlink:arcrole="http://xbrl.org/int/dim/arcrole/{arcrole}" {element}/>"#
+        )
+        .unwrap();
+    }
+
+    /// A chain of `length` abstract members below `top`.
+    fn chain(&mut self, top: &str, length: usize) {
+        let mut above = top.to_owned();
+        for index in 0..length {
+            let name = format!("M{index}");
+            self.concept(&name, "xbrli:item", true);
+            self.arc("domain-member", &above, &name);
+            above = name;
+        }
+    }
+
+    /// Loads the taxonomy and validates an empty report against it.
+    fn validate(self) -> Result<Vec<ixtick_core::Finding>> {
+        self.validate_within(Limits::default())
+    }
+
+    fn validate_within(self, limits: Limits) -> Result<Vec<ixtick_core::Finding>> {
+        let links = format!(
+            r#"{LINKBASE}<link:definitionLink xlink:type="extended"
+                xlink:role="http://www.xbrl.org/2003/role/link">{}</link:definitionLink>
+                </link:linkbase>"#,
+            self.links
+        );
+        let source = filing([
+            ("ex.xsd", schema(&["def.xml".to_owned()], &self.elements)),
+            ("def.xml", links),
+        ]);
+        let report = Report {
+            schema_refs: vec!["ex.xsd".to_owned()],
+            ..Report::default()
+        };
+        let taxonomy = ixtick_core::load_taxonomy(&report, BASE, &source).unwrap();
+        assert_eq!(taxonomy.concepts.len(), self.concepts);
+        within(LARGE, move || {
+            Validator::new()
+                .with_limits(limits)
+                .validate(&report, &taxonomy)
+        })
+    }
+}
+
+#[test]
+fn dimensional_checks_share_work_between_primary_items() {
+    const PRIMARY_ITEMS: usize = 1_000;
+    const MEMBERS: usize = 10_000;
+    let mut taxonomy = Dimensional::default();
+    taxonomy.concept("Cube", "xbrldt:hypercubeItem", true);
+    taxonomy.concept("Dim", "xbrldt:dimensionItem", true);
+    taxonomy.concept("Dom", "xbrli:item", true);
+    for index in 0..PRIMARY_ITEMS {
+        let name = format!("P{index}");
+        taxonomy.concept(&name, "xbrli:item", false);
+        taxonomy.arc("all", &name, "Cube");
+    }
+    taxonomy.arc("hypercube-dimension", "Cube", "Dim");
+    taxonomy.arc("dimension-domain", "Dim", "Dom");
+    taxonomy.chain("Dom", MEMBERS);
+    assert_eq!(taxonomy.validate().unwrap(), []);
+}
+
+#[test]
+fn nested_primary_items_are_checked_in_linear_time() {
+    const PRIMARY_ITEMS: usize = 10_000;
+    let mut taxonomy = Dimensional::default();
+    taxonomy.concept("Cube", "xbrldt:hypercubeItem", true);
+    taxonomy.concept("Dim", "xbrldt:dimensionItem", true);
+    taxonomy.concept("Dom", "xbrli:item", true);
+    taxonomy.arc("hypercube-dimension", "Cube", "Dim");
+    taxonomy.arc("dimension-domain", "Dim", "Dom");
+    for index in 0..PRIMARY_ITEMS {
+        let name = format!("P{index}");
+        taxonomy.concept(&name, "xbrli:item", false);
+        taxonomy.arc("all", &name, "Cube");
+        if let Some(above) = index.checked_sub(1) {
+            taxonomy.arc("domain-member", &format!("P{above}"), &name);
+        }
+    }
+    assert_eq!(taxonomy.validate().unwrap(), []);
+}
+
+#[test]
+fn dimensions_sharing_a_domain_stop_at_the_step_limit() {
+    const DIMENSIONS: usize = 500;
+    const MEMBERS: usize = 5_000;
+    let mut taxonomy = Dimensional::default();
+    taxonomy.concept("Cube", "xbrldt:hypercubeItem", true);
+    taxonomy.concept("Dom", "xbrli:item", true);
+    taxonomy.concept("P", "xbrli:item", false);
+    taxonomy.arc("all", "P", "Cube");
+    for index in 0..DIMENSIONS {
+        let name = format!("D{index}");
+        taxonomy.concept(&name, "xbrldt:dimensionItem", true);
+        taxonomy.arc("hypercube-dimension", "Cube", &name);
+        taxonomy.arc("dimension-domain", &name, "Dom");
+    }
+    taxonomy.chain("Dom", MEMBERS);
+    // Far below the default, so a debug build reaches it in a moment; the default
+    // only changes where the walks stop.
+    let limits = Limits {
+        max_dimensional_steps: 100_000,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        taxonomy.validate_within(limits),
+        Err(Error::LimitExceeded {
+            limit: Limit::DimensionalSteps,
+            ..
+        })
+    ));
 }

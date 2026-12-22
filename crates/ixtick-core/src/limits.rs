@@ -52,6 +52,12 @@ pub struct Limits {
     /// Maximum number of files and folders in a taxonomy package. The US GAAP
     /// package holds about 600.
     pub max_package_entries: usize,
+    /// Maximum number of steps of the walks over the dimensional relationship sets
+    /// of a taxonomy while validating a report against it. Some taxonomies need work
+    /// that grows faster than their size, such as hypercubes with many dimensions over
+    /// the same large domain; this bound stops them. The largest SEC 10-K filings take
+    /// about 10,000, and the whole US GAAP taxonomy about 100,000.
+    pub max_dimensional_steps: usize,
 }
 
 impl Default for Limits {
@@ -70,6 +76,7 @@ impl Default for Limits {
             max_concepts: 1_000_000,
             max_relationships: 4_000_000,
             max_package_entries: 100_000,
+            max_dimensional_steps: 2_000_000,
         }
     }
 }
@@ -98,6 +105,7 @@ impl Limits {
             Limit::Concepts => self.max_concepts,
             Limit::Relationships => self.max_relationships,
             Limit::PackageEntries => self.max_package_entries,
+            Limit::DimensionalSteps => self.max_dimensional_steps,
         }
     }
 
@@ -112,6 +120,29 @@ impl Limits {
             return Err(Error::LimitExceeded { limit, actual, max });
         }
         Ok(())
+    }
+}
+
+/// Counts work against one of [`Limits`] across several steps of processing.
+pub(crate) struct Budget<'l> {
+    limits: &'l Limits,
+    limit: Limit,
+    spent: usize,
+}
+
+impl<'l> Budget<'l> {
+    pub(crate) fn new(limits: &'l Limits, limit: Limit) -> Self {
+        Self {
+            limits,
+            limit,
+            spent: 0,
+        }
+    }
+
+    /// Spends `amount`, failing once the total exceeds the maximum.
+    pub(crate) fn spend(&mut self, amount: usize) -> Result<()> {
+        self.spent = self.spent.saturating_add(amount);
+        self.limits.check(self.limit, self.spent)
     }
 }
 
@@ -145,6 +176,8 @@ pub enum Limit {
     Relationships,
     /// Number of entries in a taxonomy package.
     PackageEntries,
+    /// Steps of the walks over the dimensional relationship sets of a taxonomy.
+    DimensionalSteps,
 }
 
 impl fmt::Display for Limit {
@@ -163,6 +196,7 @@ impl fmt::Display for Limit {
             Self::Concepts => "concepts",
             Self::Relationships => "relationships",
             Self::PackageEntries => "taxonomy package entries",
+            Self::DimensionalSteps => "dimensional relationship steps",
         })
     }
 }
@@ -171,7 +205,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 13] = [
+    const ALL: [Limit; 14] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -185,6 +219,7 @@ mod tests {
         Limit::Relationships,
         Limit::TaxonomyBytes,
         Limit::PackageEntries,
+        Limit::DimensionalSteps,
     ];
 
     #[test]
