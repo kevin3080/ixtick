@@ -19,7 +19,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use filter::FilterArgs;
 use ixtick_core::{
-    CalculationMode, Report, Taxonomy, Validator, inline::Reader, query::QueryError,
+    CalculationMode, Report, Taxonomy, Validator,
+    dts::{DocumentSource, TaxonomyPackage},
+    inline::Reader,
+    query::QueryError,
 };
 use labels::LabelArgs;
 use output::{Extraction, OutputError};
@@ -53,6 +56,10 @@ enum Command {
         filter: FilterArgs,
         #[command(flatten)]
         labels: LabelArgs,
+        /// A taxonomy package (ZIP) to take labels from as well, such as the US GAAP
+        /// one. Repeat it for several.
+        #[arg(long = "taxonomy-package", value_name = "FILE", requires = "labels")]
+        packages: Vec<PathBuf>,
     },
     /// Check an Inline XBRL document against the rules of the specification, with
     /// the taxonomy files of its folder. Exits with status 1 when it breaks any.
@@ -68,6 +75,10 @@ enum Command {
         /// How calculations are checked.
         #[arg(long, value_enum, default_value_t = Calc::C11)]
         calc: Calc,
+        /// A taxonomy package (ZIP) with documents the filing refers to, such as the
+        /// US GAAP one. Repeat it for several; the folder of the document goes first.
+        #[arg(long = "taxonomy-package", value_name = "FILE")]
+        packages: Vec<PathBuf>,
     },
 }
 
@@ -117,6 +128,11 @@ enum CliError {
     Output(#[from] OutputError),
     #[error("{0}")]
     Query(#[from] QueryError),
+    #[error("{path}: {source}")]
+    Package {
+        path: String,
+        source: Box<ixtick_core::Error>,
+    },
     #[error("cannot write output: {0}")]
     Write(#[from] io::Error),
 }
@@ -136,15 +152,26 @@ fn main() -> ExitCode {
             target,
             filter,
             labels,
-        } => extract(&reader(target), &file, format, pretty, &filter, &labels).map(|()| true),
+            packages,
+        } => {
+            let options = ExtractOptions {
+                format,
+                pretty,
+                filter: &filter,
+                labels: &labels,
+                packages: &packages,
+            };
+            extract(&reader(target), &file, &options).map(|()| true)
+        }
         Command::Validate {
             file,
             format,
             target,
             calc,
+            packages,
         } => {
             let validator = Validator::new().with_calculations(calc.into());
-            validate(&reader(target), validator, &file, format)
+            validate(&reader(target), validator, &file, &packages, format)
         }
     };
     match result {
@@ -192,11 +219,12 @@ fn validate(
     reader: &Reader,
     validator: Validator,
     file: &Path,
+    packages: &[PathBuf],
     format: ValidateFormat,
 ) -> Result<bool, CliError> {
     let input = read_file(file)?;
     let report = reader.read(&input)?;
-    let taxonomy = taxonomy(file, &report)?;
+    let taxonomy = taxonomy(file, packages, &report)?;
     let checks = validator.validate(&report, &taxonomy);
     let validation = Validation::new(&report, &checks, &taxonomy, &input);
     let mut out = BufWriter::new(io::stdout().lock());
@@ -211,29 +239,58 @@ fn validate(
     Ok(validation.valid)
 }
 
-/// The taxonomy of `report`, from the files in the folder of `file`.
-fn taxonomy(file: &Path, report: &Report) -> Result<Taxonomy, CliError> {
+/// The taxonomy of `report`, from the files in the folder of `file` and then from
+/// `packages`.
+fn taxonomy(file: &Path, packages: &[PathBuf], report: &Report) -> Result<Taxonomy, CliError> {
     let (folder, url) = folder::Folder::of(file).map_err(|source| CliError::Read {
         path: file.display().to_string(),
         source,
     })?;
-    Ok(ixtick_core::load_taxonomy(report, &url, &folder)?)
+    let packages = packages
+        .iter()
+        .map(|path| {
+            TaxonomyPackage::read(read_file(path)?).map_err(|source| CliError::Package {
+                path: path.display().to_string(),
+                source: Box::new(source),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut sources: Vec<&dyn DocumentSource> = vec![&folder];
+    sources.extend(
+        packages
+            .iter()
+            .map(|package| package as &dyn DocumentSource),
+    );
+    Ok(ixtick_core::load_taxonomy(
+        report,
+        &url,
+        sources.as_slice(),
+    )?)
 }
 
-fn extract(
-    reader: &Reader,
-    file: &Path,
+/// How `extract` writes the facts it selects.
+struct ExtractOptions<'a> {
     format: Format,
     pretty: bool,
-    filter: &FilterArgs,
-    label_args: &LabelArgs,
-) -> Result<(), CliError> {
+    filter: &'a FilterArgs,
+    labels: &'a LabelArgs,
+    packages: &'a [PathBuf],
+}
+
+fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result<(), CliError> {
+    let ExtractOptions {
+        format,
+        pretty,
+        filter,
+        labels: label_args,
+        packages,
+    } = *options;
     let input = read_file(file)?;
     let report = reader.read(&input)?;
     let name = file_name(file);
     let filter = filter.to_filter(&report)?;
     let taxonomy = if label_args.wanted() {
-        taxonomy(file, &report)?
+        taxonomy(file, packages, &report)?
     } else {
         Taxonomy::default()
     };
