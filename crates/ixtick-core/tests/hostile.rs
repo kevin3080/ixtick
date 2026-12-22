@@ -1027,3 +1027,28 @@ fn a_total_with_many_items_is_checked_in_linear_time() {
         []
     );
 }
+
+#[test]
+fn relationships_with_many_references_are_checked_in_linear_time() {
+    const RELATIONSHIPS: usize = 20;
+    const REFERENCES: usize = 10_000;
+    let mut body = String::new();
+    for index in 0..REFERENCES {
+        body.push_str(&fact("T", 0, &format!(r#"id="f{index}""#)));
+        write!(body, r#"<ix:footnote id="n{index}">x</ix:footnote>"#).unwrap();
+    }
+    let from: Vec<String> = (0..REFERENCES).map(|index| format!("f{index}")).collect();
+    let to: Vec<String> = (0..REFERENCES).map(|index| format!("n{index}")).collect();
+    let relationship = format!(
+        r#"<ix:relationship fromRefs="{}" toRefs="{}"/>"#,
+        from.join(" "),
+        to.join(" ")
+    );
+    let findings = validate_filing(
+        &monetary("T"),
+        ("calculationLink", &locator("T")),
+        &inline(1, &relationship.repeat(RELATIONSHIPS), &body),
+        Validator::new(),
+    );
+    assert!(findings.is_ok());
+}

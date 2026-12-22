@@ -113,10 +113,11 @@ impl ReportBuilder<'_> {
                 );
                 find(Rule::DanglingRelationshipToRef, message);
             }
+            let to: HashSet<&str> = relationship.to.iter().map(String::as_str).collect();
             for both in relationship
                 .from
                 .iter()
-                .filter(|from| relationship.to.contains(from))
+                .filter(|from| to.contains(from.as_str()))
             {
                 let message = format!("ix:relationship has `{both}` in both fromRefs and toRefs");
                 find(Rule::RelationshipCrossDuplication, message);
