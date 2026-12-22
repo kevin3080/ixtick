@@ -344,6 +344,7 @@ impl Discovery {
             by_convention: BTreeSet::new(),
             outside: BTreeSet::new(),
             unresolved: Vec::new(),
+            noted_unresolved: HashSet::new(),
         };
         for linkbase in std::mem::take(&mut self.linkbases) {
             self.taxonomy.findings.extend(linkbase.findings);
@@ -388,6 +389,7 @@ struct Resolver<'d> {
     by_convention: BTreeSet<String>,
     outside: BTreeSet<String>,
     unresolved: Vec<Target>,
+    noted_unresolved: HashSet<Target>,
 }
 
 impl Resolver<'_> {
@@ -395,7 +397,7 @@ impl Resolver<'_> {
         let id = shorthand(&target.fragment);
         if let Some(ids) = self.ids.get(&target.document) {
             let name = id.and_then(|id| ids.get(id)).cloned();
-            if name.is_none() && !self.unresolved.contains(target) {
+            if name.is_none() && self.noted_unresolved.insert(target.clone()) {
                 self.unresolved.push(target.clone());
             }
             return name;

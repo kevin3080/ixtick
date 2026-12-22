@@ -10,6 +10,7 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     fmt::Write as _,
     fs,
     io::{Cursor, Write as _},
@@ -578,4 +579,40 @@ fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
         .collect();
     let loaded = load_packaged_schema(packaged_taxonomy(&catalog, &schema(&references, "")));
     assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
+}
+
+fn filing(documents: [(&str, String); 2]) -> HashMap<String, Vec<u8>> {
+    documents
+        .into_iter()
+        .map(|(name, content)| (format!("file:///filing/{name}"), content.into_bytes()))
+        .collect()
+}
+
+#[test]
+fn unresolved_locators_resolve_in_linear_time() {
+    const LOCATORS: usize = 40_000;
+    let mut links = String::from(LINKBASE);
+    links.push_str(
+        r#"<link:labelLink xlink:type="extended" xlink:role="http://www.xbrl.org/2003/role/link">"#,
+    );
+    for index in 0..LOCATORS {
+        write!(
+            links,
+            r#"<link:loc xlink:type="locator" xlink:href="ex.xsd#m{index}" xlink:label="l{index}"/>
+            <link:label xlink:type="resource" xlink:label="t{index}" xml:lang="en"
+                xlink:role="http://www.xbrl.org/2003/role/label">x</link:label>
+            <link:labelArc xlink:type="arc" xlink:from="l{index}" xlink:to="t{index}"
+                xlink:arcrole="http://www.xbrl.org/2003/arcrole/concept-label"/>"#
+        )
+        .unwrap();
+    }
+    links.push_str("</link:labelLink></link:linkbase>");
+    let source = filing([
+        ("ex.xsd", schema(&["lab.xml".to_owned()], "")),
+        ("lab.xml", links),
+    ]);
+    let taxonomy = within(LARGE, move || {
+        TaxonomyLoader::new(&source).load(&["ex.xsd".to_owned()], BASE)
+    });
+    assert_eq!(taxonomy.unwrap().findings.len(), LOCATORS);
 }
