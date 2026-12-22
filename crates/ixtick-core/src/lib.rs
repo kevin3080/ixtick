@@ -161,8 +161,8 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 ///
 /// # Errors
 ///
-/// Returns [`Error::LimitExceeded`] when the checks of the dimensional relationship
-/// sets need more steps than the default [`Limits`] allow.
+/// Returns [`Error::LimitExceeded`] when the dimensional relationship sets or the
+/// calculations need more steps than the default [`Limits`] allow.
 pub fn validate(report: &Report, taxonomy: &Taxonomy) -> Result<Vec<Finding>> {
     Validator::new().validate(report, taxonomy)
 }

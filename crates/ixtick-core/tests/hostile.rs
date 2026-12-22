@@ -21,8 +21,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Taxonomy, TaxonomyLoader,
-    TaxonomyPackage, Validator,
+    CalculationMode, Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Taxonomy,
+    TaxonomyLoader, TaxonomyPackage, Validator,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -765,4 +765,141 @@ fn dimensions_sharing_a_domain_stop_at_the_step_limit() {
             ..
         })
     ));
+}
+
+fn monetary(name: &str) -> String {
+    format!(
+        r#"<xs:element name="{name}" id="ex_{name}" substitutionGroup="xbrli:item"
+            abstract="false" nillable="true" xbrli:periodType="instant" xbrli:balance="debit"
+            type="xbrli:monetaryItemType"/>"#
+    )
+}
+
+fn locator(name: &str) -> String {
+    format!(
+        r#"<link:loc xlink:type="locator" xlink:href="ex.xsd#ex_{name}" xlink:label="{name}"/>"#
+    )
+}
+
+/// An Inline XBRL document referring to `ex.xsd`, with one context per entity
+/// identifier up to `contexts`, a unit `u`, and `resources` and `body` added as they
+/// are.
+fn inline(contexts: usize, resources: &str, body: &str) -> String {
+    let mut document = String::from(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+            xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase"
+            xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+            xmlns:ex="urn:ex" xml:lang="en"><body><ix:header><ix:references>
+            <link:schemaRef xlink:type="simple" xlink:href="ex.xsd"/></ix:references><ix:resources>"#,
+    );
+    for index in 0..contexts {
+        write!(
+            document,
+            r#"<xbrli:context id="c{index}"><xbrli:entity><xbrli:identifier scheme="urn:s">{index}</xbrli:identifier>
+            </xbrli:entity><xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period>
+            </xbrli:context>"#
+        )
+        .unwrap();
+    }
+    write!(
+        document,
+        r#"<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>{resources}
+        </ix:resources></ix:header>{body}</body></html>"#
+    )
+    .unwrap();
+    document
+}
+
+fn fact(name: &str, context: usize, attributes: &str) -> String {
+    format!(
+        r#"<ix:nonFraction name="ex:{name}" contextRef="c{context}" unitRef="u" decimals="0"
+            {attributes}>1</ix:nonFraction>"#
+    )
+}
+
+/// Reads `document`, loads `ex.xsd` with `elements` and the extended link `link`
+/// (its element name and content), and validates the report, all within [`LARGE`].
+fn validate_filing(
+    elements: &str,
+    link: (&str, &str),
+    document: &str,
+    validator: Validator,
+) -> Result<Vec<ixtick_core::Finding>> {
+    let (element, content) = link;
+    let links = format!(
+        r#"{LINKBASE}<link:{element} xlink:type="extended"
+            xlink:role="http://www.xbrl.org/2003/role/link">{content}</link:{element}></link:linkbase>"#
+    );
+    let source = filing([
+        ("ex.xsd", schema(&["links.xml".to_owned()], elements)),
+        ("links.xml", links),
+    ]);
+    let document = document.to_owned();
+    within(LARGE, move || {
+        let report = ixtick_core::read_inline(document.as_bytes())?;
+        let taxonomy = ixtick_core::load_taxonomy(&report, BASE, &source)?;
+        validator.validate(&report, &taxonomy)
+    })
+}
+
+fn summation(total: &str, item: &str) -> String {
+    format!(
+        r#"<link:calculationArc xlink:type="arc" xlink:from="{total}" xlink:to="{item}" weight="1"
+            xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item"/>"#
+    )
+}
+
+/// A total with `items` contributing concepts, reported in `contexts` contexts where
+/// none of its items is.
+fn total_without_items(
+    items: usize,
+    contexts: usize,
+    validator: Validator,
+) -> Result<Vec<ixtick_core::Finding>> {
+    let mut elements = monetary("T");
+    let mut links = locator("T");
+    for index in 0..items {
+        let name = format!("I{index}");
+        elements.push_str(&monetary(&name));
+        links.push_str(&locator(&name));
+        links.push_str(&summation("T", &name));
+    }
+    let body: String = (0..contexts)
+        .map(|context| fact("T", context, ""))
+        .collect();
+    validate_filing(
+        &elements,
+        ("calculationLink", &links),
+        &inline(contexts, "", &body),
+        validator,
+    )
+}
+
+/// Set when this test binary runs again as a child under an address space limit, so
+/// that running out of memory aborts the child and not the whole run.
+const TOTALS_CHILD: &str = "IXTICK_HOSTILE_TOTALS_CHILD";
+
+#[cfg(unix)]
+#[test]
+fn totals_reported_in_many_contexts_need_memory_linear_in_the_filing() {
+    const TEST: &str = "totals_reported_in_many_contexts_need_memory_linear_in_the_filing";
+    if std::env::var_os(TOTALS_CHILD).is_some() {
+        for mode in [CalculationMode::Calc11, CalculationMode::Xbrl21] {
+            let validator = Validator::new().with_calculations(mode);
+            assert_eq!(total_without_items(2_000, 4_000, validator).unwrap(), []);
+        }
+        return;
+    }
+    let child = std::process::Command::new("sh")
+        .args(["-c", r#"ulimit -v 1500000; exec "$0" "$@""#])
+        .arg(std::env::current_exe().unwrap())
+        .args([TEST, "--exact", "--include-ignored", "--test-threads=1"])
+        .env(TOTALS_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
 }
