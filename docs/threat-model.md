@@ -86,7 +86,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Long and deep entry names | Names are checked once sorted, without copying their folders: memory stays linear in the names. |
 | Encrypted entries | Rejected. |
 | References from the report out of the package | Resolved against the package URL; the CLI asks only the package, never the folder holding it. |
-| Strict JSON: duplicate keys, trailing commas | A strict RFC 8259 reader; duplicate keys are found with a set, in linear time. |
+| Strict JSON: duplicate keys, trailing commas, malformed escapes | A strict RFC 8259 reader: `\u` escapes take exactly four hexadecimal digits; duplicate keys are found with a set, in linear time. |
 
 ### URLs and paths (CLI `Folder` source)
 

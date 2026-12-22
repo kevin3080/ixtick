@@ -390,3 +390,22 @@ fn overlapping_entries_are_not_decompressed_again() {
         big.len()
     );
 }
+
+fn package_code(result: &Result<ReportPackage>) -> Option<&'static str> {
+    match result {
+        Err(Error::InvalidPackage { code, .. }) => Some(code),
+        _ => None,
+    }
+}
+
+#[test]
+fn report_package_json_rejects_signs_in_unicode_escapes() {
+    let json =
+        r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbr\u+069"}}"#;
+    let bytes = archive(&[
+        ("acme/META-INF/reportPackage.json", json.as_bytes()),
+        ("acme/reports/acme.xhtml", b"<html/>"),
+    ]);
+    let result = ReportPackage::read("file:///filings/acme.xbri", bytes);
+    assert_eq!(package_code(&result), Some("rpe:invalidJSON"));
+}

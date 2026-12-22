@@ -253,6 +253,10 @@ fn hex(characters: &mut std::str::Chars<'_>) -> Result<u32, JsonError> {
     if digits.len() != 4 {
         return Err(JsonError("a string has an incomplete escape"));
     }
+    // from_str_radix would also take a leading sign.
+    if !digits.chars().all(|digit| digit.is_ascii_hexdigit()) {
+        return Err(JsonError("a string has an invalid escape"));
+    }
     u32::from_str_radix(&digits, 16).map_err(|_invalid| JsonError("a string has an invalid escape"))
 }
 
@@ -307,6 +311,8 @@ mod tests {
             "\"\\ud800\"",
             "\"\\ud800\\u0041\"",
             "\"\\u12\"",
+            "\"\\u+069\"",
+            "\"\\u-069\"",
             "\"open",
             "{\"a\" 1}",
             "nul",
