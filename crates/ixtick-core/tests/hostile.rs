@@ -1052,3 +1052,16 @@ fn relationships_with_many_references_are_checked_in_linear_time() {
     );
     assert!(findings.is_ok());
 }
+
+#[test]
+fn facts_of_many_other_targets_are_counted_in_linear_time() {
+    const FACTS: usize = 50_000;
+    let body: String = (0..FACTS)
+        .map(|index| fact("T", 0, &format!(r#"target="t{index}""#)))
+        .collect();
+    let document = inline(1, "", &body);
+    let report = within(LARGE, move || ixtick_core::read_inline(document.as_bytes()));
+    let report = report.unwrap();
+    assert_eq!(report.facts.len(), 0);
+    assert_eq!(report.warnings.len(), FACTS);
+}
