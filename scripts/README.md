@@ -48,6 +48,7 @@ Run from the repository root:
 
 ```bash
 uv run --project scripts scripts/fetch_edgar.py          # 10-K filings into fixtures/edgar/
+uv run --project scripts scripts/fetch_packages.py       # taxonomy packages into fixtures/packages/
 uv run --project scripts scripts/extract_reference.py    # reference facts into fixtures/expected/
 uv run --project scripts scripts/compare_references.py   # Arelle vs SEC agreement report
 uv run --project scripts scripts/fetch_conformance.py    # conformance suite into fixtures/conformance/
@@ -64,6 +65,11 @@ own read time.
 10-K of each one, with its extension schema, linkbases and the XML instance the SEC
 extracts from it, and records the source URLs and sha256 checksums in
 `fixtures/edgar/manifest.json`.
+
+`fetch_packages.py` downloads the standard taxonomies those filings import: the US
+GAAP and SRT taxonomy packages FASB publishes for each year, and the yearly archive
+of the SEC taxonomies, whose folders mirror their URLs. It records them in
+`fixtures/packages/manifest.json` with the filings that import each one.
 
 ## Reference format
 
