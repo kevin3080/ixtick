@@ -4,20 +4,49 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kevin3080/ixtick/badge)](https://scorecard.dev/viewer/?uri=github.com/kevin3080/ixtick)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Exact, validated Inline XBRL extraction for SEC filings, written in Rust.
+Exact, validated Inline XBRL processing, written in Rust.
+
+Extracts every fact of a 10-K 30 to 66 times faster than Arelle, with the same facts
+(measured on 2026-12-20; see [Performance](#performance)).
 
 **ixtick** is pronounced *"icks-tick"*. The name joins *iX*, the Inline XBRL prefix, with
 the auditor's *tick mark*: the check placed next to every figure verified against its
 source.
 
-ixtick reads the Inline XBRL facts tagged in 10-K and other EDGAR filings and returns
-them as a typed model. Numeric values are exact decimals, never floating point, and
-every release is checked against Arelle and the SEC's own XBRL extraction.
+ixtick reads the facts of Inline XBRL reports, returns them as a typed model and
+validates them against the XBRL specifications and the report's taxonomy. It is
+regulator-agnostic by design: the model, the readers and the validation know no
+regulator, and each regulator's rules live in a module of their own. Today the
+supported and tested profile is the SEC's (EDGAR), so the examples below use 10-K
+filings. Numeric values are exact decimals, never floating point, and every release
+is checked against Arelle, the SEC's own XBRL extraction and the official Inline XBRL
+conformance suite.
+
+## Performance
+
+These numbers measure fact extraction only: ixtick extracts every fact of a 10-K in
+milliseconds, well over an order of magnitude faster than [Arelle](https://arelle.org)
+while producing the same facts. They were measured on 2026-12-20 with ixtick 0.0.0 (not
+yet released) and Arelle 2.49.0. Validation is not compared yet: that waits for a
+benchmark where both check the same rules. Methodology, memory use and how to reproduce
+the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
+
+<!-- results:begin -->
+
+```mermaid
+xychart-beta
+    title "Seconds to extract every fact"
+    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
+    y-axis "seconds" 0 --> 10.15
+    bar [2.64, 0.04, 9.23, 0.29, 3.09, 0.07, 3.70, 0.06]
+```
+
+<!-- results:end -->
 
 ## Try it
 
-With a [Rust toolchain](https://rustup.rs) and any Inline XBRL document, such as the
-primary `.htm` of a 10-K downloaded from EDGAR:
+With a [Rust toolchain](https://rustup.rs) and any Inline XBRL document; the examples
+use the primary `.htm` of a 10-K downloaded from EDGAR:
 
 ```sh
 cargo install --git https://github.com/kevin3080/ixtick ixtick-cli
@@ -123,11 +152,11 @@ It checks the XBRL 2.1 rules a document can break on its own too, such as a peri
 that ends before it starts, and warns about duplicate facts whose values disagree.
 It also loads the filing's taxonomy from the files next to the document, its
 extension schema and linkbases, and reports the ones that are missing or broken.
-ixtick never downloads anything: the standard taxonomies a filing imports (US GAAP,
-DEI) are left out, and the concepts the filing's linkbases take from them are
+ixtick never downloads anything: the standard taxonomies a filing imports (for an SEC
+filing, US GAAP and DEI) are left out, and the concepts the filing's linkbases take from them are
 identified by their identifiers, with one warning for each. Supply them as taxonomy
-packages instead, with `--taxonomy-package` once for each archive, such as the US
-GAAP and SRT packages FASB publishes and the yearly archive of the SEC taxonomies
+packages instead, with `--taxonomy-package` once for each archive; for an SEC filing,
+the US GAAP and SRT packages FASB publishes and the yearly archive of the SEC taxonomies
 (`https://xbrl.sec.gov/2025.zip`); `extract --labels` takes them too:
 
 ```sh
@@ -157,23 +186,19 @@ their concepts, checks its calculations, and reads the labels of its concepts,
 from the filing and from the taxonomy packages it is given. The Rust API and the
 output format may still change.
 
-## Performance
+## Roadmap
 
-ixtick extracts every fact of a 10-K in milliseconds, well over an order of magnitude
-faster than [Arelle](https://arelle.org) while producing the same facts. Methodology,
-memory use and how to reproduce the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
+Planned, in this order; none of it is implemented yet:
 
-<!-- results:begin -->
-
-```mermaid
-xychart-beta
-    title "Seconds to extract every fact"
-    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
-    y-axis "seconds" 0 --> 10.15
-    bar [2.64, 0.04, 9.23, 0.29, 3.09, 0.07, 3.70, 0.06]
-```
-
-<!-- results:end -->
+- A registry of regulators, chosen at run time, so that a regulator is added as a new
+  module without changing the rest of ixtick.
+- ESEF, the European single electronic format, as the second regulator: report
+  packages, Inline XBRL document sets and the ESEF rules.
+- The complete XBRL 2.1 and Dimensions 1.0 (the Core module), aiming at the XBRL
+  International software certification.
+- Plain XML XBRL instances.
+- Supersociedades (Colombia) as a regulator.
+- HMRC and Companies House (United Kingdom) as regulators.
 
 ## Conformance
 
@@ -196,4 +221,5 @@ Significant design decisions are recorded in [`docs/adr`](docs/adr/README.md).
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
 
-ixtick is not affiliated with or endorsed by the U.S. Securities and Exchange Commission.
+ixtick is not affiliated with or endorsed by XBRL International, the SEC or any other
+regulator.
