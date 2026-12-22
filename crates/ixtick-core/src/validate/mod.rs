@@ -4,9 +4,11 @@
 mod arcs;
 mod calculations;
 mod concepts;
+mod dimension_taxonomy;
 mod dimensions;
 mod duplicates;
 mod equality;
+mod groups;
 mod interval;
 
 pub use calculations::CalculationMode;
@@ -19,8 +21,9 @@ pub(crate) fn report(report: &Report) -> Vec<Finding> {
 }
 
 /// Checks a report against its taxonomy: the periods and units of facts against the
-/// declarations of their concepts, the calculation arcs, and the calculations over
-/// the facts. The findings of
+/// declarations of their concepts, the dimensions of contexts and facts, the
+/// dimensional relationships and the calculation arcs of the taxonomy, and the
+/// calculations over the facts. The findings of
 /// reading the report and of loading the taxonomy stay in
 /// [`Report::findings`] and [`Taxonomy::findings`].
 ///
@@ -56,6 +59,7 @@ impl Validator {
         let derivations = taxonomy.derivations();
         let mut findings = concepts::check(report, taxonomy, &derivations);
         findings.extend(dimensions::check(report, taxonomy, &taxonomy.hypercubes()));
+        findings.extend(dimension_taxonomy::check(taxonomy));
         findings.extend(arcs::check(taxonomy, &derivations, self.calculations));
         findings.extend(calculations::check(report, taxonomy, self.calculations));
         findings

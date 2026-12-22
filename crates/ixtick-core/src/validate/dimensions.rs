@@ -5,11 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::groups::{Kind, Kinds};
 use crate::model::{
     Concept, Context, Dimension, Fact, Finding, Hypercubes, QName, Report, Rule, Taxonomy,
 };
-
-const XBRLDT: &str = "http://xbrl.org/2005/xbrldt";
 
 /// The findings of the contexts and facts of `report` against the dimensions of
 /// `taxonomy`.
@@ -85,12 +84,12 @@ fn repeated(context: &Context) -> Vec<Finding> {
     findings
 }
 
-/// The concepts a taxonomy declares, by name, the namespaces they are in, and the
-/// dimensions among them.
+/// The concepts a taxonomy declares, by name, the namespaces they are in, and what
+/// each is.
 struct Declarations<'t> {
     concepts: HashMap<&'t QName, &'t Concept>,
     namespaces: HashSet<&'t str>,
-    dimensions: HashSet<&'t QName>,
+    kinds: Kinds<'t>,
 }
 
 impl<'t> Declarations<'t> {
@@ -106,7 +105,7 @@ impl<'t> Declarations<'t> {
                 .iter()
                 .map(|concept| concept.name.namespace())
                 .collect(),
-            dimensions: dimensions(&concepts),
+            kinds: Kinds::of(&concepts),
             concepts,
         }
     }
@@ -134,7 +133,8 @@ impl<'t> Declarations<'t> {
         };
         let appropriate = match self.find(dimension) {
             Ok(concept) => {
-                self.dimensions.contains(dimension) && concept.typed_domain_ref.is_some() == typed
+                self.kinds.of_concept(dimension) == Some(Kind::Dimension)
+                    && concept.typed_domain_ref.is_some() == typed
             }
             Err(declarable) => !declarable,
         };
@@ -163,41 +163,4 @@ impl<'t> Declarations<'t> {
         }
         findings
     }
-}
-
-/// The concepts in the substitution group of `xbrldt:dimensionItem`, directly or
-/// through the groups of the concepts they substitute for.
-fn dimensions<'t>(concepts: &HashMap<&'t QName, &'t Concept>) -> HashSet<&'t QName> {
-    let mut known: HashMap<&QName, bool> = HashMap::new();
-    for name in concepts.keys() {
-        let mut chain = Vec::new();
-        let mut seen = HashSet::new();
-        let mut current = *name;
-        let found = loop {
-            if let Some(found) = known.get(current) {
-                break *found;
-            }
-            if current.namespace() == XBRLDT && current.local_name() == "dimensionItem" {
-                break true;
-            }
-            // A concept met twice on the way is a loop, which leads to no group.
-            if !seen.insert(current) {
-                break false;
-            }
-            chain.push(current);
-            match concepts
-                .get(current)
-                .and_then(|concept| concept.substitution_group.as_ref())
-            {
-                Some(group) => current = group,
-                None => break false,
-            }
-        };
-        known.extend(chain.into_iter().map(|name| (name, found)));
-    }
-    known
-        .into_iter()
-        .filter(|(name, found)| *found && concepts.contains_key(name))
-        .map(|(name, _)| name)
-        .collect()
 }
