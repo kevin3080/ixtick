@@ -249,9 +249,11 @@ struct Checker<'a, S: Semantics> {
 impl<'a, S: Semantics> Checker<'a, S> {
     /// One finding for each contributing concept `total` has more than one arc to.
     fn duplicate_relationships(&mut self, total: &Total<'a>) {
-        for (index, (item, _)) in total.items.iter().enumerate() {
-            let earlier = total.items.iter().take(index);
-            if earlier.filter(|(other, _)| other == item).count() == 1 {
+        let mut arcs: HashMap<&QName, usize> = HashMap::new();
+        for (item, _) in &total.items {
+            let count = arcs.entry(item).or_default();
+            *count = count.saturating_add(1);
+            if *count == 2 {
                 let message = format!(
                     "{} has more than one calculation arc to {} in link role {}",
                     self.facts.name(total.concept),

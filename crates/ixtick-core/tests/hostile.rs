@@ -1019,3 +1019,11 @@ fn facts_of_concepts_with_many_inherited_hypercubes_stop_at_the_step_limit() {
         })
     ));
 }
+
+#[test]
+fn a_total_with_many_items_is_checked_in_linear_time() {
+    assert_eq!(
+        total_without_items(40_000, 1, Validator::new()).unwrap(),
+        []
+    );
+}
