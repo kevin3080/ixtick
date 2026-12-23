@@ -25,7 +25,7 @@ use crate::{
     limits::{Limit, Limits},
     model::{ConceptArc, Finding, Label, QName, Rule, Taxonomy},
     xml::{
-        XmlReader,
+        Document as XmlDocument, XmlReader,
         names::{link, xs},
     },
 };
@@ -275,7 +275,20 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
                 return Ok(());
             }
         };
-        match self.parse(url, &bytes) {
+        let document = match XmlDocument::decode(&bytes, &self.limits) {
+            Ok(document) => document,
+            Err(error @ Error::LimitExceeded { .. }) => return Err(error),
+            Err(error) => {
+                discovery.find(Rule::TaxonomyDocumentUnreadable, format!("{url}: {error}"));
+                return Ok(());
+            }
+        };
+        // A decoded document can be half as large again as its bytes, so the budget is
+        // spent on whichever is larger.
+        let growth = document.text().len().saturating_sub(bytes.len());
+        discovery.bytes = discovery.bytes.saturating_add(growth);
+        self.limits.check(Limit::TaxonomyBytes, discovery.bytes)?;
+        match self.parse(url, &document) {
             Ok(document) => {
                 discovery.taxonomy.documents.push(url.as_str().to_owned());
                 discovery.add(url, document, &self.limits)
@@ -288,8 +301,8 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
         }
     }
 
-    fn parse(&self, base: &Url, bytes: &[u8]) -> Result<Document> {
-        let mut reader = XmlReader::new(bytes, self.limits)?;
+    fn parse(&self, base: &Url, document: &XmlDocument<'_>) -> Result<Document> {
+        let mut reader = XmlReader::new(document, self.limits)?;
         loop {
             match reader.next()? {
                 Event::Start(start) => return read_root(&mut reader, &start, base),

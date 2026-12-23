@@ -16,7 +16,7 @@ use crate::{
     error::{Error, Result},
     limits::{Limit, Limits},
     xml::{
-        XmlReader,
+        Document, XmlReader,
         names::{self, catalog, tp},
     },
 };
@@ -377,8 +377,12 @@ fn metadata_error(message: impl Into<String>) -> Error {
 }
 
 fn read_metadata(bytes: &[u8], limits: Limits) -> Result<Metadata> {
+    let document = Document::decode(bytes, &limits).map_err(|error| match error {
+        Error::LimitExceeded { .. } => error,
+        error => metadata_error(error.to_string()),
+    })?;
     let mut reader =
-        XmlReader::new(bytes, limits).map_err(|error| metadata_error(error.to_string()))?;
+        XmlReader::new(&document, limits).map_err(|error| metadata_error(error.to_string()))?;
     let parsed = read_package(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
         error => metadata_error(error.to_string()),
@@ -481,8 +485,12 @@ fn catalog_error(message: impl Into<String>) -> Error {
 /// The rewrites of `META-INF/catalog.xml`, with each prefix resolved against the
 /// folder of the catalog inside `top`.
 fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<HashMap<String, String>> {
+    let document = Document::decode(bytes, &limits).map_err(|error| match error {
+        Error::LimitExceeded { .. } => error,
+        error => catalog_error(error.to_string()),
+    })?;
     let mut reader =
-        XmlReader::new(bytes, limits).map_err(|error| catalog_error(error.to_string()))?;
+        XmlReader::new(&document, limits).map_err(|error| catalog_error(error.to_string()))?;
     let rewrites = read_rewrites(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
         error => catalog_error(error.to_string()),

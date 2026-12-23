@@ -81,6 +81,28 @@ pub fn read_inline(input: &[u8]) -> Result<Report> {
     Profile::generic().reader().read(input)
 }
 
+/// The text of an XML document in UTF-8, decoded as the readers decode it: a UTF-8
+/// document as it is, and a UTF-16 one, of either byte order and with or without a
+/// byte order mark, without that mark. The byte positions in the errors and findings
+/// of a document refer to this text, so turn them into lines and columns over it.
+///
+/// ```
+/// let mut utf16 = vec![0xFF, 0xFE];
+/// utf16.extend("<a>café</a>".encode_utf16().flat_map(u16::to_le_bytes));
+/// let text = ixtick_core::decode_document(&utf16)?;
+/// assert_eq!(&*text, "<a>café</a>".as_bytes());
+/// # Ok::<(), ixtick_core::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::Xml`] when the input is malformed UTF-16 or in an encoding ixtick
+/// does not read, such as UTF-32, and [`Error::LimitExceeded`] when the input or the
+/// decoded text is larger than the default [`Limits::max_document_bytes`].
+pub fn decode_document(input: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    xml::Document::decode(input, &Limits::default()).map(xml::Document::into_text)
+}
+
 /// Loads the taxonomy of `report` from `source` with the default [`Limits`]: the
 /// schemas and linkbases its schema references lead to, resolved against
 /// `base_url`, the URL the report was read from. Use [`TaxonomyLoader`] to change

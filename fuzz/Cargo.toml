@@ -61,3 +61,11 @@ name = "report_package"
 path = "fuzz_targets/report_package.rs"
 test = false
 doc = false
+bench = false
+
+[[bin]]
+name = "decode_document"
+path = "fuzz_targets/decode_document.rs"
+test = false
+doc = false
+bench = false

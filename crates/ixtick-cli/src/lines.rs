@@ -1,19 +1,25 @@
 //! Line and column numbers for byte offsets in a document.
 
+use std::borrow::Cow;
+
 /// Turns byte offsets into one-based lines and columns, counting columns in characters.
 ///
 /// Filings often put megabytes on a single line, so counting from the start of the
 /// line for every offset would be quadratic. Offsets usually come in document order,
 /// so counting resumes from the previous one when it is on the same line.
+///
+/// Offsets refer to the document decoded as the core decodes it, so a UTF-16 document
+/// is counted in its UTF-8 text.
 pub(crate) struct LineIndex<'a> {
-    input: &'a [u8],
+    input: Cow<'a, [u8]>,
     line_starts: Vec<usize>,
     last: Option<(usize, usize, usize)>,
 }
 
 impl<'a> LineIndex<'a> {
     pub(crate) fn new(input: &'a [u8]) -> Self {
-        let line_starts = std::iter::once(0).chain(newline_ends(input)).collect();
+        let input = ixtick_core::decode_document(input).unwrap_or(Cow::Borrowed(input));
+        let line_starts = std::iter::once(0).chain(newline_ends(&input)).collect();
         Self {
             input,
             line_starts,
@@ -72,6 +78,14 @@ mod tests {
         assert_eq!(index.position(5), (2, 2));
         assert_eq!(index.position(7), (3, 1));
         assert_eq!(index.position(u64::MAX), (3, 5));
+    }
+
+    #[test]
+    fn positions_of_utf_16_documents_count_their_decoded_text() {
+        let mut input = vec![0xFF, 0xFE];
+        input.extend("ab\n\u{e9}x".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut index = LineIndex::new(&input);
+        assert_eq!(index.position(5), (2, 2));
     }
 
     #[test]

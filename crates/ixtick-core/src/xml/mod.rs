@@ -6,6 +6,7 @@
 //! characters outside the `Char` production of XML 1.0, written as they are or as
 //! character references.
 
+pub(crate) mod encoding;
 pub(crate) mod names;
 
 use std::borrow::Cow;
@@ -22,10 +23,12 @@ use crate::{
     limits::{Limit, Limits},
     model::QName,
 };
+pub(crate) use encoding::Document;
 use names::{Elements, Name};
 
 pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
+    document: &'i Document<'i>,
     limits: Limits,
     depth: usize,
     /// Whether the root element has started, since a document has exactly one.
@@ -36,7 +39,9 @@ pub(crate) struct XmlReader<'i> {
 }
 
 impl<'i> XmlReader<'i> {
-    pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
+    /// A reader of `document`, which [`Document::decode`] has turned into UTF-8.
+    pub(crate) fn new(document: &'i Document<'i>, limits: Limits) -> Result<Self> {
+        let input = document.text();
         limits.check(Limit::DocumentBytes, input.len())?;
         if let Some((position, character)) = forbidden_character(input) {
             return Err(not_allowed("character", character, position));
@@ -50,6 +55,7 @@ impl<'i> XmlReader<'i> {
         config.check_end_names = true;
         Ok(Self {
             inner,
+            document,
             limits,
             depth: 0,
             rooted: false,
@@ -119,6 +125,12 @@ impl<'i> XmlReader<'i> {
             }
             Event::GeneralRef(reference) => {
                 self.resolve_reference(reference)?;
+            }
+            Event::Decl(declaration) => {
+                if let Some(declared) = declaration.encoding() {
+                    let declared = declared.map_err(|error| self.xml_error(&error.into()))?;
+                    self.document.check_declared(&declared, self.event_start)?;
+                }
             }
             _ => {}
         }
@@ -530,8 +542,14 @@ mod tests {
 
     use names::{XBRLI, ix, xbrli};
 
+    /// A reader of `xml`, whose decoded document lives until the test ends.
+    fn read_with(xml: &[u8], limits: Limits) -> Result<XmlReader<'_>> {
+        let document = Box::leak(Box::new(Document::decode(xml, &limits)?));
+        XmlReader::new(document, limits)
+    }
+
     fn reader(xml: &str) -> XmlReader<'_> {
-        XmlReader::new(xml.as_bytes(), Limits::default()).unwrap()
+        read_with(xml.as_bytes(), Limits::default()).unwrap()
     }
 
     fn first_start<'i>(reader: &mut XmlReader<'i>) -> BytesStart<'i> {
@@ -578,7 +596,7 @@ mod tests {
     }
 
     fn first_error(xml: &[u8], limits: Limits) -> Option<Error> {
-        let mut reader = match XmlReader::new(xml, limits) {
+        let mut reader = match read_with(xml, limits) {
             Ok(reader) => reader,
             Err(error) => return Some(error),
         };
@@ -735,7 +753,7 @@ mod tests {
             ..Limits::default()
         };
         assert!(matches!(
-            XmlReader::new(b"<a></a>", limits),
+            read_with(b"<a></a>", limits),
             Err(Error::LimitExceeded {
                 limit: Limit::DocumentBytes,
                 ..
@@ -752,7 +770,7 @@ mod tests {
     }
 
     fn read_all(xml: &str, limits: Limits) -> Result<()> {
-        let mut reader = XmlReader::new(xml.as_bytes(), limits)?;
+        let mut reader = read_with(xml.as_bytes(), limits)?;
         while !matches!(reader.next()?, Event::Eof) {}
         Ok(())
     }
@@ -786,7 +804,7 @@ mod tests {
             max_depth: 2,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(b"<a><b><c/></b></a>", limits).unwrap();
+        let mut reader = read_with(b"<a><b><c/></b></a>", limits).unwrap();
         let error = loop {
             if let Err(error) = reader.next() {
                 break error;
@@ -828,7 +846,7 @@ mod tests {
             max_text_bytes: 3,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(b"<a>abcd</a>", limits).unwrap();
+        let mut reader = read_with(b"<a>abcd</a>", limits).unwrap();
         first_start(&mut reader);
         assert!(matches!(
             reader.read_text(),
@@ -917,7 +935,7 @@ mod tests {
             max_attribute_bytes: 2,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(br#"<a id="abc"/>"#, limits).unwrap();
+        let mut reader = read_with(br#"<a id="abc"/>"#, limits).unwrap();
         let start = first_start(&mut reader);
         assert!(matches!(
             reader.attribute(&start, names::ID),

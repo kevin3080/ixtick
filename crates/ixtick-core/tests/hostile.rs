@@ -134,7 +134,8 @@ const PATHS: [&str; 5] = [
 
 /// Corpus inputs checked by their own tests below, or by the CLI hostile tests (the
 /// `output` folder).
-const CHECKED_ELSEWHERE: [&str; 6] = [
+const CHECKED_ELSEWHERE: [&str; 7] = [
+    "encoding/utf-16.htm",
     "numbers/trailing-zeros-beyond-precision.htm",
     "semantic/duplicate-context.htm",
     "semantic/undeclared-concepts/r.htm",
@@ -223,6 +224,284 @@ fn characters_xml_forbids_are_rejected() {
         let result = read(name);
         assert!(is_xml_error(&result), "{name}: {result:?}");
     }
+}
+
+#[test]
+fn utf_16_documents_are_read() {
+    let report = read("encoding/utf-16.htm").unwrap();
+    assert_eq!(text_values(&report), ["caf\u{e9}"]);
+}
+
+/// The text of the UTF-16 document of the corpus, without its byte order mark.
+fn utf_16_text() -> String {
+    let bytes = input("encoding/utf-16.htm");
+    let units: Vec<u16> = bytes[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16(&units).unwrap()
+}
+
+/// `text` in UTF-16 of the byte order `big_endian`, after a byte order mark if `bom`.
+fn utf_16(text: &str, big_endian: bool, bom: bool) -> Vec<u8> {
+    let units = bom.then_some(0xFEFF).into_iter().chain(text.encode_utf16());
+    units
+        .flat_map(|unit| {
+            if big_endian {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            }
+        })
+        .collect()
+}
+
+fn read_bytes(bytes: Vec<u8>) -> Result<Report> {
+    within(SMALL, move || ixtick_core::read_inline(&bytes))
+}
+
+fn xml_message(result: &Result<Report>) -> String {
+    match result {
+        Err(Error::Xml { message, .. }) => message.clone(),
+        other => format!("not an XML error: {other:?}"),
+    }
+}
+
+#[test]
+fn utf_16_of_either_byte_order_is_read_with_or_without_a_byte_order_mark() {
+    let text = utf_16_text();
+    let declared = format!("<?xml version=\"1.0\" encoding=\"UTF-16\"?>{text}");
+    for (bytes, case) in [
+        (
+            utf_16(&text, true, true),
+            "big endian with a byte order mark",
+        ),
+        (
+            utf_16(&declared, false, true),
+            "little endian with a mark and a declaration",
+        ),
+        (
+            utf_16(&declared, true, true),
+            "big endian with a mark and a declaration",
+        ),
+        (
+            utf_16(&declared, false, false),
+            "little endian with a declaration only",
+        ),
+        (
+            utf_16(&declared, true, false),
+            "big endian with a declaration only",
+        ),
+    ] {
+        let report = read_bytes(bytes).unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(text_values(&report), ["caf\u{e9}"], "{case}");
+    }
+}
+
+#[test]
+fn a_declared_encoding_must_be_the_one_the_document_is_in() {
+    let text = utf_16_text();
+    let declaring =
+        |encoding: &str| format!("<?xml version=\"1.0\" encoding=\"{encoding}\"?>{text}");
+    for (bytes, expected) in [
+        (
+            declaring("UTF-16").into_bytes(),
+            "declares the encoding UTF-16 but is in UTF-8",
+        ),
+        (
+            utf_16(&declaring("UTF-8"), false, true),
+            "declares the encoding UTF-8 but is in UTF-16LE",
+        ),
+        (
+            utf_16(&declaring("UTF-16BE"), false, true),
+            "declares the encoding UTF-16BE but is in UTF-16LE",
+        ),
+    ] {
+        let message = xml_message(&read_bytes(bytes));
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[test]
+fn single_byte_encodings_are_read_only_for_ascii_documents() {
+    let text = utf_16_text();
+    let ascii = text.replace("caf\u{e9}", "cafe");
+    let declaring = |encoding: &str, body: &str| {
+        format!("<?xml version=\"1.0\" encoding=\"{encoding}\"?>{body}").into_bytes()
+    };
+    for encoding in ["US-ASCII", "ascii", "ISO-8859-1", "windows-1252"] {
+        let report = read_bytes(declaring(encoding, &ascii)).unwrap();
+        assert_eq!(text_values(&report), ["cafe"], "{encoding}");
+    }
+    let mut latin = declaring("ISO-8859-1", &ascii);
+    let at = latin
+        .windows(4)
+        .position(|window| window == b"cafe")
+        .unwrap();
+    latin[at + 3] = 0xE9;
+    for (bytes, expected) in [
+        (latin, "encoding ISO-8859-1 and holds bytes outside ASCII"),
+        (
+            declaring("windows-1252", &text),
+            "encoding windows-1252 and holds bytes outside ASCII",
+        ),
+        (
+            declaring("Shift_JIS", &ascii),
+            "encoding Shift_JIS are not supported",
+        ),
+        (
+            vec![0xFF, 0xFE, 0, 0, b'<', 0, 0, 0],
+            "UTF-32 are not supported",
+        ),
+        (
+            utf_16(&text, false, false),
+            "UTF-16 without a byte order mark or an XML declaration",
+        ),
+    ] {
+        let message = xml_message(&read_bytes(bytes));
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[test]
+fn malformed_utf_16_is_rejected_in_order() {
+    let text = utf_16_text();
+    let mut odd = utf_16(&text, false, true);
+    odd.push(b'<');
+    let mut lone = utf_16(&text, false, true);
+    let at = lone.len() - 2;
+    lone.splice(at..at, 0xDC00_u16.to_le_bytes());
+    let mut utf_8_after_mark = vec![0xFF, 0xFE];
+    utf_8_after_mark.extend(text.as_bytes());
+    let cases = [
+        (odd, "odd number of bytes"),
+        (lone, "unpaired surrogate"),
+        (
+            utf_16(&text.replace("caf\u{e9}", "caf\u{FFFE}"), false, true),
+            "character U+FFFE is not allowed",
+        ),
+        (
+            utf_16(&text.replace("caf\u{e9}", "caf\u{1}"), true, true),
+            "character U+0001 is not allowed",
+        ),
+    ];
+    for (bytes, expected) in cases {
+        let message = xml_message(&read_bytes(bytes));
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+    assert!(is_xml_error(&read_bytes(utf_8_after_mark)));
+}
+
+#[test]
+fn decoded_text_larger_than_the_document_limit_is_rejected() {
+    let text = utf_16_text().replace("caf\u{e9}", &"\u{8868}".repeat(4000));
+    let bytes = utf_16(&text, false, true);
+    let limits = Limits {
+        max_document_bytes: bytes.len(),
+        ..Limits::default()
+    };
+    let result = within(SMALL, move || {
+        ixtick_core::Reader::new(ixtick_core::transform::TransformRegistry::xbrl_international())
+            .with_limits(limits)
+            .read(&bytes)
+    });
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded {
+                limit: Limit::DocumentBytes,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn decoded_documents_count_against_the_taxonomy_size_limit() {
+    let wide = format!("<!--{}-->", "\u{8868}".repeat(10_000));
+    let linkbase = format!("{LINKBASE}{wide}</link:linkbase>");
+    let entry = schema(&["lab.xml".to_owned()], &wide);
+    let source: HashMap<String, Vec<u8>> = [
+        ("file:///filing/ex.xsd", utf_16(&entry, false, true)),
+        ("file:///filing/lab.xml", utf_16(&linkbase, true, true)),
+    ]
+    .into_iter()
+    .map(|(url, bytes)| (url.to_owned(), bytes))
+    .collect();
+    let read: usize = source.values().map(Vec::len).sum();
+    let decoded = entry.len() + linkbase.len();
+    assert!(read < decoded);
+    let limits = Limits {
+        max_taxonomy_bytes: read,
+        ..Limits::default()
+    };
+    let result = within(SMALL, move || {
+        TaxonomyLoader::new(&source)
+            .with_limits(limits)
+            .load(&["ex.xsd".to_owned()], BASE)
+            .map(|taxonomy| taxonomy.documents)
+    });
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded {
+                limit: Limit::TaxonomyBytes,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_utf_16_catalog_of_a_taxonomy_package_is_read() {
+    let catalog = r#"<?xml version="1.0" encoding="UTF-16"?>
+      <catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+        <rewriteURI uriStartString="http://example.com/" rewritePrefix="../e/"/>
+      </catalog>"#;
+    let package = TaxonomyPackage::read(archive(&[
+        ("t/META-INF/taxonomyPackage.xml", METADATA),
+        ("t/META-INF/catalog.xml", &utf_16(catalog, true, true)),
+        ("t/e/ex.xsd", schema(&[], "").as_bytes()),
+    ]))
+    .unwrap();
+    let document = package.document("http://example.com/ex.xsd").unwrap();
+    assert!(document.is_some());
+}
+
+#[test]
+fn decoding_a_document_never_fails_without_an_error() {
+    let text = utf_16_text();
+    let mut lone = utf_16(&text, true, true);
+    lone.extend(0xD800_u16.to_be_bytes());
+    for bytes in [
+        lone,
+        vec![0xFE, 0xFF, 0x00],
+        vec![0x00, 0x00, 0xFE, 0xFF],
+        vec![0x00, b'<'],
+        vec![0xFF, 0xFE],
+        Vec::new(),
+    ] {
+        let decoded = within(SMALL, move || {
+            ixtick_core::decode_document(&bytes).map(|text| text.len())
+        });
+        assert!(
+            decoded.is_ok() || matches!(decoded, Err(Error::Xml { .. })),
+            "{decoded:?}"
+        );
+    }
+    let utf_8 = text.into_bytes();
+    let decoded = ixtick_core::decode_document(&utf_8).unwrap();
+    assert!(std::ptr::eq(decoded.as_ref(), utf_8.as_slice()));
+    assert_eq!(
+        ixtick_core::decode_document(&utf_16(&utf_16_text(), false, true))
+            .unwrap()
+            .as_ref(),
+        utf_8.as_slice()
+    );
 }
 
 #[test]

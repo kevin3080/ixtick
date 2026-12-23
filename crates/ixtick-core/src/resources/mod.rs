@@ -91,7 +91,9 @@ mod tests {
 
     fn with_reader<T>(xml: &str, read: impl FnOnce(&mut XmlReader<'_>, &BytesStart<'_>) -> T) -> T {
         let document = format!("<root {NAMESPACES}>{xml}</root>");
-        let mut reader = XmlReader::new(document.as_bytes(), Limits::default()).unwrap();
+        let decoded =
+            crate::xml::Document::decode(document.as_bytes(), &Limits::default()).unwrap();
+        let mut reader = XmlReader::new(&decoded, Limits::default()).unwrap();
         let mut seen = 0;
         loop {
             let Event::Start(start) = reader.next().unwrap() else {
