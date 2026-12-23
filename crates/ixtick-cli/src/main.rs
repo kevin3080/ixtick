@@ -22,11 +22,8 @@ use clap::{Parser, Subcommand, ValueEnum, builder::PossibleValuesParser};
 use filter::FilterArgs;
 use input::Input;
 use ixtick_core::{
-    CalculationMode, Error, Limits, Profile, Report, Taxonomy, Validator,
-    dts::{DocumentSource, TaxonomyLoader, TaxonomyPackage},
-    inline::Reader,
-    query::QueryError,
-    transform::TransformError,
+    CalculationMode, DocumentSource, Error, Limits, Profile, QueryError, Reader, Report, Taxonomy,
+    TaxonomyLoader, TaxonomyPackage, TransformError, Validator,
 };
 use labels::LabelArgs;
 use output::{Extraction, OutputError};

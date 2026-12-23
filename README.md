@@ -119,7 +119,7 @@ ixtick extract aapl-20260926.htm --regulator sec --format table --period 2026-09
 A fact appears as many times as the document reports it; the balance sheet and the
 statement of equity above both report the same equity total.
 
-The same filters are available in the library as `ixtick_core::query::FactFilter`.
+The same filters are available in the library as `ixtick_core::FactFilter`.
 
 `--labels` adds the label of each concept, dimension and member, read from the
 taxonomy files next to the document (see `ixtick validate` below); the table gets a

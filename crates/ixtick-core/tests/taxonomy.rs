@@ -16,9 +16,9 @@ use std::{
 };
 
 use ixtick_core::{
-    Balance, CalculationMode, Concept, ConceptArc, Finding, Label, Limits, PeriodType, QName,
-    Report, Rule, Taxonomy, Validator,
-    dts::{DocumentSource, SourceError, TaxonomyLoader, TaxonomyPackage},
+    Balance, CalculationMode, Concept, ConceptArc, DocumentSource, Finding, Label, Limits,
+    PeriodType, QName, Report, Rule, SourceError, Taxonomy, TaxonomyLoader, TaxonomyPackage,
+    Validator,
 };
 use serde_json::{Value, json};
 use url::Url;

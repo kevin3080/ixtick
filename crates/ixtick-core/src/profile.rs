@@ -11,7 +11,7 @@ use crate::{
 /// A profile is chosen at run time from the regulators the Cargo features of the
 /// build include. The transformations of the regulators it leaves out are not
 /// applied: a document that uses one fails with
-/// [`TransformError::NotChosen`](crate::transform::TransformError::NotChosen), which
+/// [`TransformError::NotChosen`](crate::error::TransformError::NotChosen), which
 /// names the regulator to choose.
 ///
 /// ```
@@ -119,6 +119,7 @@ impl Profile {
 /// No regulator this build includes has the requested identifier.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no regulator `{id}` in this build; the profiles are: {}", Profile::ids().join(", "))]
+#[non_exhaustive]
 pub struct UnknownRegulator {
     /// The identifier requested.
     pub id: String,
@@ -127,7 +128,7 @@ pub struct UnknownRegulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{QName, transform::TransformError};
+    use crate::{QName, TransformError};
 
     #[test]
     fn unknown_regulators_list_the_profiles_available() {

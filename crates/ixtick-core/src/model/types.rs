@@ -8,6 +8,7 @@ const XS: &str = "http://www.w3.org/2001/XMLSchema";
 /// A named data type a schema defines (`xs:simpleType` or `xs:complexType`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct TypeDefinition {
     /// The type name, in the schema's target namespace.
     pub name: QName,
@@ -15,18 +16,32 @@ pub struct TypeDefinition {
     pub base: Option<QName>,
 }
 
+impl TypeDefinition {
+    /// The type `name`, restricting or extending `base` when it names one.
+    ///
+    /// ```
+    /// use ixtick_core::{QName, TypeDefinition};
+    ///
+    /// let base = QName::new("http://www.xbrl.org/2003/instance", "decimalItemType");
+    /// let per_share = TypeDefinition::new(QName::new("urn:t", "perShareItemType"), Some(base));
+    /// assert!(per_share.base.is_some());
+    /// ```
+    #[must_use]
+    pub fn new(name: QName, base: Option<QName>) -> Self {
+        Self { name, base }
+    }
+}
+
 /// Where a data type comes from: the XBRL item type and the XML Schema built-in
 /// type it derives from, which say what its facts are.
 ///
 /// ```
-/// use ixtick_core::model::{QName, Taxonomy, TypeDefinition};
+/// use ixtick_core::{QName, Taxonomy, TypeDefinition};
 ///
 /// let xbrli = |local: &str| QName::new("http://www.xbrl.org/2003/instance", local);
 /// let per_share = QName::new("urn:types", "perShareItemType");
-/// let taxonomy = Taxonomy {
-///     types: vec![TypeDefinition { name: per_share.clone(), base: Some(xbrli("decimalItemType")) }],
-///     ..Taxonomy::default()
-/// };
+/// let mut taxonomy = Taxonomy::default();
+/// taxonomy.types = vec![TypeDefinition::new(per_share.clone(), Some(xbrli("decimalItemType")))];
 /// let derivations = taxonomy.derivations();
 /// let derivation = derivations.of(&per_share).unwrap();
 /// assert!(derivation.is_decimal() && !derivation.is_monetary());
@@ -233,6 +248,14 @@ fn builtin(name: &QName) -> Option<Derivation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_type_definitions_keep_their_base() {
+        let name = QName::new("urn:t", "T");
+        let base = Some(QName::new(XBRLI, "decimalItemType"));
+        let definition = TypeDefinition::new(name.clone(), base.clone());
+        assert_eq!((definition.name, definition.base), (name, base));
+    }
 
     fn name(local: &str) -> QName {
         QName::new("urn:t", local)

@@ -16,18 +16,16 @@ use crate::{model::QName, transform::TransformRegistry};
 /// Namespace of the SEC transformation registry.
 pub const IXT_SEC: &str = "http://www.sec.gov/inlineXBRL/transformation/2015-08-31";
 
-/// The SEC regulator.
+/// The SEC regulator, which callers reach as `sec` through
+/// [`regulator::find`](crate::regulator::find).
 ///
 /// ```
-/// use ixtick_core::{
-///     QName,
-///     regulator::{Regulator, sec::{IXT_SEC, Sec}},
-///     transform::TransformRegistry,
-/// };
+/// use ixtick_core::{QName, transform::TransformRegistry};
 ///
+/// let sec = ixtick_core::regulator::find("sec").unwrap();
 /// let mut registry = TransformRegistry::xbrl_international();
-/// Sec.register_transforms(&mut registry);
-/// let duryear = QName::new(IXT_SEC, "duryear");
+/// sec.register_transforms(&mut registry);
+/// let duryear = QName::new(sec.transform_namespaces()[0], "duryear");
 /// assert_eq!(registry.apply(&duryear, "7.3").as_deref(), Ok("P7Y3M18D"));
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

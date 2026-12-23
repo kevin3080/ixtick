@@ -9,14 +9,7 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use ixtick_core::{
-    QName,
-    regulator::{
-        Regulator,
-        sec::{IXT_SEC, Sec},
-    },
-    transform::{TransformError, TransformRegistry},
-};
+use ixtick_core::{QName, TransformError, transform::TransformRegistry};
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -75,14 +68,18 @@ fn sec_test_cases_pass() {
         eprintln!("skipped: {} not found", path.display());
         return;
     };
+    let sec = ixtick_core::regulator::find("sec").unwrap();
+    let [namespace] = sec.transform_namespaces() else {
+        panic!("the SEC defines one namespace of transformations");
+    };
     let mut registry = TransformRegistry::new();
-    Sec.register_transforms(&mut registry);
+    sec.register_transforms(&mut registry);
     let mut passed = BTreeMap::<String, usize>::new();
     let mut unregistered = BTreeMap::<String, usize>::new();
     let mut failures = Vec::new();
     for variation in variations(&xml) {
         let local_name = variation.transform.trim_start_matches("ixt-sec:");
-        let name = QName::new(IXT_SEC, local_name);
+        let name = QName::new(*namespace, local_name);
         let result = registry.apply(&name, &variation.input);
         let ok = match (&result, variation.valid) {
             (Err(TransformError::Unknown { .. }), _) => {

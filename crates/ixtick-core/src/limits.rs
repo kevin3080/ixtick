@@ -13,11 +13,12 @@ use crate::error::{Error, Result};
 /// ```
 /// use ixtick_core::{Limit, Limits};
 ///
-/// let limits = Limits { max_facts: 100, ..Limits::default() };
+/// let limits = Limits::default().with_max_facts(100).with_max_depth(64);
 /// assert!(limits.check(Limit::Facts, 100).is_ok());
 /// assert!(limits.check(Limit::Facts, 101).is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Maximum size of the input document, in bytes.
     pub max_document_bytes: usize,
@@ -88,6 +89,45 @@ impl Default for Limits {
             max_calculation_steps: 2_000_000,
         }
     }
+}
+
+/// Defines, for each field, a setter that returns the limits with that field changed,
+/// so that callers outside the crate, which cannot name every field of a
+/// non-exhaustive struct, can still change one from the defaults.
+macro_rules! setters {
+    ($($setter:ident => $field:ident,)*) => {
+        impl Limits {
+            $(
+                #[doc = concat!(
+                    "Returns these limits with [`", stringify!($field), "`](Self::",
+                    stringify!($field), ") set to `max`."
+                )]
+                #[must_use]
+                pub const fn $setter(mut self, max: usize) -> Self {
+                    self.$field = max;
+                    self
+                }
+            )*
+        }
+    };
+}
+
+setters! {
+    with_max_document_bytes => max_document_bytes,
+    with_max_depth => max_depth,
+    with_max_facts => max_facts,
+    with_max_contexts => max_contexts,
+    with_max_units => max_units,
+    with_max_attribute_bytes => max_attribute_bytes,
+    with_max_text_bytes => max_text_bytes,
+    with_max_namespace_bindings => max_namespace_bindings,
+    with_max_taxonomy_documents => max_taxonomy_documents,
+    with_max_taxonomy_bytes => max_taxonomy_bytes,
+    with_max_concepts => max_concepts,
+    with_max_relationships => max_relationships,
+    with_max_package_entries => max_package_entries,
+    with_max_dimensional_steps => max_dimensional_steps,
+    with_max_calculation_steps => max_calculation_steps,
 }
 
 impl Limits {
@@ -239,6 +279,51 @@ mod tests {
         Limit::DimensionalSteps,
         Limit::CalculationSteps,
     ];
+
+    type Setter = fn(Limits, usize) -> Limits;
+
+    const SETTERS: [(Setter, Limit); 15] = [
+        (Limits::with_max_document_bytes, Limit::DocumentBytes),
+        (Limits::with_max_depth, Limit::Depth),
+        (Limits::with_max_facts, Limit::Facts),
+        (Limits::with_max_contexts, Limit::Contexts),
+        (Limits::with_max_units, Limit::Units),
+        (Limits::with_max_attribute_bytes, Limit::AttributeBytes),
+        (Limits::with_max_text_bytes, Limit::TextBytes),
+        (
+            Limits::with_max_namespace_bindings,
+            Limit::NamespaceBindings,
+        ),
+        (
+            Limits::with_max_taxonomy_documents,
+            Limit::TaxonomyDocuments,
+        ),
+        (Limits::with_max_taxonomy_bytes, Limit::TaxonomyBytes),
+        (Limits::with_max_concepts, Limit::Concepts),
+        (Limits::with_max_relationships, Limit::Relationships),
+        (Limits::with_max_package_entries, Limit::PackageEntries),
+        (Limits::with_max_dimensional_steps, Limit::DimensionalSteps),
+        (Limits::with_max_calculation_steps, Limit::CalculationSteps),
+    ];
+
+    /// The limits on which `limits` differ from the defaults.
+    fn changed_from_defaults(limits: Limits) -> Vec<(Limit, usize)> {
+        let defaults = Limits::default();
+        ALL.into_iter()
+            .filter(|limit| limits.max(*limit) != defaults.max(*limit))
+            .map(|limit| (limit, limits.max(limit)))
+            .collect()
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_own_limit() {
+        for (set, limit) in SETTERS {
+            assert_eq!(
+                changed_from_defaults(set(Limits::default(), 7)),
+                [(limit, 7)]
+            );
+        }
+    }
 
     #[test]
     fn check_accepts_values_up_to_the_maximum() {

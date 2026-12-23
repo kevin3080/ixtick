@@ -57,10 +57,7 @@ fn dimensional_checks_stop_at_their_step_limit() {
     let source = HashMap::from([("file:///filing/t.xsd".to_owned(), schema)]);
     let taxonomy = load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
     let validate = |max_dimensional_steps| {
-        let limits = Limits {
-            max_dimensional_steps,
-            ..Limits::default()
-        };
+        let limits = Limits::default().with_max_dimensional_steps(max_dimensional_steps);
         Validator::new()
             .with_limits(limits)
             .validate(&report, &taxonomy)

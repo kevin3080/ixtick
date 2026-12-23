@@ -35,6 +35,9 @@ pub(crate) enum OutputError {
     /// A fact refers to a context or unit the report does not hold.
     #[error("fact refers to unknown {kind} `{id}`")]
     UnknownReference { kind: &'static str, id: String },
+    /// A fact holds a kind of value added to the core after this output was written.
+    #[error("fact holds a kind of value the output does not know")]
+    UnknownValue,
 }
 
 /// The whole output of `ixtick extract --format json`.
@@ -390,6 +393,7 @@ fn fact_output<'r>(
         FactValue::Nil => ("nil", None),
         FactValue::Numeric(number) => ("numeric", Some(Cow::Owned(number.to_string()))),
         FactValue::Text(text) => ("text", Some(Cow::Borrowed(text.as_str()))),
+        _ => return Err(OutputError::UnknownValue),
     };
     let inline = fact
         .inline

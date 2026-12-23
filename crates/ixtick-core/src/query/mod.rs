@@ -27,6 +27,9 @@ pub enum QueryError {
 }
 
 /// A concept to look for.
+///
+/// A qualified name is matched either by its local name or in full, so the enum is
+/// exhaustive and a `match` on it needs no wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConceptName {
     /// Any concept with this local name, whatever its namespace.
@@ -43,7 +46,7 @@ impl ConceptName {
     /// compared as text.
     ///
     /// ```
-    /// use ixtick_core::query::ConceptName;
+    /// use ixtick_core::ConceptName;
     ///
     /// let report = ixtick_core::Report::default();
     /// assert_eq!(
@@ -88,6 +91,7 @@ impl ConceptName {
 
 /// Whether a fact holds a number or text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FactKind {
     /// A numeric fact (`ix:nonFraction`), nil or not. Numeric facts carry a unit.
     Numeric,
@@ -99,7 +103,7 @@ pub enum FactKind {
 /// concepts, it must be one of them.
 ///
 /// ```
-/// use ixtick_core::query::{ConceptName, FactFilter, FactKind};
+/// use ixtick_core::{ConceptName, FactFilter, FactKind};
 /// use jiff::civil::date;
 ///
 /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"

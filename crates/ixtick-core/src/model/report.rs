@@ -14,6 +14,7 @@ use super::{Context, Fact, Finding, Footnote, QName, Relationship, Unit};
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Report {
     /// Taxonomy schemas the report references (`link:schemaRef`). They are recorded,
     /// never downloaded.

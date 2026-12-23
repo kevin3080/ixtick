@@ -34,7 +34,7 @@ const CATALOG: &str = "META-INF/catalog.xml";
 /// `https://xbrl.sec.gov/dei/2025/dei-2025.xsd`, and at its `http:` URL.
 ///
 /// ```
-/// use ixtick_core::dts::{DocumentSource, Layout, TaxonomyPackage};
+/// use ixtick_core::{DocumentSource, Layout, TaxonomyPackage};
 ///
 /// # fn zip(files: &[(&str, &str)]) -> Vec<u8> {
 /// #     use std::io::Write;

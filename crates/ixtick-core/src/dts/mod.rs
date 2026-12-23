@@ -81,7 +81,7 @@ const XBRL_INTERNATIONAL_SCHEMAS: [&str; 32] = [
 ///
 /// ```
 /// use std::collections::HashMap;
-/// use ixtick_core::dts::DocumentSource;
+/// use ixtick_core::DocumentSource;
 ///
 /// let source = HashMap::from([("file:///f/a.xsd".to_owned(), b"<schema/>".to_vec())]);
 /// assert!(source.document("file:///f/a.xsd").unwrap().is_some());
@@ -109,7 +109,7 @@ impl<S: std::hash::BuildHasher> DocumentSource for HashMap<String, Vec<u8>, S> {
 ///
 /// ```
 /// use std::collections::HashMap;
-/// use ixtick_core::dts::DocumentSource;
+/// use ixtick_core::DocumentSource;
 ///
 /// let filing = HashMap::from([("file:///f/a.xsd".to_owned(), b"filing".to_vec())]);
 /// let standard = HashMap::from([
@@ -148,7 +148,7 @@ impl SourceError {
     /// A source error with the given explanation.
     ///
     /// ```
-    /// use ixtick_core::dts::SourceError;
+    /// use ixtick_core::SourceError;
     ///
     /// assert_eq!(SourceError::new("not found").to_string(), "not found");
     /// ```
@@ -164,7 +164,7 @@ impl SourceError {
 ///
 /// ```
 /// use std::collections::HashMap;
-/// use ixtick_core::dts::TaxonomyLoader;
+/// use ixtick_core::TaxonomyLoader;
 ///
 /// let schema = br#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
 ///     targetNamespace="http://example.com">
@@ -211,7 +211,7 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
     ///
     /// ```
     /// use std::collections::HashMap;
-    /// use ixtick_core::{Rule, dts::TaxonomyLoader};
+    /// use ixtick_core::{Rule, TaxonomyLoader};
     ///
     /// let source: HashMap<String, Vec<u8>> = HashMap::new();
     /// let refs = ["ex.xsd".to_owned()];

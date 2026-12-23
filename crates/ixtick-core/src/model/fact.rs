@@ -5,6 +5,7 @@ use super::{Decimals, QName};
 /// A single reported value: a concept, a context and, for numbers, a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Fact {
     /// The fact identifier, when the report gives one.
     pub id: Option<String>,
@@ -37,6 +38,7 @@ pub struct Fact {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum FactValue {
     /// The fact is explicitly nil (`xsi:nil="true"`).
     Nil,
@@ -76,6 +78,7 @@ impl FactValue {
 /// Inline XBRL details describing how a fact was displayed in the document.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct InlineSource {
     /// The transformation applied to the displayed text (`format` attribute).
     pub format: Option<QName>,

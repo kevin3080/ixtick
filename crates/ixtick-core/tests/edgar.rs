@@ -134,7 +134,7 @@ fn numeric_line(report: &Report, fact: &Fact) -> String {
     let value = match &fact.value {
         FactValue::Nil => "nil".to_owned(),
         FactValue::Numeric(number) => number.to_string(),
-        FactValue::Text(text) => panic!("numeric fact with text value {text}"),
+        other => panic!("numeric fact with value {other:?}"),
     };
     let decimals = fact
         .decimals
@@ -204,7 +204,7 @@ fn text_facts(report: &Report, like_sec: bool) -> Vec<String> {
             let value = match &fact.value {
                 FactValue::Nil => "nil",
                 FactValue::Text(text) => text.as_str(),
-                FactValue::Numeric(number) => panic!("text fact with numeric value {number}"),
+                other => panic!("text fact with value {other:?}"),
             };
             text_line(
                 &canonical(&fact.concept),

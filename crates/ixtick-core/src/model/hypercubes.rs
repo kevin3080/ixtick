@@ -34,39 +34,21 @@ type Key<'t> = (&'t str, &'t QName);
 ///
 /// let name = |local: &str| QName::new("urn:ex", local);
 /// let arc = |arcrole: &str, from: &str, to: &str| {
-///     let mut arc = ConceptArc {
-///         link_role: "urn:ex:sales".into(),
-///         arcrole: arcrole.into(),
-///         from: name(from),
-///         to: name(to),
-///         order: 1.into(),
-///         weight: None,
-///         priority: 0,
-///         prohibited: false,
-///         preferred_label: None,
-///         dimensional: Default::default(),
-///     };
+///     let mut arc = ConceptArc::new("urn:ex:sales", arcrole, name(from), name(to));
 ///     arc.dimensional.context_element = Some(ContextElement::Segment);
 ///     arc
 /// };
-/// let taxonomy = Taxonomy {
-///     arcs: vec![
-///         arc(ConceptArc::ALL, "Sales", "Table"),
-///         arc(ConceptArc::HYPERCUBE_DIMENSION, "Table", "RegionAxis"),
-///         arc(ConceptArc::DIMENSION_DOMAIN, "RegionAxis", "Regions"),
-///         arc(ConceptArc::DOMAIN_MEMBER, "Regions", "Europe"),
-///     ],
-///     ..Taxonomy::default()
-/// };
-/// let context = |member: &str| Context {
-///     id: "c".into(),
-///     entity: Entity {
-///         scheme: "urn:s".into(),
-///         identifier: "1".into(),
-///         segment: vec![Dimension::Explicit { dimension: name("RegionAxis"), member: name(member) }],
-///     },
-///     period: Period::Forever,
-///     scenario: vec![],
+/// let mut taxonomy = Taxonomy::default();
+/// taxonomy.arcs = vec![
+///     arc(ConceptArc::ALL, "Sales", "Table"),
+///     arc(ConceptArc::HYPERCUBE_DIMENSION, "Table", "RegionAxis"),
+///     arc(ConceptArc::DIMENSION_DOMAIN, "RegionAxis", "Regions"),
+///     arc(ConceptArc::DOMAIN_MEMBER, "Regions", "Europe"),
+/// ];
+/// let context = |member: &str| {
+///     let mut entity = Entity::new("urn:s", "1");
+///     entity.segment = vec![Dimension::Explicit { dimension: name("RegionAxis"), member: name(member) }];
+///     Context::new("c", entity, Period::Forever)
 /// };
 /// let hypercubes = taxonomy.hypercubes(&Limits::default())?;
 /// assert_eq!(hypercubes.roles(&name("Sales"), &context("Europe"))?, [("urn:ex:sales", true)]);

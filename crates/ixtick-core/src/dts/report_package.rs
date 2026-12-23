@@ -36,7 +36,7 @@ const MAX_JSON_DEPTH: usize = 32;
 /// own that names no file of it is an error, since no other source can supply it.
 ///
 /// ```
-/// use ixtick_core::dts::{ReportFormat, ReportPackage, ReportPackageKind};
+/// use ixtick_core::{ReportFormat, ReportPackage, ReportPackageKind};
 ///
 /// # fn zip(files: &[(&str, &str)]) -> Vec<u8> {
 /// #     use std::io::Write;

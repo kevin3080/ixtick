@@ -2,10 +2,7 @@
 //! [`FactFilter`], so the command line selects exactly what the library does.
 
 use clap::Args;
-use ixtick_core::{
-    Report,
-    query::{ConceptName, FactFilter, FactKind, QueryError},
-};
+use ixtick_core::{ConceptName, FactFilter, FactKind, QueryError, Report};
 use jiff::civil;
 
 #[derive(Debug, Default, Args)]
@@ -62,7 +59,7 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "a test fails loudly on purpose")]
 
     use clap::Parser;
-    use ixtick_core::{Fact, FactValue, QName};
+    use ixtick_core::QName;
     use jiff::civil::date;
 
     use super::*;
@@ -79,20 +76,19 @@ mod tests {
     }
 
     fn report() -> Report {
-        Report {
-            facts: vec![Fact {
-                id: None,
-                concept: QName::new("http://fasb.org/us-gaap/2026", "Assets")
-                    .with_prefix("us-gaap"),
-                context_ref: "c".into(),
-                unit_ref: None,
-                value: FactValue::Nil,
-                decimals: None,
-                language: None,
-                inline: None,
-            }],
-            ..Report::default()
-        }
+        ixtick_core::read_inline(
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"
+                xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+                xmlns:xbrli="http://www.xbrl.org/2003/instance"
+                xmlns:us-gaap="http://fasb.org/us-gaap/2026"><body>
+              <ix:header><ix:resources><xbrli:context id="c">
+                <xbrli:entity><xbrli:identifier scheme="urn:s">1</xbrli:identifier></xbrli:entity>
+                <xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period>
+              </xbrli:context></ix:resources></ix:header>
+              <ix:nonNumeric name="us-gaap:Assets" contextRef="c">x</ix:nonNumeric>
+            </body></html>"#,
+        )
+        .unwrap()
     }
 
     #[test]

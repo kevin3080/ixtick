@@ -4,6 +4,9 @@ use crate::error::Error;
 
 /// The accuracy a filer declares for a numeric fact through its `decimals` attribute.
 ///
+/// XBRL 2.1 allows only `INF` or an integer in `decimals`, so the enum is exhaustive
+/// and a `match` on it needs no wildcard arm.
+///
 /// ```
 /// use ixtick_core::Decimals;
 ///
