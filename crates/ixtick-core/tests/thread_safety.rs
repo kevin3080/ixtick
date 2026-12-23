@@ -3,7 +3,10 @@
 //! read. A field that is not, such as an `Rc` or a `RefCell`, fails this file at
 //! compile time, before any test runs.
 
-use ixtick_core::{Limits, Profile, Report, Taxonomy, Validator};
+use ixtick_core::{
+    Error, Fact, FactFilter, Finding, Limits, Profile, Report, ReportPackage, Taxonomy,
+    TaxonomyPackage, Validator,
+};
 
 const fn assert_send_sync<T: Send + Sync>() {}
 
@@ -13,4 +16,10 @@ const _: () = {
     assert_send_sync::<Validator>();
     assert_send_sync::<Profile>();
     assert_send_sync::<Limits>();
+    assert_send_sync::<Error>();
+    assert_send_sync::<Finding>();
+    assert_send_sync::<Fact>();
+    assert_send_sync::<ReportPackage>();
+    assert_send_sync::<TaxonomyPackage>();
+    assert_send_sync::<FactFilter>();
 };
