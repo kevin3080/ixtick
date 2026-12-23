@@ -7,6 +7,46 @@
 //! Reports are read as generic XBRL unless a [`Profile`] chooses one of the regulators
 //! the build includes, whose extensions, such as their transformations, then apply.
 //!
+//! # Example
+//!
+//! Read a 10-K, select its total assets, and validate it against its taxonomy. The
+//! library reads no files and opens no connections: the caller supplies every document,
+//! here the files of the filing's folder, keyed by the URL the report's references
+//! resolve to.
+//!
+//! ```no_run
+//! use std::{collections::HashMap, fs};
+//!
+//! use ixtick_core::{ConceptName, FactFilter, Profile, TaxonomyLoader, Validator};
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let report = Profile::named("sec")?
+//!         .reader()
+//!         .read(&fs::read("filing/aapl-20260926.htm")?)?;
+//!
+//!     let assets = FactFilter::new()
+//!         .concept(ConceptName::parse("us-gaap:Assets", &report)?)
+//!         .without_dimensions();
+//!     for fact in assets.select(&report) {
+//!         println!("{} {:?}", fact.context_ref, fact.value.as_numeric());
+//!     }
+//!
+//!     let mut files = HashMap::new();
+//!     for entry in fs::read_dir("filing")? {
+//!         let path = entry?.path();
+//!         if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+//!             files.insert(format!("file:///filing/{name}"), fs::read(&path)?);
+//!         }
+//!     }
+//!     let taxonomy = TaxonomyLoader::new(&files)
+//!         .load(&report.schema_refs, "file:///filing/aapl-20260926.htm")?;
+//!     for finding in Validator::new().validate(&report, &taxonomy)? {
+//!         println!("{finding}");
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
 //! # Features
 //!
 //! - `sec` (default): includes the U.S. Securities and Exchange Commission regulator,
@@ -59,6 +99,12 @@ pub use profile::{Profile, UnknownRegulator};
 pub use query::{ConceptName, FactFilter, FactKind, QueryError};
 pub use validate::{CalculationMode, Validator};
 pub use xml::lines::{LineColumn, line_columns};
+
+// The README is shown on crates.io; compiling its Rust example here keeps it in step
+// with the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 /// Reads an Inline XBRL document as generic XBRL, with the default [`Limits`]. Use
 /// [`Profile::reader`] to read it with a regulator's extensions, many documents, or
