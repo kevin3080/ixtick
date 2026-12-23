@@ -154,3 +154,79 @@ fn deep_entry_names_of_a_report_package_do_not_exhaust_memory() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_the_folder_does_not_block_validation() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-fifo");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    let report = folder.join("r.htm");
+    fs::copy(corpus("semantic/undeclared-concepts/r.htm"), &report).unwrap();
+    let fifo = folder.join("ex.xsd");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let output = ixtick(&["validate", report.to_str().unwrap(), "--format", "json"]);
+    assert!(output.status.code().is_some());
+    let findings = stdout(&output);
+    assert!(findings.contains("not a regular file"), "{findings}");
+}
+
+/// A folder holding `r.htm` from the corpus, with a sparse `ex.xsd` of `size` bytes.
+#[cfg(unix)]
+fn sparse_schema(name: &str, size: u64) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    let report = folder.join("r.htm");
+    fs::copy(corpus("semantic/undeclared-concepts/r.htm"), &report).unwrap();
+    fs::File::create(folder.join("ex.xsd"))
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    report
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_larger_than_the_limit_is_not_read_whole() {
+    let report = sparse_schema("hostile-sparse", 4 << 30);
+    let output = contained(&["validate", report.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("document size limit exceeded"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_archive_larger_than_the_limit_is_not_read() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-sparse-archive");
+    fs::create_dir_all(&folder).unwrap();
+    let package = folder.join("large.xbri");
+    fs::File::create(&package)
+        .unwrap()
+        .set_len(3 << 30)
+        .unwrap();
+    let report = corpus("semantic/undeclared-concepts/r.htm");
+    for args in [
+        vec!["validate", package.to_str().unwrap()],
+        vec![
+            "validate",
+            report.to_str().unwrap(),
+            "--taxonomy-package",
+            package.to_str().unwrap(),
+        ],
+    ] {
+        let output = contained(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("taxonomy size limit exceeded"),
+            "{args:?}: {error}"
+        );
+    }
+}

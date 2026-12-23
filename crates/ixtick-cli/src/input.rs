@@ -1,15 +1,15 @@
 //! The document a command reads: an Inline XBRL file, or the report of a report
 //! package, together with where the taxonomy files it refers to come from.
 
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 use ixtick_core::{
-    Error, ReportPackage,
+    Error, Limits, ReportPackage,
     dts::{DocumentSource, SourceError},
 };
 use url::Url;
 
-use crate::{CliError, folder::Folder};
+use crate::{CliError, folder::Folder, read};
 
 /// A document to read, and the source of the files beside it.
 pub(crate) struct Input {
@@ -40,14 +40,16 @@ impl Input {
             || file.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
+        let limits = Limits::default();
         if is_package(file) {
             let path = file.canonicalize().map_err(read_error)?;
-            let bytes = fs::read(&path).map_err(read_error)?;
+            let bytes = crate::read_archive(&path, &limits)?;
             return Self::from_package(&path, &file_name, bytes);
         }
-        let (folder, url) = Folder::of(file).map_err(read_error)?;
+        let (folder, url) = Folder::of(file, limits.max_document_bytes).map_err(read_error)?;
         Ok(Self {
-            bytes: fs::read(file).map_err(read_error)?,
+            // The document may be a pipe the user chose, but it is read with a bound.
+            bytes: read::at_most(file, limits.max_document_bytes).map_err(read_error)?,
             name: file_name,
             url,
             beside: Beside::Folder(folder),
