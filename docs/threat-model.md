@@ -102,6 +102,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | `file:///etc/passwd`, paths outside the filing folder, `..` | Only `file:` URLs below the folder of the document are read, checked before and after canonicalization. |
 | Symlinks leading out of the folder | Canonicalization resolves them; a target outside the folder is not read. |
 | `http:`, `https:`, `jar:`, `data:` and other schemes | Not supplied. |
+| Pipes, devices and folders in the filing folder; huge or sparse files | Only regular files are read, checked by path before opening and on the opened file after, and at most `max_document_bytes` plus one byte of each, so a larger file stops with the limit error. Left out: a file swapped for a pipe between the check and the opening, which needs write access to the folder at that moment; ruling it out would need non-blocking opens. |
 
 ### Output (CLI)
 
@@ -109,11 +110,15 @@ taxonomy documents. The CLI is the only component that reads files.
 |---|---|
 | Characters breaking JSON or NDJSON | serde_json escapes every control character; NDJSON lines are single JSON values. |
 | ANSI escape sequences and line breaks in `--format table` | Control characters, including C1 and line separators, are replaced before printing. |
+| Bidirectional overrides and invisible characters in `--format table`, which reorder a line or make two names print the same | Unicode format characters (category Cf, such as U+200B and U+202E, and tags) and Hangul fillers are replaced like control characters. JSON and NDJSON keep values exact. |
+| The same characters in the text output of `validate` and in the `error:` and `warning:` lines, which quote names, values and URLs from the document or its package | Every human-readable line goes through the cleaning of the table: whitespace, line breaks included, collapses to one space so no line can be forged, and control and format characters are replaced. |
 
 ### CLI arguments and bindings
 
-The integrator chooses the files and options, so arguments are trusted. The input file
-named on the command line is read whole before `max_document_bytes` is checked. Bindings
+The integrator chooses the files and options, so arguments are trusted. Still, the
+document named on the command line, which may be a pipe, is read up to
+`max_document_bytes` plus one byte, and a report or taxonomy package larger than
+`max_taxonomy_bytes` is rejected before it is read. Bindings
 do not exist yet; when they do, each entry point they expose inherits the limits of the
 core and must be added to the fuzz targets and to the hostile corpus.
 

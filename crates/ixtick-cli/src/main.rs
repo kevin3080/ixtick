@@ -6,11 +6,12 @@ mod input;
 mod labels;
 mod lines;
 mod output;
+mod read;
 mod table;
+mod terminal;
 mod validate;
 
 use std::{
-    fs,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -21,7 +22,7 @@ use clap::{Parser, Subcommand, ValueEnum, builder::PossibleValuesParser};
 use filter::FilterArgs;
 use input::Input;
 use ixtick_core::{
-    CalculationMode, Error, Profile, Report, Taxonomy, Validator,
+    CalculationMode, Error, Limits, Profile, Report, Taxonomy, Validator,
     dts::{DocumentSource, TaxonomyLoader, TaxonomyPackage},
     inline::Reader,
     query::QueryError,
@@ -210,14 +211,17 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error @ (CliError::Query(_) | CliError::Regulator(_))) => {
-            eprintln!("error: {error}");
+            eprintln!("error: {}", terminal::clean(&error.to_string()));
             // Same status as clap's usage errors: the options, not the document, are wrong.
             ExitCode::from(2)
         }
         Err(error) => {
             match regulator_to_choose(&error) {
-                Some(regulator) => eprintln!("error: {error}; pass --regulator {regulator}"),
-                None => eprintln!("error: {error}"),
+                Some(regulator) => eprintln!(
+                    "error: {}; pass --regulator {regulator}",
+                    terminal::clean(&error.to_string())
+                ),
+                None => eprintln!("error: {}", terminal::clean(&error.to_string())),
             }
             ExitCode::FAILURE
         }
@@ -244,10 +248,18 @@ fn regulator_to_choose(error: &CliError) -> Option<&str> {
     }
 }
 
-fn read_file(file: &Path) -> Result<Vec<u8>, CliError> {
-    fs::read(file).map_err(|source| CliError::Read {
-        path: file.display().to_string(),
-        source,
+/// Reads an archive named on the command line, a report or taxonomy package, which
+/// may not be larger than [`Limits::max_taxonomy_bytes`].
+fn read_archive(file: &Path, limits: &Limits) -> Result<Vec<u8>, CliError> {
+    read::archive(file, limits.max_taxonomy_bytes).map_err(|error| match error {
+        read::ArchiveError::Io(source) => CliError::Read {
+            path: file.display().to_string(),
+            source,
+        },
+        read::ArchiveError::Limit(source) => CliError::Package {
+            path: file.display().to_string(),
+            source: Box::new(source),
+        },
     })
 }
 
@@ -281,7 +293,8 @@ fn taxonomy(input: &Input, packages: &[PathBuf], report: &Report) -> Result<Taxo
     let packages = packages
         .iter()
         .map(|path| {
-            TaxonomyPackage::read(read_file(path)?).map_err(|source| CliError::Package {
+            let bytes = read_archive(path, &Limits::default())?;
+            TaxonomyPackage::read(bytes).map_err(|source| CliError::Package {
                 path: path.display().to_string(),
                 source: Box::new(source),
             })
@@ -361,7 +374,7 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
 
 fn warn(document: &Extraction<'_>) {
     for warning in &document.warnings {
-        eprintln!("warning: {}", warning.message);
+        eprintln!("warning: {}", terminal::clean(&warning.message));
     }
 }
 
