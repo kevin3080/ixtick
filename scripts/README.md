@@ -52,14 +52,21 @@ uv run --project scripts scripts/fetch_packages.py       # taxonomy packages int
 uv run --project scripts scripts/extract_reference.py    # reference facts into fixtures/expected/
 uv run --project scripts scripts/compare_references.py   # Arelle vs SEC agreement report
 uv run --project scripts scripts/fetch_conformance.py    # conformance suite into fixtures/conformance/
-uv run --project scripts scripts/benchmark.py            # ixtick vs Arelle timings
 ```
 
-`benchmark.py` needs GNU time at `/usr/bin/time` and the taxonomy cache that
-`extract_reference.py` fills. With `--write-docs` it rewrites the results in
-[`docs/benchmarks.md`](../docs/benchmarks.md) and the README; run
-`cargo bench --package ixtick-core --bench read_inline` first to include the library's
-own read time.
+The benchmark measures a wider sample of filings, listed in `benchmark_filings.json`,
+in `fixtures/benchmark/`:
+
+```bash
+uv run --project scripts scripts/fetch_edgar.py --config scripts/benchmark_filings.json --out fixtures/benchmark
+uv run --project scripts scripts/benchmark.py --warm-cache   # Arelle's taxonomy cache, needs the network
+uv run --project scripts scripts/benchmark.py --write-docs   # ixtick vs Arelle timings
+```
+
+`benchmark.py` needs GNU time at `/usr/bin/time`. It runs offline from the taxonomy cache
+that `--warm-cache` fills. With `--write-docs` it rewrites the results in
+[`docs/benchmarks.md`](../docs/benchmarks.md) and the README, and the charts in
+`docs/img/`.
 
 `filings.json` lists the companies. `fetch_edgar.py` downloads the latest Inline XBRL
 10-K of each one, with its extension schema, linkbases and the XML instance the SEC

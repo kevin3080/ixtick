@@ -6,8 +6,11 @@
 
 Exact, validated Inline XBRL processing, written in Rust.
 
-Extracts every fact of a 10-K more than 30 times faster than Arelle, with the same
-facts (see [Performance](#performance)).
+<!-- tagline:begin -->
+
+Extracts every fact of a 10-K 20 to 60 times faster than Arelle, with 6 to 15 times less memory and the same facts (see [Performance](#performance)).
+
+<!-- tagline:end -->
 
 **ixtick** is pronounced *"icks-tick"*. The name joins *iX*, the Inline XBRL prefix, with
 the auditor's *tick mark*: the check placed next to every figure verified against its
@@ -24,22 +27,19 @@ conformance suite.
 
 ## Performance
 
-These numbers measure fact extraction only: ixtick extracts every fact of a 10-K in
-milliseconds, well over an order of magnitude faster than [Arelle](https://arelle.org)
-while producing the same facts. They were measured on 2026-12-20 with ixtick 0.0.0 (not
-yet released) and Arelle 2.49.0. Validation is not compared yet: that waits for a
-benchmark where both check the same rules. Methodology, memory use and how to reproduce
-the numbers are in [`docs/benchmarks.md`](https://github.com/kevin3080/ixtick/blob/main/docs/benchmarks.md).
+How fast ixtick extracts every fact of real 10-K filings, compared with
+[Arelle](https://arelle.org). The sample, the methodology, every number and how to
+reproduce them are in [`docs/benchmarks.md`](https://github.com/kevin3080/ixtick/blob/main/docs/benchmarks.md).
 
 <!-- results:begin -->
 
-```mermaid
-xychart-beta
-    title "Seconds to extract every fact"
-    x-axis ["AAPL Arelle", "AAPL ixtick", "JPM Arelle", "JPM ixtick", "EBF Arelle", "EBF ixtick", "RIVN Arelle", "RIVN ixtick"]
-    y-axis "seconds" 0 --> 10.15
-    bar [2.64, 0.04, 9.23, 0.29, 3.09, 0.07, 3.70, 0.06]
-```
+Across 14 real 10-K filings, from 0.8 MiB to 15.4 MiB, ixtick extracts every fact 21 to 64 times faster than Arelle end to end (median 39x), and 22 to 81 times faster in process, with start-up excluded for both tools (median 40x). It uses 6 to 15 times less memory. This compares fact extraction only; validation is not compared yet.
+
+Measured on 2026-12-23 with ixtick 0.0.1 and Arelle 2.49.0, on Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz, 8 logical cores, Linux 7.2.9-201.fc44.x86_64, rustc 1.100.0 (0ef1bc386 2026-11-09) and Python 3.12.13.
+
+![How many times faster ixtick extracts the facts than Arelle](https://raw.githubusercontent.com/kevin3080/ixtick/main/docs/img/benchmark-speedup.svg)
+
+![Peak memory extracting every fact](https://raw.githubusercontent.com/kevin3080/ixtick/main/docs/img/benchmark-memory.svg)
 
 <!-- results:end -->
 

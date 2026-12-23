@@ -1,9 +1,12 @@
 //! Measures how long `ixtick-core` takes to read each 10-K in the local EDGAR fixtures,
 //! without writing any output. Fixtures are never committed; see `fixtures/README.md`
 //! to download them. Filings that are missing or cannot be read are skipped.
+//!
+//! `IXTICK_BENCH_FIXTURES` names another folder with the same layout, such as the wider
+//! sample `scripts/benchmark.py` measures.
 
 use std::{
-    fs,
+    env, fs,
     hint::black_box,
     path::{Path, PathBuf},
     time::Duration,
@@ -19,7 +22,10 @@ struct Filing {
 }
 
 fn edgar_fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/edgar")
+    env::var_os("IXTICK_BENCH_FIXTURES").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/edgar"),
+        PathBuf::from,
+    )
 }
 
 fn filings() -> Vec<Filing> {

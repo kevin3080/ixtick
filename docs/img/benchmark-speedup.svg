@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="678" viewBox="0 0 760 678" role="img" aria-label="How many times faster ixtick extracts the facts than Arelle">
+<title>How many times faster ixtick extracts the facts than Arelle</title>
+<style>
+svg{font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+.card{fill:#ffffff;stroke:#d0d7de}.title{fill:#191919;font-size:16px;font-weight:600}.text{fill:#191919;font-size:12px}.muted{fill:#666666;font-size:12px}.grid{stroke:#e6e6e6}.axis{stroke:#999999}.s0{fill:#257de0}.s1{fill:#f47230}
+@media (prefers-color-scheme:dark){.card{fill:#191919;stroke:#30363d}.title,.text{fill:#efefef}.muted{fill:#9c9c9c}.grid{stroke:#333333}.axis{stroke:#666666}.s0{fill:#338ced}.s1{fill:#e76624}}
+</style>
+<rect class="card" x="0.5" y="0.5" width="759" height="677" rx="8"/>
+<text class="title" x="20" y="30">How many times faster ixtick extracts the facts than Arelle</text>
+<text class="muted" x="20" y="50">10-K filings ordered by the size of their document, in parentheses. Higher is better.</text>
+<rect class="s0" x="150" y="61" width="12" height="12" rx="2"/>
+<text class="text" x="168" y="71">End to end</text>
+<rect class="s1" x="272" y="61" width="12" height="12" rx="2"/>
+<text class="text" x="290" y="71">In process, start-up excluded for both tools</text>
+<line class="grid" x1="150.0" y1="78" x2="150.0" y2="644"/>
+<text class="muted" x="150.0" y="662" text-anchor="middle">0x</text>
+<line class="grid" x1="258.0" y1="78" x2="258.0" y2="644"/>
+<text class="muted" x="258.0" y="662" text-anchor="middle">20x</text>
+<line class="grid" x1="366.0" y1="78" x2="366.0" y2="644"/>
+<text class="muted" x="366.0" y="662" text-anchor="middle">40x</text>
+<line class="grid" x1="474.0" y1="78" x2="474.0" y2="644"/>
+<text class="muted" x="474.0" y="662" text-anchor="middle">60x</text>
+<line class="grid" x1="582.0" y1="78" x2="582.0" y2="644"/>
+<text class="muted" x="582.0" y="662" text-anchor="middle">80x</text>
+<line class="grid" x1="690.0" y1="78" x2="690.0" y2="644"/>
+<text class="muted" x="690.0" y="662" text-anchor="middle">100x</text>
+<text class="text" x="140" y="101.0" text-anchor="end">ESP (0.8 MiB)</text>
+<path class="s0" d="M150,84 h344.5 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-344.5 Z"/>
+<text class="muted" x="504.5" y="94">65x</text>
+<path class="s1" d="M150,98 h437.7 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-437.7 Z"/>
+<text class="muted" x="597.7" y="108">82x</text>
+<text class="text" x="140" y="141.0" text-anchor="end">KEQU (1.4 MiB)</text>
+<path class="s0" d="M150,124 h325.2 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-325.2 Z"/>
+<text class="muted" x="485.2" y="134">61x</text>
+<path class="s1" d="M150,138 h382.5 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-382.5 Z"/>
+<text class="muted" x="542.5" y="148">72x</text>
+<text class="text" x="140" y="181.0" text-anchor="end">AAPL (1.6 MiB)</text>
+<path class="s0" d="M150,164 h312.7 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-312.7 Z"/>
+<text class="muted" x="472.7" y="174">59x</text>
+<path class="s1" d="M150,178 h395.4 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-395.4 Z"/>
+<text class="muted" x="555.4" y="188">74x</text>
+<text class="text" x="140" y="221.0" text-anchor="end">RIVN (2.1 MiB)</text>
+<path class="s0" d="M150,204 h265.8 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-265.8 Z"/>
+<text class="muted" x="425.8" y="214">50x</text>
+<path class="s1" d="M150,218 h282.8 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-282.8 Z"/>
+<text class="muted" x="442.8" y="228">53x</text>
+<text class="text" x="140" y="261.0" text-anchor="end">WMT (2.2 MiB)</text>
+<path class="s0" d="M150,244 h299.1 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-299.1 Z"/>
+<text class="muted" x="459.1" y="254">56x</text>
+<path class="s1" d="M150,258 h216.9 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-216.9 Z"/>
+<text class="muted" x="376.9" y="268">41x</text>
+<text class="text" x="140" y="301.0" text-anchor="end">TSLA (2.3 MiB)</text>
+<path class="s0" d="M150,284 h276.0 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-276.0 Z"/>
+<text class="muted" x="436.0" y="294">52x</text>
+<path class="s1" d="M150,298 h345.2 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-345.2 Z"/>
+<text class="muted" x="505.2" y="308">65x</text>
+<text class="text" x="140" y="341.0" text-anchor="end">GE (3.1 MiB)</text>
+<path class="s0" d="M150,324 h189.2 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-189.2 Z"/>
+<text class="muted" x="349.2" y="334">36x</text>
+<path class="s1" d="M150,338 h233.2 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-233.2 Z"/>
+<text class="muted" x="393.2" y="348">44x</text>
+<text class="text" x="140" y="381.0" text-anchor="end">EBF (3.5 MiB)</text>
+<path class="s0" d="M150,364 h226.9 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-226.9 Z"/>
+<text class="muted" x="386.9" y="374">43x</text>
+<path class="s1" d="M150,378 h197.6 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-197.6 Z"/>
+<text class="muted" x="357.6" y="388">37x</text>
+<text class="text" x="140" y="421.0" text-anchor="end">KO (3.6 MiB)</text>
+<path class="s0" d="M150,404 h157.1 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-157.1 Z"/>
+<text class="muted" x="317.1" y="414">30x</text>
+<path class="s1" d="M150,418 h207.3 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-207.3 Z"/>
+<text class="muted" x="367.3" y="428">39x</text>
+<text class="text" x="140" y="461.0" text-anchor="end">MSFT (8.2 MiB)</text>
+<path class="s0" d="M150,444 h157.8 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-157.8 Z"/>
+<text class="muted" x="317.8" y="454">30x</text>
+<path class="s1" d="M150,458 h117.1 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-117.1 Z"/>
+<text class="muted" x="277.1" y="468">22x</text>
+<text class="text" x="140" y="501.0" text-anchor="end">GS (9.2 MiB)</text>
+<path class="s0" d="M150,484 h155.7 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-155.7 Z"/>
+<text class="muted" x="315.7" y="494">30x</text>
+<path class="s1" d="M150,498 h189.1 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-189.1 Z"/>
+<text class="muted" x="349.1" y="508">36x</text>
+<text class="text" x="140" y="541.0" text-anchor="end">BAC (12.2 MiB)</text>
+<path class="s0" d="M150,524 h111.9 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-111.9 Z"/>
+<text class="muted" x="271.9" y="534">21x</text>
+<path class="s1" d="M150,538 h124.1 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-124.1 Z"/>
+<text class="muted" x="284.1" y="548">24x</text>
+<text class="text" x="140" y="581.0" text-anchor="end">JPM (12.3 MiB)</text>
+<path class="s0" d="M150,564 h150.0 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-150.0 Z"/>
+<text class="muted" x="310.0" y="574">29x</text>
+<path class="s1" d="M150,578 h120.9 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-120.9 Z"/>
+<text class="muted" x="280.9" y="588">23x</text>
+<text class="text" x="140" y="621.0" text-anchor="end">C (15.4 MiB)</text>
+<path class="s0" d="M150,604 h113.8 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-113.8 Z"/>
+<text class="muted" x="273.8" y="614">22x</text>
+<path class="s1" d="M150,618 h172.4 a4.0,4.0 0 0 1 4.0,4.0 v4.0 a4.0,4.0 0 0 1 -4.0,4.0 h-172.4 Z"/>
+<text class="muted" x="332.4" y="628">33x</text>
+<line class="axis" x1="150" y1="78" x2="150" y2="644"/>
+</svg>

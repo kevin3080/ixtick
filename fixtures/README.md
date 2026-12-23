@@ -6,6 +6,7 @@ committed. See [`scripts/README.md`](../scripts/README.md) to regenerate it.
 | Directory | Content |
 | --- | --- |
 | `edgar/` | 10-K filings downloaded from EDGAR, with `manifest.json` |
+| `benchmark/` | The wider sample of 10-K filings the benchmark measures, with `manifest.json` recording each document's size and fact count |
 | `packages/` | Standard taxonomy packages those filings import, with `manifest.json` |
 | `expected/arelle/` | Facts extracted by Arelle from each Inline XBRL document |
 | `expected/sec/` | Facts extracted by Arelle from each SEC-extracted XML instance |
