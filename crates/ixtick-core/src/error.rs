@@ -249,6 +249,41 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// The byte offset the error carries, for the reader to turn an offset in the
+    /// decoded text into one in the input. Every variant is named, so that a new one
+    /// with a position cannot be left out of that translation.
+    pub(crate) fn position_mut(&mut self) -> Option<&mut u64> {
+        match self {
+            Self::Xml { position, .. }
+            | Self::MissingAttribute { position, .. }
+            | Self::MissingElement { position, .. }
+            | Self::UnexpectedElement { position, .. }
+            | Self::DuplicateId { position, .. }
+            | Self::UnboundPrefix { position, .. }
+            | Self::InvalidQName { position, .. }
+            | Self::InvalidDate { position, .. }
+            | Self::InvalidAttribute { position, .. }
+            | Self::ConflictingAttributes { position, .. }
+            | Self::InvalidContent { position, .. }
+            | Self::NestedMismatch { position, .. }
+            | Self::Transform { position, .. }
+            | Self::InvalidNumber { position, .. }
+            | Self::NumberOutOfRange { position, .. }
+            | Self::UnknownContext { position, .. }
+            | Self::UnknownUnit { position, .. }
+            | Self::DanglingContinuation { position, .. }
+            | Self::ContinuationReused { position, .. }
+            | Self::UnreferencedContinuation { position, .. }
+            | Self::NestedContinuation { position, .. } => Some(position),
+            Self::LimitExceeded { .. }
+            | Self::InvalidPackage { .. }
+            | Self::InvalidUrl { .. }
+            | Self::InvalidDecimals { .. } => None,
+        }
+    }
+}
+
 /// An error applying a transformation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

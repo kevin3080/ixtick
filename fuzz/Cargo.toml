@@ -69,3 +69,10 @@ path = "fuzz_targets/decode_document.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "line_columns"
+path = "fuzz_targets/line_columns.rs"
+test = false
+doc = false
+bench = false

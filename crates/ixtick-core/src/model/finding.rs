@@ -23,7 +23,8 @@ pub struct Finding {
     pub rule: Rule,
     /// What breaks it, for a person to read.
     pub message: String,
-    /// Byte offset in the document where it was found, when it has one place.
+    /// Byte offset in the input where it was found, whatever its encoding, when it has
+    /// one place; [`line_columns`](crate::line_columns) gives its line and column.
     pub position: Option<u64>,
 }
 

@@ -54,6 +54,7 @@ pub use model::{
 };
 pub use profile::{Profile, UnknownRegulator};
 pub use validate::{CalculationMode, Validator};
+pub use xml::lines::{LineColumn, line_columns};
 
 /// Reads an Inline XBRL document as generic XBRL, with the default [`Limits`]. Use
 /// [`Profile::reader`] to read it with a regulator's extensions, many documents, or
@@ -83,8 +84,9 @@ pub fn read_inline(input: &[u8]) -> Result<Report> {
 
 /// The text of an XML document in UTF-8, decoded as the readers decode it: a UTF-8
 /// document as it is, and a UTF-16 one, of either byte order and with or without a
-/// byte order mark, without that mark. The byte positions in the errors and findings
-/// of a document refer to this text, so turn them into lines and columns over it.
+/// byte order mark, without that mark. The byte positions in errors and findings are
+/// offsets in the input, not in this text: [`line_columns`] turns them into lines and
+/// columns.
 ///
 /// ```
 /// let mut utf16 = vec![0xFF, 0xFE];

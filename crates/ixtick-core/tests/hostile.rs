@@ -504,6 +504,155 @@ fn decoding_a_document_never_fails_without_an_error() {
     );
 }
 
+/// The length of the byte order mark the UTF-16 documents of these tests start with.
+const UTF_16_BOM_BYTES: u64 = 2;
+
+/// The text of `text` before its byte `offset` in UTF-8, which must fall on a character
+/// boundary.
+fn utf_8_prefix(text: &str, offset: u64) -> &str {
+    usize::try_from(offset)
+        .ok()
+        .and_then(|end| text.get(..end))
+        .unwrap_or_else(|| panic!("byte {offset} is not a character boundary of the text"))
+}
+
+/// The offset in `text` written in UTF-16 after a byte order mark of the byte at
+/// `offset` of `text` in UTF-8.
+fn utf_16_offset(text: &str, offset: u64) -> u64 {
+    let units = u64::try_from(utf_8_prefix(text, offset).encode_utf16().count()).unwrap();
+    UTF_16_BOM_BYTES + 2 * units
+}
+
+/// The byte offset an error message gives after `at byte`.
+fn byte_in(message: &str) -> u64 {
+    let (_, after) = message.split_once("at byte ").unwrap();
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+fn fact_offsets(report: &Report) -> Vec<u64> {
+    report
+        .facts
+        .iter()
+        .filter_map(|fact| fact.inline.as_ref().map(|inline| inline.offset))
+        .collect()
+}
+
+#[test]
+fn positions_in_utf_16_documents_are_byte_offsets_in_the_input() {
+    let text = utf_16_text()
+        .replace("<body>", "<body>\u{1F600}\r\n")
+        .replace("contextRef=\"c\" >", "contextRef=\"c\" bogus=\"1\">");
+    let utf_8 = read_bytes(text.clone().into_bytes()).unwrap();
+    let in_utf_16 = |offsets: Vec<u64>| -> Vec<u64> {
+        offsets
+            .into_iter()
+            .map(|offset| utf_16_offset(&text, offset))
+            .collect()
+    };
+    let findings = |report: &Report| -> Vec<u64> {
+        report
+            .findings
+            .iter()
+            .filter_map(|finding| finding.position)
+            .collect()
+    };
+    assert_eq!(findings(&utf_8).len(), 1, "{:?}", utf_8.findings);
+    for big_endian in [false, true] {
+        let report = read_bytes(utf_16(&text, big_endian, true)).unwrap();
+        assert_eq!(fact_offsets(&report), in_utf_16(fact_offsets(&utf_8)));
+        assert_eq!(findings(&report), in_utf_16(findings(&utf_8)));
+    }
+    let broken = text.replace("caf\u{e9}", "caf\u{FFFE}");
+    let position = |result: Result<Report>| match result {
+        Err(Error::Xml { position, .. }) => position,
+        other => panic!("not an XML error: {other:?}"),
+    };
+    let in_utf_8 = position(read_bytes(broken.clone().into_bytes()));
+    let in_input = position(read_bytes(utf_16(&broken, false, true)));
+    assert_eq!(in_input, utf_16_offset(&broken, in_utf_8));
+}
+
+#[test]
+fn positions_of_a_utf_16_taxonomy_document_are_byte_offsets_in_it() {
+    let linkbase = format!("{LINKBASE}\u{1F600}<!--\u{FFFE}--></link:linkbase>");
+    let messages = |linkbase: Vec<u8>| -> Vec<String> {
+        let source: HashMap<String, Vec<u8>> = HashMap::from([
+            (
+                "file:///filing/ex.xsd".to_owned(),
+                schema(&["lab.xml".to_owned()], "").into_bytes(),
+            ),
+            ("file:///filing/lab.xml".to_owned(), linkbase),
+        ]);
+        TaxonomyLoader::new(&source)
+            .load(&["ex.xsd".to_owned()], BASE)
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect()
+    };
+    let in_utf_8 = messages(linkbase.clone().into_bytes());
+    let in_input = messages(utf_16(&linkbase, false, true));
+    assert_eq!(in_utf_8.len(), 1, "{in_utf_8:?}");
+    assert_eq!(
+        byte_in(&in_input[0]),
+        utf_16_offset(&linkbase, byte_in(&in_utf_8[0]))
+    );
+}
+
+#[test]
+fn positions_of_many_facts_in_a_utf_16_document_are_translated_in_linear_time() {
+    let facts = 20_000;
+    let fact = "<ix:nonNumeric name=\"ex:T\" contextRef=\"c\">\u{1F600}</ix:nonNumeric>\n";
+    let text = utf_16_text().replace(
+        "<ix:nonNumeric name=\"ex:T\" contextRef=\"c\" >caf\u{e9}</ix:nonNumeric>",
+        &fact.repeat(facts),
+    );
+    let bytes = utf_16(&text, false, true);
+    let report = within(SMALL, move || ixtick_core::read_inline(&bytes)).unwrap();
+    let offsets = fact_offsets(&report);
+    assert_eq!(offsets.len(), facts);
+    let last = text.rfind("<ix:nonNumeric").unwrap() as u64;
+    assert_eq!(offsets.last().copied(), Some(utf_16_offset(&text, last)));
+}
+
+#[test]
+fn positions_in_a_utf_16_catalog_are_byte_offsets_in_it() {
+    let catalog = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\u{1F600}\u{FFFE}</catalog>";
+    let message = |bytes: &[u8]| -> String {
+        match TaxonomyPackage::read(archive(&[
+            ("t/META-INF/taxonomyPackage.xml", METADATA),
+            ("t/META-INF/catalog.xml", bytes),
+        ])) {
+            Err(Error::InvalidPackage { message, .. }) => message,
+            other => panic!("not a package error: {other:?}"),
+        }
+    };
+    let in_utf_8 = byte_in(&message(catalog.as_bytes()));
+    let in_input = byte_in(&message(&utf_16(catalog, true, true)));
+    assert_eq!(in_input, utf_16_offset(catalog, in_utf_8));
+}
+
+#[test]
+fn many_lines_and_columns_are_found_in_linear_time() {
+    let line = "<a>\u{1F600}\u{e9}</a>\r\n";
+    let bytes = utf_16(&line.repeat(100_000), true, true);
+    let length = bytes.len() as u64;
+    let offsets: Vec<u64> = (0..200_000)
+        .map(|index| length - 1 - index * 7 % length)
+        .collect();
+    let places = within(SMALL, move || ixtick_core::line_columns(&bytes, &offsets));
+    assert_eq!(places.len(), 200_000);
+    assert_eq!(
+        places[0],
+        ixtick_core::LineColumn {
+            line: 100_001,
+            column: 1
+        }
+    );
+}
+
 #[test]
 fn exact_values_with_trailing_zeros_are_read() {
     let report = read("numbers/trailing-zeros-beyond-precision.htm").unwrap();
