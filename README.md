@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/kevin3080/ixtick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kevin3080/ixtick/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/kevin3080/ixtick/badge)](https://scorecard.dev/viewer/?uri=github.com/kevin3080/ixtick)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/kevin3080/ixtick/blob/main/LICENSE)
 
 Exact, validated Inline XBRL processing, written in Rust.
 
@@ -29,7 +29,7 @@ milliseconds, well over an order of magnitude faster than [Arelle](https://arell
 while producing the same facts. They were measured on 2026-12-20 with ixtick 0.0.0 (not
 yet released) and Arelle 2.49.0. Validation is not compared yet: that waits for a
 benchmark where both check the same rules. Methodology, memory use and how to reproduce
-the numbers are in [`docs/benchmarks.md`](docs/benchmarks.md).
+the numbers are in [`docs/benchmarks.md`](https://github.com/kevin3080/ixtick/blob/main/docs/benchmarks.md).
 
 <!-- results:begin -->
 
@@ -49,7 +49,7 @@ With a [Rust toolchain](https://rustup.rs) and any Inline XBRL document; the exa
 use the primary `.htm` of a 10-K downloaded from EDGAR:
 
 ```sh
-cargo install --git https://github.com/kevin3080/ixtick ixtick-cli
+cargo install --git https://github.com/kevin3080/ixtick ixtick
 ixtick extract aapl-20260926.htm --regulator sec --pretty
 ```
 
@@ -80,7 +80,7 @@ resolved, and with where it starts in the document and how it was displayed:
 ```
 
 Values are strings so they stay exact. The output format is versioned and described by
-a [JSON Schema](crates/ixtick-cli/schema/extract-v1.schema.json). With
+a [JSON Schema](https://github.com/kevin3080/ixtick/blob/main/crates/ixtick-cli/schema/extract-v1.schema.json). With
 `--format ndjson` each line is one fact, ready for `jq`, DuckDB or Polars:
 
 ```sh
@@ -230,7 +230,7 @@ Planned, in this order; none of it is implemented yet:
 ixtick is tested against the official
 [Inline XBRL 1.1 conformance suite](https://specifications.xbrl.org/work-product-index-inline-xbrl-inline-xbrl-1.1.html)
 of XBRL International. Results by group, what is out of scope and what the failures
-mean are in [`docs/conformance.md`](docs/conformance.md).
+mean are in [`docs/conformance.md`](https://github.com/kevin3080/ixtick/blob/main/docs/conformance.md).
 
 <!-- conformance:begin -->
 
@@ -240,11 +240,11 @@ ixtick passes **195 of the 262 cases** in scope (74 %). Another 157 cases test f
 
 ## Design
 
-Significant design decisions are recorded in [`docs/adr`](docs/adr/README.md).
+Significant design decisions are recorded in [`docs/adr`](https://github.com/kevin3080/ixtick/blob/main/docs/adr/README.md).
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/kevin3080/ixtick/blob/main/LICENSE).
 
 ixtick is not affiliated with or endorsed by XBRL International, the SEC or any other
 regulator.

@@ -289,7 +289,7 @@ def main() -> int:
         print(f"GNU time is required at {GNU_TIME} to measure peak memory", file=sys.stderr)
         return 2
     subprocess.run(
-        ["cargo", "build", "--release", "--quiet", "--package", "ixtick-cli"],
+        ["cargo", "build", "--release", "--quiet", "--package", "ixtick"],
         cwd=REPO_ROOT,
         check=True,
     )

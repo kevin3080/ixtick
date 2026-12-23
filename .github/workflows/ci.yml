@@ -94,6 +94,24 @@ jobs:
       - run: cargo build --package ixtick-core --target wasm32-unknown-unknown --all-features
       - run: cargo build --package ixtick-core --target wasm32-unknown-unknown --no-default-features
 
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # rust-toolchain.toml selects stable, so the version declared as rust-version in
+      # Cargo.toml is installed and named explicitly with `cargo +`.
+      - name: Check with the rust-version of Cargo.toml
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-features
+          cargo "+$msrv" check --workspace --no-default-features
+
   semver:
     name: API compatibility (semver-checks)
     if: github.event_name == 'pull_request'
