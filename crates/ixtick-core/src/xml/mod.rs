@@ -2,7 +2,9 @@
 //!
 //! Input is untrusted. The reader never resolves external entities, DTDs or any
 //! network reference, never expands entities declared in a document type
-//! declaration, and enforces the configured [`Limits`] on size and nesting.
+//! declaration, and enforces the configured [`Limits`] on size and nesting. It rejects
+//! characters outside the `Char` production of XML 1.0, written as they are or as
+//! character references.
 
 pub(crate) mod names;
 
@@ -34,6 +36,9 @@ pub(crate) struct XmlReader<'i> {
 impl<'i> XmlReader<'i> {
     pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
         limits.check(Limit::DocumentBytes, input.len())?;
+        if let Some((position, character)) = forbidden_character(input) {
+            return Err(not_allowed("character", character, position));
+        }
         let mut inner = NsReader::from_reader(input);
         inner
             .resolver_mut()
@@ -73,6 +78,10 @@ impl<'i> XmlReader<'i> {
             .map_err(|error| self.xml_error(&error))?;
         match &event {
             Event::Start(start) => {
+                if let Some((offset, character)) = forbidden_reference(start.as_ref().as_bytes()) {
+                    let position = self.event_start.saturating_add(1).saturating_add(offset);
+                    return Err(not_allowed("character reference to", character, position));
+                }
                 self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
                 self.enter_language(start)?;
@@ -343,6 +352,14 @@ impl<'i> XmlReader<'i> {
             .resolve_char_ref()
             .map_err(|error| self.xml_error(&error))?
         {
+            if !is_xml_char(character) {
+                let character = u32::from(character);
+                return Err(not_allowed(
+                    "character reference to",
+                    character,
+                    self.position(),
+                ));
+            }
             return Ok(Cow::Owned(character.to_string()));
         }
         let name = reference.xml10_content();
@@ -367,6 +384,114 @@ impl<'i> XmlReader<'i> {
             message: error.to_string(),
             position: self.inner.error_position(),
         }
+    }
+}
+
+/// The offset and code point of the first character of `input` outside the `Char`
+/// production of XML 1.0: a C0 control other than tab, line feed and carriage return,
+/// or U+FFFE or U+FFFF. Surrogates cannot occur in valid UTF-8.
+///
+/// It checks bytes, which is right only for UTF-8, where no byte of a multibyte
+/// sequence is below 0x80: a document in another encoding must be decoded to UTF-8
+/// before it reaches the reader.
+fn forbidden_character(input: &[u8]) -> Option<(u64, u32)> {
+    // Blocks checked without branching let the compiler use vector instructions, so
+    // the scan stays a small part of reading a large document; only a block that may
+    // hold such a character is checked byte by byte.
+    let (blocks, tail) = input.as_chunks::<64>();
+    for (index, block) in blocks.iter().enumerate() {
+        if block.iter().fold(0, |found, byte| found | suspect(*byte)) != 0 {
+            let start = index.saturating_mul(64);
+            if let Some(found) = first_from(input, start..start.saturating_add(64)) {
+                return Some(found);
+            }
+        }
+    }
+    first_from(input, input.len().saturating_sub(tail.len())..input.len())
+}
+
+/// 1 when `byte` may start a character XML does not allow, otherwise 0: a byte below
+/// 0x20 other than tab, line feed and carriage return, or 0xEF, which leads U+FFFE and
+/// U+FFFF. It is computed without branches, so that blocks of bytes are checked with
+/// vector instructions.
+fn suspect(byte: u8) -> u8 {
+    u8::from(byte < 0x20)
+        & u8::from(byte != b'\t')
+        & u8::from(byte != b'\n')
+        & u8::from(byte != b'\r')
+        | u8::from(byte == 0xEF)
+}
+
+/// The first character XML does not allow that starts at an offset in `offsets`.
+fn first_from(input: &[u8], offsets: std::ops::Range<usize>) -> Option<(u64, u32)> {
+    offsets.into_iter().find_map(|offset| {
+        let character = match input.get(offset..)? {
+            [byte @ (0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F), ..] => u32::from(*byte),
+            [0xEF, 0xBF, 0xBE, ..] => 0xFFFE,
+            [0xEF, 0xBF, 0xBF, ..] => 0xFFFF,
+            _ => return None,
+        };
+        Some((u64::try_from(offset).unwrap_or(u64::MAX), character))
+    })
+}
+
+/// The offset and code point of the first character reference in the start tag
+/// `tag` to a character outside the `Char` production, in any attribute, read or
+/// not. A reference too large for a code point counts as U+FFFFFFFF.
+fn forbidden_reference(tag: &[u8]) -> Option<(u64, u32)> {
+    // Most tags hold no reference: finding none without branching keeps the check of
+    // every start tag cheap.
+    if tag
+        .iter()
+        .fold(0, |found, byte| found | u8::from(*byte == b'&'))
+        == 0
+    {
+        return None;
+    }
+    let mut rest = tag;
+    let mut offset = 0_usize;
+    while let Some(start) = rest.iter().position(|byte| *byte == b'&') {
+        offset = offset.saturating_add(start);
+        let after = rest.get(start.saturating_add(1)..).unwrap_or_default();
+        let Some(reference) = after.strip_prefix(b"#") else {
+            offset = offset.saturating_add(1);
+            rest = after;
+            continue;
+        };
+        let (digits, radix) = match reference.strip_prefix(b"x") {
+            Some(hex) => (hex, 16),
+            None => (reference, 10),
+        };
+        let end = digits.iter().position(|byte| *byte == b';');
+        let value = end.and_then(|end| digits.get(..end)).and_then(|digits| {
+            let digits = std::str::from_utf8(digits).ok()?;
+            Some(u32::from_str_radix(digits, radix).unwrap_or(u32::MAX))
+        });
+        if let Some(value) = value
+            && !char::from_u32(value).is_some_and(is_xml_char)
+        {
+            return Some((u64::try_from(offset).unwrap_or(u64::MAX), value));
+        }
+        offset = offset.saturating_add(2);
+        rest = reference;
+    }
+    None
+}
+
+/// Whether `character` is in the `Char` production of XML 1.0.
+fn is_xml_char(character: char) -> bool {
+    matches!(
+        character,
+        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..
+    )
+}
+
+/// The error for a character XML does not allow, named by its code point so that the
+/// message never carries the character itself.
+fn not_allowed(what: &str, character: u32, position: u64) -> Error {
+    Error::Xml {
+        message: format!("{what} U+{character:04X} is not allowed in XML"),
+        position,
     }
 }
 
@@ -425,7 +550,10 @@ mod tests {
     }
 
     fn first_error(xml: &[u8], limits: Limits) -> Option<Error> {
-        let mut reader = XmlReader::new(xml, limits).unwrap();
+        let mut reader = match XmlReader::new(xml, limits) {
+            Ok(reader) => reader,
+            Err(error) => return Some(error),
+        };
         std::iter::from_fn(|| match reader.next() {
             Ok(Event::Eof) => None,
             event => Some(event),
@@ -493,6 +621,56 @@ mod tests {
             first_error(b"<a>&#xFFFFFFFF;</a>", Limits::default()),
             Some(Error::Xml { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_characters_outside_the_xml_char_production() {
+        let cases: [(&[u8], &str, u64); 7] = [
+            (b"<a>a\x01b</a>", "character U+0001", 4),
+            (b"<a x='\x1f'/>", "character U+001F", 6),
+            (b"<a><!-- \x0b --></a>", "character U+000B", 8),
+            ("<a>\u{FFFE}</a>".as_bytes(), "character U+FFFE", 3),
+            (b"<a>&#xFFFF;</a>", "character reference to U+FFFF", 11),
+            (
+                b"<a><b unread='a&#x1;'/></a>",
+                "character reference to U+0001",
+                15,
+            ),
+            (
+                b"<a><b c='&#99999999999;'/></a>",
+                "character reference to U+FFFFFFFF",
+                9,
+            ),
+        ];
+        for (xml, message, position) in cases {
+            let error = first_error(xml, Limits::default());
+            let expected = Error::Xml {
+                message: format!("{message} is not allowed in XML"),
+                position,
+            };
+            assert_eq!(error, Some(expected), "{xml:?}");
+        }
+    }
+
+    #[test]
+    fn finds_forbidden_characters_at_any_offset() {
+        for at in 0..140 {
+            for (character, encoded) in [(0x01, "\u{1}"), (0x1F, "\u{1F}"), (0xFFFE, "\u{FFFE}")] {
+                let input = format!("{}{encoded}\t\n\r\u{EFFF}{}", "a".repeat(at), "b".repeat(9));
+                let at = u64::try_from(at).unwrap();
+                assert_eq!(forbidden_character(input.as_bytes()), Some((at, character)));
+            }
+        }
+        assert_eq!(
+            forbidden_character("\t\n\r\u{EFFF}\u{FFFD}é€😀".repeat(5).as_bytes()),
+            None
+        );
+    }
+
+    #[test]
+    fn accepts_whitespace_references_and_references_in_character_data() {
+        let xml = "<a b='&#x9;&#10;&#xD;&#xE9;'>&#x9;\u{1F600}<![CDATA[&#x1;]]><!-- &#x1; --></a>";
+        assert_eq!(first_error(xml.as_bytes(), Limits::default()), None);
     }
 
     #[test]
