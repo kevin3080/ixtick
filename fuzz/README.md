@@ -12,6 +12,7 @@ a panic, an infinite loop or unbounded memory use.
 | `transforms` | Text given to every registered transformation |
 | `taxonomy` | A schema and, after the first zero byte, a linkbase it can refer to as `ex_lab.xml`, loaded as a taxonomy |
 | `package` | Any bytes, read as a taxonomy package (ZIP) and loaded as a taxonomy from its entry points |
+| `decode_document` | Any bytes, decoded as the text of an XML document; text decoded from UTF-16 must be valid UTF-8 |
 
 ## Running
 

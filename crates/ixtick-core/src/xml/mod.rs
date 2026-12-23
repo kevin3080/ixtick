@@ -6,6 +6,7 @@
 //! characters outside the `Char` production of XML 1.0, written as they are or as
 //! character references.
 
+pub(crate) mod encoding;
 pub(crate) mod names;
 
 use std::borrow::Cow;
@@ -22,19 +23,25 @@ use crate::{
     limits::{Limit, Limits},
     model::QName,
 };
+pub(crate) use encoding::Document;
 use names::{Elements, Name};
 
 pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
+    document: &'i Document<'i>,
     limits: Limits,
     depth: usize,
+    /// Whether the root element has started, since a document has exactly one.
+    rooted: bool,
     event_start: u64,
     /// The `xml:lang` values in scope, each with the depth of the element declaring it.
     languages: Vec<(usize, String)>,
 }
 
 impl<'i> XmlReader<'i> {
-    pub(crate) fn new(input: &'i [u8], limits: Limits) -> Result<Self> {
+    /// A reader of `document`, which [`Document::decode`] has turned into UTF-8.
+    pub(crate) fn new(document: &'i Document<'i>, limits: Limits) -> Result<Self> {
+        let input = document.text();
         limits.check(Limit::DocumentBytes, input.len())?;
         if let Some((position, character)) = forbidden_character(input) {
             return Err(not_allowed("character", character, position));
@@ -48,8 +55,10 @@ impl<'i> XmlReader<'i> {
         config.check_end_names = true;
         Ok(Self {
             inner,
+            document,
             limits,
             depth: 0,
+            rooted: false,
             event_start: 0,
             languages: Vec::new(),
         })
@@ -82,9 +91,27 @@ impl<'i> XmlReader<'i> {
                     let position = self.event_start.saturating_add(1).saturating_add(offset);
                     return Err(not_allowed("character reference to", character, position));
                 }
+                if self.depth == 0 && self.rooted {
+                    return Err(self.not_well_formed("the document has a second root element"));
+                }
+                self.rooted = true;
                 self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
                 self.enter_language(start)?;
+            }
+            Event::Text(text)
+                if self.depth == 0
+                    && !text
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) =>
+            {
+                return Err(self.not_well_formed("text outside the root element"));
+            }
+            Event::CData(_) | Event::GeneralRef(_) if self.depth == 0 => {
+                return Err(self.not_well_formed("text outside the root element"));
+            }
+            Event::Eof if !self.rooted => {
+                return Err(self.not_well_formed("the document has no root element"));
             }
             Event::End(_) => {
                 if self
@@ -98,6 +125,12 @@ impl<'i> XmlReader<'i> {
             }
             Event::GeneralRef(reference) => {
                 self.resolve_reference(reference)?;
+            }
+            Event::Decl(declaration) => {
+                if let Some(declared) = declaration.encoding() {
+                    let declared = declared.map_err(|error| self.xml_error(&error.into()))?;
+                    self.document.check_declared(&declared, self.event_start)?;
+                }
             }
             _ => {}
         }
@@ -371,6 +404,13 @@ impl<'i> XmlReader<'i> {
             })
     }
 
+    fn not_well_formed(&self, message: &str) -> Error {
+        Error::Xml {
+            message: message.to_owned(),
+            position: self.event_start,
+        }
+    }
+
     fn xml_error(&self, error: &quick_xml::Error) -> Error {
         // The resolver fails as it adds the declaration one past its maximum.
         if let quick_xml::Error::Namespace(NamespaceError::TooManyBindings(max)) = error {
@@ -502,8 +542,14 @@ mod tests {
 
     use names::{XBRLI, ix, xbrli};
 
+    /// A reader of `xml`, whose decoded document lives until the test ends.
+    fn read_with(xml: &[u8], limits: Limits) -> Result<XmlReader<'_>> {
+        let document = Box::leak(Box::new(Document::decode(xml, &limits)?));
+        XmlReader::new(document, limits)
+    }
+
     fn reader(xml: &str) -> XmlReader<'_> {
-        XmlReader::new(xml.as_bytes(), Limits::default()).unwrap()
+        read_with(xml.as_bytes(), Limits::default()).unwrap()
     }
 
     fn first_start<'i>(reader: &mut XmlReader<'i>) -> BytesStart<'i> {
@@ -550,7 +596,7 @@ mod tests {
     }
 
     fn first_error(xml: &[u8], limits: Limits) -> Option<Error> {
-        let mut reader = match XmlReader::new(xml, limits) {
+        let mut reader = match read_with(xml, limits) {
             Ok(reader) => reader,
             Err(error) => return Some(error),
         };
@@ -668,6 +714,26 @@ mod tests {
     }
 
     #[test]
+    fn a_document_has_exactly_one_root_element_and_no_text_outside_it() {
+        for (xml, expected) in [
+            ("", "the document has no root element"),
+            ("hello", "text outside the root element"),
+            ("<!-- c --> <?p?>", "the document has no root element"),
+            ("<a/>x", "text outside the root element"),
+            ("<a/>&amp;", "text outside the root element"),
+            ("<a/><b/>", "the document has a second root element"),
+        ] {
+            let message = match first_error(xml.as_bytes(), Limits::default()) {
+                Some(Error::Xml { message, .. }) => message,
+                other => format!("{other:?}"),
+            };
+            assert_eq!(message, expected, "{xml:?}");
+        }
+        let prolog = "\u{FEFF}<?xml version='1.0'?>\n<!-- c -->\r\n\t<a>x</a>\n<!-- d -->\n";
+        assert_eq!(first_error(prolog.as_bytes(), Limits::default()), None);
+    }
+
+    #[test]
     fn accepts_whitespace_references_and_references_in_character_data() {
         let xml = "<a b='&#x9;&#10;&#xD;&#xE9;'>&#x9;\u{1F600}<![CDATA[&#x1;]]><!-- &#x1; --></a>";
         assert_eq!(first_error(xml.as_bytes(), Limits::default()), None);
@@ -687,7 +753,7 @@ mod tests {
             ..Limits::default()
         };
         assert!(matches!(
-            XmlReader::new(b"<a></a>", limits),
+            read_with(b"<a></a>", limits),
             Err(Error::LimitExceeded {
                 limit: Limit::DocumentBytes,
                 ..
@@ -704,7 +770,7 @@ mod tests {
     }
 
     fn read_all(xml: &str, limits: Limits) -> Result<()> {
-        let mut reader = XmlReader::new(xml.as_bytes(), limits)?;
+        let mut reader = read_with(xml.as_bytes(), limits)?;
         while !matches!(reader.next()?, Event::Eof) {}
         Ok(())
     }
@@ -738,7 +804,7 @@ mod tests {
             max_depth: 2,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(b"<a><b><c/></b></a>", limits).unwrap();
+        let mut reader = read_with(b"<a><b><c/></b></a>", limits).unwrap();
         let error = loop {
             if let Err(error) = reader.next() {
                 break error;
@@ -780,7 +846,7 @@ mod tests {
             max_text_bytes: 3,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(b"<a>abcd</a>", limits).unwrap();
+        let mut reader = read_with(b"<a>abcd</a>", limits).unwrap();
         first_start(&mut reader);
         assert!(matches!(
             reader.read_text(),
@@ -869,7 +935,7 @@ mod tests {
             max_attribute_bytes: 2,
             ..Limits::default()
         };
-        let mut reader = XmlReader::new(br#"<a id="abc"/>"#, limits).unwrap();
+        let mut reader = read_with(br#"<a id="abc"/>"#, limits).unwrap();
         let start = first_start(&mut reader);
         assert!(matches!(
             reader.attribute(&start, names::ID),

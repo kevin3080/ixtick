@@ -22,7 +22,7 @@ use crate::{
     transform::TransformRegistry,
     validate,
     xml::{
-        XmlReader,
+        Document, XmlReader,
         names::{self, IX, LINK, ix::Element, link, xbrli, xlink},
     },
 };
@@ -137,7 +137,8 @@ impl Reader {
     /// Returns an [`Error`] when the document is not well-formed, breaks the Inline
     /// XBRL or XBRL rules, uses a format the registry does not know, or exceeds a limit.
     pub fn read(&self, input: &[u8]) -> Result<Report> {
-        let mut reader = XmlReader::new(input, self.limits)?;
+        let document = Document::decode(input, &self.limits)?;
+        let mut reader = XmlReader::new(&document, self.limits)?;
         let mut builder = ReportBuilder::new(&self.transforms, self.limits, self.target.as_deref());
         builder.read_body(&mut reader, false)?;
         builder.finish()
