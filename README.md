@@ -45,11 +45,22 @@ xychart-beta
 
 ## Try it
 
-With a [Rust toolchain](https://rustup.rs) and any Inline XBRL document; the examples
-use the primary `.htm` of a 10-K downloaded from EDGAR:
+Install the `ixtick` command with Cargo, which needs a
+[Rust toolchain](https://rustup.rs), or with pip, which installs a prebuilt binary:
 
 ```sh
-cargo install --git https://github.com/kevin3080/ixtick ixtick
+cargo install ixtick
+pip install ixtick
+```
+
+The Python package ships only the command; it has no Python API yet.
+`cargo install --git https://github.com/kevin3080/ixtick ixtick` installs the latest
+`main`.
+
+Then run it on any Inline XBRL document; the examples use the primary `.htm` of a 10-K
+downloaded from EDGAR:
+
+```sh
 ixtick extract aapl-20260926.htm --regulator sec --pretty
 ```
 
