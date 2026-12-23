@@ -2,71 +2,44 @@
 #![cfg(feature = "serde")]
 #![allow(clippy::unwrap_used, reason = "a test fails loudly on purpose")]
 
-use std::str::FromStr;
+use ixtick_core::Report;
 
-use ixtick_core::{
-    Context, Decimals, Entity, Fact, FactValue, Footnote, InlineSource, Period, PeriodDate, QName,
-    Relationship, Report, Unit,
-};
-use rust_decimal::Decimal;
-
-const GAAP: &str = "http://fasb.org/us-gaap/2025";
-
-fn report_with(value: Decimal) -> Report {
-    let date = jiff::civil::date(2026, 9, 26);
-    Report {
-        schema_refs: vec!["aapl-20260926.xsd".into()],
-        contexts: vec![Context {
-            id: "c-1".into(),
-            entity: Entity {
-                scheme: "http://www.sec.gov/CIK".into(),
-                identifier: "0000320193".into(),
-                segment: vec![],
-            },
-            period: Period::Instant(PeriodDate::Date(date)),
-            scenario: vec![],
-        }],
-        units: vec![Unit {
-            id: "usd".into(),
-            numerators: vec![QName::new("http://www.xbrl.org/2003/iso4217", "USD")],
-            denominators: vec![],
-        }],
-        facts: vec![Fact {
-            id: Some("f-1".into()),
-            concept: QName::new(GAAP, "Assets").with_prefix("us-gaap"),
-            context_ref: "c-1".into(),
-            unit_ref: Some("usd".into()),
-            value: FactValue::Numeric(value),
-            decimals: Some(Decimals::Places(-6)),
-            language: None,
-            inline: Some(InlineSource {
-                scale: Some(6),
-                ..InlineSource::default()
-            }),
-        }],
-        footnotes: vec![Footnote {
-            id: "n-1".into(),
-            role: Footnote::DEFAULT_ROLE.into(),
-            language: Some("en-US".into()),
-            title: None,
-            content: "Restated <b>2025</b>.".into(),
-        }],
-        relationships: vec![Relationship {
-            arcrole: Relationship::FACT_FOOTNOTE.into(),
-            link_role: Relationship::DEFAULT_LINK_ROLE.into(),
-            from: vec!["f-1".into()],
-            to: vec!["n-1".into()],
-            order: Some(Decimal::new(250, 2)),
-        }],
-        warnings: vec![],
-        findings: vec![],
-    }
+/// A report with a value in every part of the model: a context, a unit, a numeric
+/// fact with its Inline XBRL details, a footnote and a relationship to it.
+fn report_with(value: &str) -> Report {
+    let html = format!(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"
+            xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+            xmlns:xbrli="http://www.xbrl.org/2003/instance"
+            xmlns:link="http://www.xbrl.org/2003/linkbase"
+            xmlns:xlink="http://www.w3.org/1999/xlink"
+            xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+            xmlns:us-gaap="http://fasb.org/us-gaap/2025"><body>
+          <ix:header>
+            <ix:references><link:schemaRef xlink:type="simple" xlink:href="aapl-20260926.xsd"/></ix:references>
+            <ix:resources>
+              <xbrli:context id="c-1">
+                <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier></xbrli:entity>
+                <xbrli:period><xbrli:instant>2026-09-26</xbrli:instant></xbrli:period>
+              </xbrli:context>
+              <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
+              <ix:relationship fromRefs="f-1" toRefs="n-1" order="2.50"/>
+            </ix:resources>
+          </ix:header>
+          <ix:nonFraction id="f-1" name="us-gaap:Assets" contextRef="c-1" unitRef="usd"
+            decimals="-6" scale="0">{value}</ix:nonFraction>
+          <ix:footnote id="n-1" xml:lang="en-US">Restated <b>2025</b>.</ix:footnote>
+        </body></html>"#
+    );
+    let report = ixtick_core::read_inline(html.as_bytes()).unwrap();
+    assert_eq!(report.findings, []);
+    assert_eq!((report.footnotes.len(), report.relationships.len()), (1, 1));
+    report
 }
 
 #[test]
 fn numeric_values_are_serialized_as_exact_strings() {
-    let value = Decimal::from_str("50642000000000.1234567").unwrap();
-    let json = serde_json::to_value(report_with(value)).unwrap();
+    let json = serde_json::to_value(report_with("50642000000000.1234567")).unwrap();
     let serialized = json
         .pointer("/facts/0/value/Numeric")
         .and_then(serde_json::Value::as_str);
@@ -75,7 +48,7 @@ fn numeric_values_are_serialized_as_exact_strings() {
 
 #[test]
 fn report_round_trips_through_json() {
-    let report = report_with(Decimal::from_str("391035000000").unwrap());
+    let report = report_with("391035000000");
     let json = serde_json::to_string(&report).unwrap();
     assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), report);
 }
@@ -102,10 +75,8 @@ fn taxonomy_round_trips_through_json() {
         </xs:schema>"#
             .to_vec(),
     )]);
-    let report = Report {
-        schema_refs: vec!["ex.xsd".into()],
-        ..Report::default()
-    };
+    let mut report = Report::default();
+    report.schema_refs = vec!["ex.xsd".into()];
     let taxonomy = ixtick_core::load_taxonomy(&report, "file:///f/r.htm", &source).unwrap();
     let json = serde_json::to_string(&taxonomy).unwrap();
     assert_eq!(

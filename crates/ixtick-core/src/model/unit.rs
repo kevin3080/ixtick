@@ -8,6 +8,7 @@ use super::QName;
 /// numerators and denominators, such as `iso4217:USD/xbrli:shares`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Unit {
     /// The unit identifier referenced by facts.
     pub id: String,
@@ -17,6 +18,26 @@ pub struct Unit {
     pub denominators: Vec<QName>,
 }
 
+impl Unit {
+    /// A unit of `numerators` divided by `denominators`, which are empty for a simple
+    /// unit.
+    ///
+    /// ```
+    /// use ixtick_core::{QName, Unit};
+    ///
+    /// let usd = QName::new("http://www.xbrl.org/2003/iso4217", "USD").with_prefix("iso4217");
+    /// assert_eq!(Unit::new("usd", vec![usd], vec![]).to_string(), "iso4217:USD");
+    /// ```
+    #[must_use]
+    pub fn new(id: impl Into<String>, numerators: Vec<QName>, denominators: Vec<QName>) -> Self {
+        Self {
+            id: id.into(),
+            numerators,
+            denominators,
+        }
+    }
+}
+
 /// Formats the measures as `a*b/c*d`.
 ///
 /// ```
@@ -24,7 +45,7 @@ pub struct Unit {
 ///
 /// let usd = QName::new("http://www.xbrl.org/2003/iso4217", "USD").with_prefix("iso4217");
 /// let shares = QName::new("http://www.xbrl.org/2003/instance", "shares").with_prefix("xbrli");
-/// let unit = Unit { id: "usdPerShare".into(), numerators: vec![usd], denominators: vec![shares] };
+/// let unit = Unit::new("usdPerShare", vec![usd], vec![shares]);
 /// assert_eq!(unit.to_string(), "iso4217:USD/xbrli:shares");
 /// ```
 impl fmt::Display for Unit {
@@ -51,6 +72,18 @@ fn write_measures(f: &mut fmt::Formatter<'_>, measures: &[QName]) -> fmt::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_units_keep_their_measures() {
+        let usd = QName::new("urn:iso4217", "USD");
+        let shares = QName::new("urn:xbrli", "shares");
+        let unit = Unit::new("u", vec![usd.clone()], vec![shares.clone()]);
+        assert_eq!(unit.id, "u");
+        assert_eq!(
+            (unit.numerators, unit.denominators),
+            (vec![usd], vec![shares])
+        );
+    }
 
     fn measure(local_name: &str) -> QName {
         QName::new("http://example.com", local_name).with_prefix("ex")

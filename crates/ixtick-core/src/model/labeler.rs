@@ -9,20 +9,17 @@ use super::{Label, QName, Taxonomy};
 /// use ixtick_core::{Label, QName, Taxonomy};
 ///
 /// let assets = QName::new("urn:ex", "Assets");
-/// let label = |role: &str, language: &str, text: &str| Label {
-///     concept: assets.clone(),
-///     role: role.into(),
-///     language: Some(language.into()),
-///     text: text.into(),
+/// let label = |role: &str, language: &str, text: &str| {
+///     let mut label = Label::new(assets.clone(), role, text);
+///     label.language = Some(language.into());
+///     label
 /// };
-/// let taxonomy = Taxonomy {
-///     labels: vec![
-///         label(Label::STANDARD_ROLE, "es", "Activos"),
-///         label(Label::STANDARD_ROLE, "en-US", "Assets"),
-///         label(Label::TOTAL_ROLE, "en-US", "Total assets"),
-///     ],
-///     ..Taxonomy::default()
-/// };
+/// let mut taxonomy = Taxonomy::default();
+/// taxonomy.labels = vec![
+///     label(Label::STANDARD_ROLE, "es", "Activos"),
+///     label(Label::STANDARD_ROLE, "en-US", "Assets"),
+///     label(Label::TOTAL_ROLE, "en-US", "Total assets"),
+/// ];
 /// let labeler = taxonomy.labeler(Some("en"));
 /// assert_eq!(labeler.text(&assets, None), Some("Assets"));
 /// assert_eq!(labeler.text(&assets, Some(Label::TOTAL_ROLE)), Some("Total assets"));

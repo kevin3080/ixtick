@@ -6,7 +6,7 @@ use std::fmt;
 /// [`Error`](crate::Error) instead.
 ///
 /// ```
-/// use ixtick_core::{Rule, Severity, inline::Reader};
+/// use ixtick_core::{Rule, Severity, Reader};
 ///
 /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>No facts</p></body></html>"#;
 /// let report = Reader::default().read(html)?;

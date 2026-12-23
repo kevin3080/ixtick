@@ -11,8 +11,7 @@ pub(crate) mod lexical;
 
 use std::{collections::HashMap, fmt};
 
-pub use crate::error::TransformError;
-use crate::model::QName;
+use crate::{error::TransformError, model::QName};
 
 /// A format transformation.
 ///
@@ -83,7 +82,7 @@ impl TransformRegistry {
     /// this registry leaves out, so that applying one of them names it.
     ///
     /// ```
-    /// use ixtick_core::{QName, transform::{TransformError, TransformRegistry}};
+    /// use ixtick_core::{QName, TransformError, transform::TransformRegistry};
     ///
     /// let mut registry = TransformRegistry::new();
     /// registry.exclude("urn:example", "example");

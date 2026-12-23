@@ -7,7 +7,7 @@
 //! the list below. See ADR 0004 and ADR 0010.
 
 #[cfg(feature = "sec")]
-pub mod sec;
+pub(crate) mod sec;
 
 use std::fmt;
 

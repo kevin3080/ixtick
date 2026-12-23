@@ -12,6 +12,7 @@ use super::{Finding, QName, TypeDefinition};
 /// downloaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Taxonomy {
     /// Every document read, schemas and linkbases, in the order they were found.
     pub documents: Vec<String>,
@@ -65,19 +66,18 @@ impl Taxonomy {
     /// ```
     /// use ixtick_core::{ConceptArc, QName, Taxonomy};
     ///
-    /// let arc = |priority, prohibited| ConceptArc {
-    ///     link_role: "http://example.com/role/balance".into(),
-    ///     arcrole: ConceptArc::SUMMATION_ITEM.into(),
-    ///     from: QName::new("urn:ex", "Assets"),
-    ///     to: QName::new("urn:ex", "Cash"),
-    ///     order: 1.into(),
-    ///     weight: Some(1.into()),
-    ///     priority,
-    ///     prohibited,
-    ///     preferred_label: None,
-    ///     dimensional: Default::default(),
+    /// let arc = |priority, prohibited| {
+    ///     let mut arc = ConceptArc::new(
+    ///         "http://example.com/role/balance",
+    ///         ConceptArc::SUMMATION_ITEM,
+    ///         QName::new("urn:ex", "Assets"),
+    ///         QName::new("urn:ex", "Cash"),
+    ///     );
+    ///     (arc.weight, arc.priority, arc.prohibited) = (Some(1.into()), priority, prohibited);
+    ///     arc
     /// };
-    /// let taxonomy = Taxonomy { arcs: vec![arc(0, false), arc(1, true)], ..Taxonomy::default() };
+    /// let mut taxonomy = Taxonomy::default();
+    /// taxonomy.arcs = vec![arc(0, false), arc(1, true)];
     /// assert!(taxonomy.network(ConceptArc::SUMMATION_ITEM).is_empty());
     /// ```
     #[must_use]
@@ -126,6 +126,7 @@ impl<'t> Equivalence<'t> {
 /// A concept: an element declared in a taxonomy schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Concept {
     /// The concept name, in the schema's target namespace.
     pub name: QName,
@@ -151,6 +152,9 @@ pub struct Concept {
 }
 
 /// Whether the facts of a concept are measured at an instant or over a duration.
+///
+/// XBRL 2.1 defines only the `instant` and `duration` period types, so the enum is
+/// exhaustive and a `match` on it needs no wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PeriodType {
@@ -161,6 +165,9 @@ pub enum PeriodType {
 }
 
 /// The side of the accounting equation a monetary concept increases.
+///
+/// XBRL 2.1 defines only the `debit` and `credit` balances, so the enum is exhaustive
+/// and a `match` on it needs no wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Balance {
@@ -173,6 +180,7 @@ pub enum Balance {
 /// A role or arcrole a taxonomy defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct RoleType {
     /// The role URI.
     pub uri: String,
@@ -191,6 +199,7 @@ pub struct RoleType {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ConceptArc {
     /// The role of the extended link holding the arc.
     pub link_role: String,
@@ -218,6 +227,7 @@ pub struct ConceptArc {
 /// arcs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct DimensionalAttributes {
     /// The extended link role where the relationships that follow this one are
     /// (`xbrldt:targetRole`); the arc's own role when absent.
@@ -232,6 +242,9 @@ pub struct DimensionalAttributes {
 }
 
 /// The part of a context that holds dimensions.
+///
+/// An XBRL 2.1 context holds dimensions only in its segment or its scenario, so the
+/// enum is exhaustive and a `match` on it needs no wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContextElement {
@@ -249,6 +262,43 @@ impl ConceptArc {
     /// The presentation arcrole.
     pub const PARENT_CHILD: &str = "http://www.xbrl.org/2003/arcrole/parent-child";
 
+    /// An arc of `arcrole` from `from` to `to` in the extended link role `link_role`,
+    /// with the defaults of an arc that gives no other attribute: order 1, priority 0,
+    /// no weight, not prohibiting, no preferred label and no dimensional attributes.
+    ///
+    /// ```
+    /// use ixtick_core::{ConceptArc, QName};
+    ///
+    /// let mut arc = ConceptArc::new(
+    ///     "urn:ex:balance",
+    ///     ConceptArc::SUMMATION_ITEM,
+    ///     QName::new("urn:ex", "Assets"),
+    ///     QName::new("urn:ex", "Cash"),
+    /// );
+    /// arc.weight = Some(1.into());
+    /// assert_eq!(arc.order, 1.into());
+    /// ```
+    #[must_use]
+    pub fn new(
+        link_role: impl Into<String>,
+        arcrole: impl Into<String>,
+        from: QName,
+        to: QName,
+    ) -> Self {
+        Self {
+            link_role: link_role.into(),
+            arcrole: arcrole.into(),
+            from,
+            to,
+            order: Decimal::ONE,
+            weight: None,
+            priority: 0,
+            prohibited: false,
+            preferred_label: None,
+            dimensional: DimensionalAttributes::default(),
+        }
+    }
+
     /// This arc or the equivalent `earlier` one, whichever is in effect.
     fn winner_over<'t>(&'t self, earlier: &'t Self) -> &'t Self {
         let wins = self.priority > earlier.priority
@@ -260,6 +310,7 @@ impl ConceptArc {
 /// A label of a concept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Label {
     /// The concept labelled.
     pub concept: QName,
@@ -282,11 +333,65 @@ impl Label {
     pub const TOTAL_ROLE: &str = "http://www.xbrl.org/2003/role/totalLabel";
     /// The role of the definition of a concept.
     pub const DOCUMENTATION_ROLE: &str = "http://www.xbrl.org/2003/role/documentation";
+
+    /// The label `text` of `concept` in `role`, in no declared language.
+    ///
+    /// ```
+    /// use ixtick_core::{Label, QName};
+    ///
+    /// let mut label = Label::new(QName::new("urn:ex", "Assets"), Label::STANDARD_ROLE, "Assets");
+    /// label.language = Some("en".into());
+    /// assert_eq!(label.text, "Assets");
+    /// ```
+    #[must_use]
+    pub fn new(concept: QName, role: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            concept,
+            role: role.into(),
+            language: None,
+            text: text.into(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_arcs_take_the_defaults_of_an_arc_without_attributes() {
+        let (from, to) = (QName::new("urn:ex", "A"), QName::new("urn:ex", "B"));
+        let arc = ConceptArc::new(
+            "urn:role",
+            ConceptArc::PARENT_CHILD,
+            from.clone(),
+            to.clone(),
+        );
+        assert_eq!(
+            (arc.link_role.as_str(), arc.arcrole.as_str()),
+            ("urn:role", ConceptArc::PARENT_CHILD)
+        );
+        assert_eq!((arc.from, arc.to), (from, to));
+        assert_eq!(
+            (arc.order, arc.weight, arc.priority),
+            (Decimal::ONE, None, 0)
+        );
+        assert!(!arc.prohibited);
+        assert_eq!(arc.preferred_label, None);
+        assert_eq!(arc.dimensional, DimensionalAttributes::default());
+    }
+
+    #[test]
+    fn new_labels_have_no_language() {
+        let concept = QName::new("urn:ex", "A");
+        let label = Label::new(concept.clone(), Label::TERSE_ROLE, "A");
+        assert_eq!(label.concept, concept);
+        assert_eq!(
+            (label.role.as_str(), label.text.as_str()),
+            (Label::TERSE_ROLE, "A")
+        );
+        assert_eq!(label.language, None);
+    }
 
     const ROLE: &str = "http://example.com/role/balance";
 

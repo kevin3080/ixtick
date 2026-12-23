@@ -21,9 +21,8 @@ use std::{
 };
 
 use ixtick_core::{
-    CalculationMode, Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Rule,
-    Taxonomy, TaxonomyLoader, TaxonomyPackage, Validator,
-    dts::{DocumentSource, SourceError},
+    CalculationMode, DocumentSource, Error, FactValue, Limit, Limits, Report, ReportPackage,
+    Result, Rule, SourceError, Taxonomy, TaxonomyLoader, TaxonomyPackage, Validator,
 };
 use rust_decimal::Decimal;
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -76,7 +75,7 @@ fn text_values(report: &Report) -> Vec<&str> {
         .iter()
         .filter_map(|fact| match &fact.value {
             FactValue::Text(text) => Some(text.as_str()),
-            FactValue::Nil | FactValue::Numeric(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -398,10 +397,7 @@ fn malformed_utf_16_is_rejected_in_order() {
 fn decoded_text_larger_than_the_document_limit_is_rejected() {
     let text = utf_16_text().replace("caf\u{e9}", &"\u{8868}".repeat(4000));
     let bytes = utf_16(&text, false, true);
-    let limits = Limits {
-        max_document_bytes: bytes.len(),
-        ..Limits::default()
-    };
+    let limits = Limits::default().with_max_document_bytes(bytes.len());
     let result = within(SMALL, move || {
         ixtick_core::Reader::new(ixtick_core::transform::TransformRegistry::xbrl_international())
             .with_limits(limits)
@@ -434,10 +430,7 @@ fn decoded_documents_count_against_the_taxonomy_size_limit() {
     let read: usize = source.values().map(Vec::len).sum();
     let decoded = entry.len() + linkbase.len();
     assert!(read < decoded);
-    let limits = Limits {
-        max_taxonomy_bytes: read,
-        ..Limits::default()
-    };
+    let limits = Limits::default().with_max_taxonomy_bytes(read);
     let result = within(SMALL, move || {
         TaxonomyLoader::new(&source)
             .with_limits(limits)
@@ -1138,10 +1131,8 @@ impl Dimensional {
             ("ex.xsd", schema(&["def.xml".to_owned()], &self.elements)),
             ("def.xml", links),
         ]);
-        let report = Report {
-            schema_refs: vec!["ex.xsd".to_owned()],
-            ..Report::default()
-        };
+        let mut report = Report::default();
+        report.schema_refs = vec!["ex.xsd".to_owned()];
         let taxonomy = ixtick_core::load_taxonomy(&report, BASE, &source).unwrap();
         assert_eq!(taxonomy.concepts.len(), self.concepts);
         within(LARGE, move || {
@@ -1209,10 +1200,7 @@ fn dimensions_sharing_a_domain_stop_at_the_step_limit() {
     taxonomy.chain("Dom", MEMBERS);
     // Far below the default, so a debug build reaches it in a moment; the default
     // only changes where the walks stop.
-    let limits = Limits {
-        max_dimensional_steps: 100_000,
-        ..Limits::default()
-    };
+    let limits = Limits::default().with_max_dimensional_steps(100_000);
     assert!(matches!(
         taxonomy.validate_within(limits),
         Err(Error::LimitExceeded {
@@ -1456,10 +1444,7 @@ fn facts_of_concepts_with_many_inherited_hypercubes_stop_at_the_step_limit() {
     // Each concept inherits the hypercubes of every primary item above it, which
     // XBRL Dimensions requires checking in each context: legitimate work that grows
     // with the square of the chain, so the budget is what stops it.
-    let limits = Limits {
-        max_dimensional_steps: 100_000,
-        ..Limits::default()
-    };
+    let limits = Limits::default().with_max_dimensional_steps(100_000);
     let findings = validate_filing(
         &elements,
         ("definitionLink", &links),

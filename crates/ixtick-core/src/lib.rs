@@ -29,30 +29,34 @@
 )]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-pub mod dts;
-pub mod error;
-pub mod inline;
-pub mod limits;
-pub mod model;
+mod dts;
+mod error;
+mod inline;
+mod limits;
+mod model;
 mod profile;
-pub mod query;
+mod query;
 pub mod regulator;
 mod resources;
 pub mod transform;
 mod validate;
 mod xml;
 
-pub use dts::{DocumentSource, ReportPackage, TaxonomyLoader, TaxonomyPackage};
-pub use error::{Error, Result};
+pub use dts::{
+    DocumentSource, EntryPoint, Layout, Metadata, PackagedReport, ReportFormat, ReportPackage,
+    ReportPackageKind, SourceError, TaxonomyLoader, TaxonomyPackage,
+};
+pub use error::{Error, Result, TransformError};
 pub use inline::Reader;
 pub use limits::{Limit, Limits};
 pub use model::{
-    Balance, Concept, ConceptArc, Context, ContextElement, Decimals, Dimension,
-    DimensionalAttributes, Entity, Fact, FactValue, Finding, Footnote, Hypercubes, InlineSource,
-    Label, Labeler, Period, PeriodDate, PeriodType, QName, Relationship, Report, RoleType, Rule,
-    Severity, Taxonomy, Unit, Warning,
+    Balance, Concept, ConceptArc, Context, ContextElement, Decimals, Derivation, Derivations,
+    Dimension, DimensionalAttributes, Entity, Fact, FactValue, Finding, Footnote, Hypercubes,
+    InlineSource, Label, Labeler, Period, PeriodDate, PeriodType, QName, Relationship, Report,
+    RoleType, Rule, Severity, Taxonomy, TypeDefinition, Unit, Warning,
 };
 pub use profile::{Profile, UnknownRegulator};
+pub use query::{ConceptName, FactFilter, FactKind, QueryError};
 pub use validate::{CalculationMode, Validator};
 pub use xml::lines::{LineColumn, line_columns};
 
@@ -114,7 +118,8 @@ pub fn decode_document(input: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
 /// use std::collections::HashMap;
 /// use ixtick_core::Report;
 ///
-/// let report = Report { schema_refs: vec!["ex.xsd".into()], ..Report::default() };
+/// let mut report = Report::default();
+/// report.schema_refs = vec!["ex.xsd".into()];
 /// let source: HashMap<String, Vec<u8>> = HashMap::new();
 /// let taxonomy = ixtick_core::load_taxonomy(&report, "file:///filing/ex.htm", &source)?;
 /// assert_eq!(taxonomy.missing, ["file:///filing/ex.xsd"]);
@@ -164,19 +169,14 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 /// </body></html>"#;
 /// let report = ixtick_core::read_inline(html)?;
 ///
-/// let arc = |to| ConceptArc {
-///     link_role: "urn:ex:balance".into(),
-///     arcrole: ConceptArc::SUMMATION_ITEM_11.into(),
-///     from: QName::new("urn:ex", "Assets"),
-///     to: QName::new("urn:ex", to),
-///     order: 1.into(),
-///     weight: Some(1.into()),
-///     priority: 0,
-///     prohibited: false,
-///     preferred_label: None,
-///     dimensional: Default::default(),
+/// let arc = |to| {
+///     let assets = QName::new("urn:ex", "Assets");
+///     let mut arc = ConceptArc::new("urn:ex:balance", ConceptArc::SUMMATION_ITEM_11, assets, QName::new("urn:ex", to));
+///     arc.weight = Some(1.into());
+///     arc
 /// };
-/// let taxonomy = Taxonomy { arcs: vec![arc("Cash"), arc("Loans")], ..Taxonomy::default() };
+/// let mut taxonomy = Taxonomy::default();
+/// taxonomy.arcs = vec![arc("Cash"), arc("Loans")];
 ///
 /// let findings = ixtick_core::validate(&report, &taxonomy)?;
 /// // The taxonomy built here declares no concept, so each fact is reported too.

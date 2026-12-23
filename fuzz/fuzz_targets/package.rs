@@ -5,16 +5,14 @@
 
 use ixtick_core::{
     Limits,
-    dts::{TaxonomyLoader, TaxonomyPackage},
+    TaxonomyLoader, TaxonomyPackage,
 };
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|input: &[u8]| {
-    let limits = Limits {
-        max_document_bytes: 1 << 20,
-        max_package_entries: 256,
-        ..Limits::default()
-    };
+    let limits = Limits::default()
+        .with_max_document_bytes(1 << 20)
+        .with_max_package_entries(256);
     let Ok(package) = TaxonomyPackage::read_with_limits(input.to_vec(), limits) else {
         return;
     };

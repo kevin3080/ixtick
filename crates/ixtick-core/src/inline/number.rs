@@ -19,7 +19,7 @@ pub(super) struct Presentation<'a> {
 /// Why a displayed number has no value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NumberError {
-    Transform(crate::transform::TransformError),
+    Transform(crate::error::TransformError),
     Invalid(String),
     OutOfRange(String),
 }

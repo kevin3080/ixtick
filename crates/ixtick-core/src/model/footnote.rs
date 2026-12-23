@@ -4,6 +4,7 @@ use rust_decimal::Decimal;
 /// Inline XBRL, `link:footnote` in an XBRL instance).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Footnote {
     /// The footnote identifier, which relationships refer to.
     pub id: String,
@@ -36,6 +37,7 @@ impl Footnote {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Relationship {
     /// What the relationship means, such as [`Relationship::FACT_FOOTNOTE`].
     pub arcrole: String,

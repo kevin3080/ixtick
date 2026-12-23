@@ -64,7 +64,7 @@ impl Validator {
     /// ```
     /// use ixtick_core::{Limits, Report, Taxonomy, Validator};
     ///
-    /// let limits = Limits { max_dimensional_steps: 1_000, ..Limits::default() };
+    /// let limits = Limits::default().with_max_dimensional_steps(1_000);
     /// let validator = Validator::new().with_limits(limits);
     /// assert!(validator.validate(&Report::default(), &Taxonomy::default()).is_ok());
     /// ```

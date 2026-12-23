@@ -42,7 +42,7 @@ fuzz_target!(|input: &[u8]| {
         ("file:///t/ex.xsd".to_owned(), schema.to_vec()),
         ("file:///t/ex_lab.xml".to_owned(), linkbase.to_vec()),
     ]);
-    if let Ok(taxonomy) = ixtick_core::dts::TaxonomyLoader::new(&source)
+    if let Ok(taxonomy) = ixtick_core::TaxonomyLoader::new(&source)
         .load(&["ex.xsd".to_owned()], "file:///t/r.htm")
     {
         for mode in [CalculationMode::Calc11, CalculationMode::Xbrl21] {

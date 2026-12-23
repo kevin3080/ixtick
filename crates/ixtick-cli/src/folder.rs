@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ixtick_core::dts::{DocumentSource, SourceError};
+use ixtick_core::{DocumentSource, SourceError};
 use url::Url;
 
 use crate::read;

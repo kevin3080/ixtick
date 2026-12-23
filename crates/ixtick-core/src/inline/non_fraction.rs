@@ -282,10 +282,10 @@ mod tests {
     use rust_decimal::Decimal;
 
     use crate::{
-        Error, Limit, Limits, Report, Result, Warning,
+        Error, Limit, Limits, Report, Result, TransformError, Warning,
         inline::Reader,
         model::{Decimals, FactValue},
-        transform::{TransformError, TransformRegistry},
+        transform::TransformRegistry,
     };
 
     const HEADER: &str = r#"<ix:header>

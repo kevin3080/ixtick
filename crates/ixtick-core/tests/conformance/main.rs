@@ -24,8 +24,7 @@ use std::{
 };
 
 use ixtick_core::{
-    Context, Dimension, FactValue, Period, QName, Report, Severity, inline::Reader,
-    transform::TransformError,
+    Context, Dimension, FactValue, Period, QName, Reader, Report, Severity, TransformError,
 };
 use quick_xml::{
     NsReader,
@@ -277,6 +276,7 @@ fn facts(report: &Report) -> Vec<instance::Fact> {
                 FactValue::Nil => None,
                 FactValue::Numeric(number) => Some(number.to_string()),
                 FactValue::Text(text) => Some(text.clone()),
+                other => panic!("unexpected value {other:?}"),
             };
             instance::Fact {
                 concept: clark(&fact.concept),

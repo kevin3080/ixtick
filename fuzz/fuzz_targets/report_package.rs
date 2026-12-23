@@ -2,15 +2,13 @@
 //! of its reports and loads a taxonomy from the first.
 #![no_main]
 
-use ixtick_core::{DocumentSource, Limits, ReportPackage, dts::TaxonomyLoader};
+use ixtick_core::{DocumentSource, Limits, ReportPackage, TaxonomyLoader};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|input: &[u8]| {
-    let limits = Limits {
-        max_document_bytes: 1 << 20,
-        max_package_entries: 256,
-        ..Limits::default()
-    };
+    let limits = Limits::default()
+        .with_max_document_bytes(1 << 20)
+        .with_max_package_entries(256);
     for url in ["file:///p.xbri", "file:///p.xbr", "file:///p.zip"] {
         let Ok(package) = ReportPackage::read_with_limits(url, input.to_vec(), limits) else {
             continue;

@@ -3,10 +3,7 @@
 
 use std::{io, path::Path};
 
-use ixtick_core::{
-    Error, Limits, ReportPackage,
-    dts::{DocumentSource, SourceError},
-};
+use ixtick_core::{DocumentSource, Error, Limits, ReportPackage, SourceError};
 use url::Url;
 
 use crate::{CliError, folder::Folder, read};

@@ -29,13 +29,13 @@ use crate::{
 
 /// Reads Inline XBRL 1.1 documents.
 ///
-/// The reader applies the format transformations of the registry it is given; the
-/// facade's [`transforms`](crate::transforms) returns every transformation available.
+/// The reader applies the format transformations of the registry it is given;
+/// [`Profile::transforms`](crate::Profile::transforms) returns those of a profile.
 /// Taxonomy schemas a document references are recorded in [`Report::schema_refs`]
 /// and never downloaded.
 ///
 /// ```
-/// use ixtick_core::{FactValue, inline::Reader, transform::TransformRegistry};
+/// use ixtick_core::{FactValue, Reader, transform::TransformRegistry};
 /// use rust_decimal::Decimal;
 ///
 /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
@@ -80,9 +80,9 @@ impl Reader {
     /// Replaces the [`Limits`] applied to each document.
     ///
     /// ```
-    /// use ixtick_core::{Error, Limit, Limits, inline::Reader};
+    /// use ixtick_core::{Error, Limit, Limits, Reader};
     ///
-    /// let reader = Reader::default().with_limits(Limits { max_document_bytes: 8, ..Limits::default() });
+    /// let reader = Reader::default().with_limits(Limits::default().with_max_document_bytes(8));
     /// let result = reader.read(b"<html></html>");
     /// assert!(matches!(result, Err(Error::LimitExceeded { limit: Limit::DocumentBytes, .. })));
     /// ```
@@ -100,7 +100,7 @@ impl Reader {
     /// [`Warning::OtherTarget`].
     ///
     /// ```
-    /// use ixtick_core::{Warning, inline::Reader};
+    /// use ixtick_core::{Warning, Reader};
     ///
     /// let html = br#"<html xmlns="http://www.w3.org/1999/xhtml"
     ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
