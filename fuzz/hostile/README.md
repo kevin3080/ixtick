@@ -50,6 +50,7 @@ Every document declares a context `c`, a unit `u` and the prefix `ex` (`urn:ex`)
 | `negative-display.htm` | `-5` displayed without `sign` | Error |
 | `exponent.htm` | `1e5` | Error |
 | `fullwidth-digits.htm` | Full-width digit five | Error, never read as 5 |
+| `trailing-zeros-beyond-precision.htm` | `1` followed by 31 zero decimals | The exact value 1 |
 
 ## encoding
 
@@ -57,6 +58,9 @@ Every document declares a context `c`, a unit `u` and the prefix `ex` (`urn:ex`)
 |---|---|---|
 | `nul-reference.htm` | `&#0;` | XML error |
 | `surrogate-reference.htm` | `&#xD800;` | XML error |
+| `control-character.htm` | Raw U+0001, which XML forbids | XML error |
+| `noncharacter-reference.htm` | `&#xFFFE;`, which XML forbids | XML error |
+| `utf-16.htm` | The document in UTF-16LE with a byte order mark | Read as UTF-16 |
 
 ## paths
 
@@ -76,6 +80,7 @@ Each refers to its schema somewhere a filing's folder does not reach.
 |---|---|---|
 | `duplicate-id.htm` | A fact and a continuation with the same id | Error |
 | `duplicate-context.htm` | Two contexts with the id `c` | Error |
+| `undeclared-concepts/` | Facts of concepts its schema does not declare, one with a zero-width space | Findings for each |
 
 ## regulator
 
@@ -91,3 +96,4 @@ Checked by the CLI tests.
 |---|---|---|
 | `ansi-escapes.htm` | Colour and title sequences with the C1 controls CSI, OSC and ST, DEL, CR (XML rejects C0 controls such as ESC and BEL) | No control characters in `--format table`; valid JSON and NDJSON |
 | `line-breaks.htm` | LF, CRLF, NEL, line and paragraph separators | Same |
+| `bidi-and-invisible.htm` | A right-to-left override, and a concept with a zero-width space | Same, and no format characters in the table |
