@@ -1,11 +1,16 @@
 [package]
 name = "ixtick-core"
-description = "Exact, validated XBRL extraction"
+description = "Fast, regulator-agnostic Inline XBRL processor and validator with exact decimal values"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+documentation = "https://docs.rs/ixtick-core"
+readme = "../../README.md"
+keywords = ["xbrl", "ixbrl", "inline-xbrl", "sec", "financial-reporting"]
+categories = ["parser-implementations", "finance"]
+include = ["/src/**/*", "/LICENSE"]
 
 [features]
 default = ["sec"]

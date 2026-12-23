@@ -4,13 +4,14 @@ exclude = ["fuzz"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.0"
+version = "0.0.1"
 edition = "2024"
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/kevin3080/ixtick"
-publish = false
 
 [workspace.dependencies]
+ixtick-core = { path = "crates/ixtick-core", version = "0.0.1" }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 proptest = "1.12.0"
