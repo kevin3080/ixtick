@@ -114,6 +114,12 @@ pub enum Rule {
     /// Locators point to a schema that was not supplied and whose namespace is
     /// unknown, so their concepts cannot be identified.
     LocatorOutsideTaxonomy,
+    /// The concept of a fact is not declared by any schema of the taxonomy, as
+    /// Inline XBRL requires.
+    UndeclaredConcept,
+    /// Facts of a namespace whose schema was not supplied were not checked against
+    /// the declarations of their concepts.
+    ConceptsNotChecked,
     /// A reported total does not agree with the sum of its contributing facts, each
     /// multiplied by the weight of its calculation arc, within the rounding interval
     /// their `decimals` give them (Calculation 1.1, round to nearest).
@@ -219,6 +225,7 @@ impl Rule {
             Self::InconsistentDuplicateFacts
             | Self::ConceptsResolvedByConvention
             | Self::LocatorOutsideTaxonomy
+            | Self::ConceptsNotChecked
             | Self::InconsistentCalculation
             | Self::ExcessDigits
             | Self::CalculationInconsistency => Severity::Warning,
@@ -251,6 +258,8 @@ impl Rule {
             Self::UnresolvedLocator => "UnresolvedLocator",
             Self::ConceptsResolvedByConvention => "ConceptsResolvedByConvention",
             Self::LocatorOutsideTaxonomy => "LocatorOutsideTaxonomy",
+            Self::UndeclaredConcept => "ix11.12.1.2:missingReferences",
+            Self::ConceptsNotChecked => "ConceptsNotChecked",
             Self::InconsistentCalculation => "calc11e:inconsistentCalculationUsingRounding",
             Self::ExcessDigits => "calc11e:excessDigits",
             Self::DuplicateCalculationRelationships => "calc11e:duplicateCalculationRelationships",
@@ -337,7 +346,7 @@ impl fmt::Display for Severity {
 mod tests {
     use super::*;
 
-    const CODES: [(Rule, &str); 41] = [
+    const CODES: [(Rule, &str); 43] = [
         (Rule::HeaderAbsent, "HeaderAbsent"),
         (Rule::ReferencesAbsent, "ReferencesAbsent"),
         (Rule::ResourcesAbsent, "ResourcesAbsent"),
@@ -383,6 +392,8 @@ mod tests {
             "ConceptsResolvedByConvention",
         ),
         (Rule::LocatorOutsideTaxonomy, "LocatorOutsideTaxonomy"),
+        (Rule::UndeclaredConcept, "ix11.12.1.2:missingReferences"),
+        (Rule::ConceptsNotChecked, "ConceptsNotChecked"),
         (
             Rule::InconsistentCalculation,
             "calc11e:inconsistentCalculationUsingRounding",

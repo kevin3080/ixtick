@@ -155,7 +155,9 @@ pub fn load_taxonomy<S: DocumentSource + ?Sized>(
 /// let taxonomy = Taxonomy { arcs: vec![arc("Cash"), arc("Loans")], ..Taxonomy::default() };
 ///
 /// let findings = ixtick_core::validate(&report, &taxonomy)?;
-/// assert_eq!(findings.first().map(|finding| finding.rule), Some(Rule::InconsistentCalculation));
+/// // The taxonomy built here declares no concept, so each fact is reported too.
+/// assert!(findings.iter().any(|finding| finding.rule == Rule::InconsistentCalculation));
+/// assert!(findings.iter().any(|finding| finding.rule == Rule::UndeclaredConcept));
 /// # Ok::<(), ixtick_core::Error>(())
 /// ```
 ///

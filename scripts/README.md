@@ -66,10 +66,16 @@ own read time.
 extracts from it, and records the source URLs and sha256 checksums in
 `fixtures/edgar/manifest.json`.
 
-`fetch_packages.py` downloads the standard taxonomies those filings import: the US
-GAAP and SRT taxonomy packages FASB publishes for each year, and the yearly archive
-of the SEC taxonomies, whose folders mirror their URLs. It records them in
-`fixtures/packages/manifest.json` with the filings that import each one.
+`fetch_packages.py` downloads the standard taxonomies the filings in every folder of
+`fixtures/edgar/` import: the US GAAP and SRT taxonomy packages FASB publishes,
+named after the version of their schemas (`us-gaap-2026.zip`,
+`us-gaap-2019-01-31.zip`), and the yearly archive of the SEC taxonomies, whose
+folders mirror their URLs. For the years the SEC publishes no archive, such as 2019
+and 2020, it downloads the SEC schemas the filings import, and the documents they
+refer to on `xbrl.sec.gov`, one by one into an archive laid out the same way. It
+records them in `fixtures/packages/manifest.json` with the filings that import each
+one, and skips the packages already downloaded. Like `fetch_edgar.py`, it reads the
+User-Agent from `SEC_USER_AGENT` and makes at most 5 requests per second.
 
 ## Reference format
 

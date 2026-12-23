@@ -151,7 +151,7 @@ aapl-20260926.htm:8:1122447: warning calc11e:inconsistentCalculationUsingRoundin
 ...
 aapl-20260926.htm: warning ConceptsResolvedByConvention: https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd was not supplied: its concepts were identified by the prefix_name convention of their identifiers
 ...
-aapl-20260926.htm: valid, 13 warnings
+aapl-20260926.htm: valid, 17 warnings
 ```
 
 It checks the XBRL 2.1 rules a document can break on its own too, such as a period
@@ -160,7 +160,9 @@ It also loads the filing's taxonomy from the files next to the document, its
 extension schema and linkbases, and reports the ones that are missing or broken.
 ixtick never downloads anything: the standard taxonomies a filing imports (for an SEC
 filing, US GAAP and DEI) are left out, and the concepts the filing's linkbases take from them are
-identified by their identifiers, with one warning for each. Supply them as taxonomy
+identified by their identifiers, with one warning for each; the facts of their concepts
+are not checked against a declaration either, with one warning for each namespace, so
+a verdict needs the packages. Supply them as taxonomy
 packages instead, with `--taxonomy-package` once for each archive; for an SEC filing,
 the US GAAP and SRT packages FASB publishes and the yearly archive of the SEC taxonomies
 (`https://xbrl.sec.gov/2025.zip`); `extract --labels` takes them too:
@@ -169,6 +171,9 @@ the US GAAP and SRT packages FASB publishes and the yearly archive of the SEC ta
 ixtick validate rivn-20251231.htm --regulator sec --taxonomy-package us-gaap-2025.zip \
   --taxonomy-package srt-2025.zip --taxonomy-package 2025.zip
 ```
+
+With packages the taxonomy must be whole: a document no package or file supplies is
+an error that names it, and so is every fact whose concept no schema declares.
 
 Both commands also read report packages (Report Package 1.0): a `.xbri`, `.xbr` or
 `.zip` archive with the report and the taxonomy files it needs. ixtick checks the

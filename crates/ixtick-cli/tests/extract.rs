@@ -377,7 +377,14 @@ fn validate_lists_findings_and_fails_on_errors() {
         "</ix:resources>",
     );
     let path = write("valid.htm", &valid);
-    write("t.xsd", &schema(""));
+    write(
+        "t.xsd",
+        &schema("").replace(
+            "<xs:annotation>",
+            r#"<xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="us-gaap.xsd"/><xs:annotation>"#,
+        ),
+    );
+    write("us-gaap.xsd", US_GAAP);
     let output = ixtick(&["validate", path.to_str().unwrap()]);
     assert!(output.status.success());
     assert_eq!(
@@ -393,6 +400,29 @@ fn validate_lists_findings_and_fails_on_errors() {
     assert_eq!(json["valid"], false);
     assert_eq!(json["findings"][0]["rule"], "UnexpectedElement");
     assert_eq!(json["findings"][0]["source"]["line"], 19);
+}
+
+/// The concepts of the test document that remain once its `ix:hidden` is removed.
+const US_GAAP: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xbrldt="http://xbrl.org/2005/xbrldt"
+    targetNamespace="http://fasb.org/us-gaap/2026">
+  <xs:element name="StatementBusinessSegmentsAxis" id="us-gaap_StatementBusinessSegmentsAxis"
+    substitutionGroup="xbrldt:dimensionItem" abstract="true" type="xbrli:stringItemType"
+    xbrli:periodType="duration"/>
+  <xs:element name="Assets" id="us-gaap_Assets" substitutionGroup="xbrli:item"
+    type="xbrli:monetaryItemType" xbrli:periodType="instant"/>
+  <xs:element name="Liabilities" id="us-gaap_Liabilities" substitutionGroup="xbrli:item"
+    type="xbrli:monetaryItemType" xbrli:periodType="instant"/>
+</xs:schema>"#;
+
+/// The finding of `rule` in the JSON output of `validate`.
+fn finding<'j>(json: &'j Value, rule: &str) -> &'j Value {
+    json["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["rule"] == rule)
+        .unwrap_or_else(|| panic!("no {rule} finding: {json}"))
 }
 
 /// A schema whose annotation holds `appinfo`.
@@ -420,9 +450,9 @@ fn validate_reads_the_taxonomy_in_the_folder_of_the_document() {
     let output = ixtick(&["validate", path.to_str().unwrap(), "--format", "json"]);
     assert_eq!(output.status.code(), Some(1));
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["findings"][0]["rule"], "TaxonomyDocumentUnreadable");
-    assert!(json["findings"][0].get("source").is_none());
-    let message = json["findings"][0]["message"].as_str().unwrap();
+    let unreadable = finding(&json, "TaxonomyDocumentUnreadable");
+    assert!(unreadable.get("source").is_none());
+    let message = unreadable["message"].as_str().unwrap();
     assert!(message.contains("t_lab.xml"), "{message}");
 }
 
@@ -456,8 +486,9 @@ fn report_packages_are_read_with_the_taxonomy_files_inside_them() {
     let output = ixtick(&["validate", package, "--format", "json"]);
     assert_eq!(output.status.code(), Some(1));
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["findings"][0]["rule"], "TaxonomyDocumentUnreadable");
-    let message = json["findings"][0]["message"].as_str().unwrap();
+    let message = finding(&json, "TaxonomyDocumentUnreadable")["message"]
+        .as_str()
+        .unwrap();
     assert!(
         message.contains("acme.xbri/acme/reports/t_lab.xml"),
         "{message}"
@@ -777,7 +808,12 @@ fn validate_checks_calculations_in_the_chosen_mode() {
             .unwrap()
             .iter()
             .map(|finding| finding["rule"].as_str().unwrap().to_owned())
-            .filter(|rule| rule != "ConceptsResolvedByConvention")
+            .filter(|rule| {
+                !matches!(
+                    rule.as_str(),
+                    "ConceptsResolvedByConvention" | "ConceptsNotChecked"
+                )
+            })
             .collect()
     };
     assert_eq!(rules(&[]), ["calc11e:inconsistentCalculationUsingRounding"]);

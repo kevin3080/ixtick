@@ -34,6 +34,47 @@ pub use package::{EntryPoint, Layout, Metadata, TaxonomyPackage};
 pub use report_package::{PackagedReport, ReportFormat, ReportPackage, ReportPackageKind};
 use schema::Schema;
 
+/// Schemas of XBRL International specifications that a complete taxonomy may leave
+/// out, as no taxonomy package holds them and they declare no concept a fact can
+/// report. Each URL is compared exactly, with `http://` and `https://` listed apart.
+///
+/// Provisional: once ixtick includes the base schemas of XBRL International, these
+/// are read like any other document and the list goes away.
+const XBRL_INTERNATIONAL_SCHEMAS: [&str; 32] = [
+    "http://www.xbrl.org/dtr/type/nonNumeric-2009-12-16.xsd",
+    "https://www.xbrl.org/dtr/type/nonNumeric-2009-12-16.xsd",
+    "http://www.xbrl.org/dtr/type/numeric-2009-12-16.xsd",
+    "https://www.xbrl.org/dtr/type/numeric-2009-12-16.xsd",
+    "http://www.xbrl.org/lrr/arcrole/factExplanatory-2009-12-16.xsd",
+    "https://www.xbrl.org/lrr/arcrole/factExplanatory-2009-12-16.xsd",
+    "http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd",
+    "https://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd",
+    "http://www.xbrl.org/2003/xbrl-linkbase-2003-12-31.xsd",
+    "https://www.xbrl.org/2003/xbrl-linkbase-2003-12-31.xsd",
+    "http://www.xbrl.org/2003/xl-2003-12-31.xsd",
+    "https://www.xbrl.org/2003/xl-2003-12-31.xsd",
+    "http://www.xbrl.org/2003/xlink-2003-12-31.xsd",
+    "https://www.xbrl.org/2003/xlink-2003-12-31.xsd",
+    "http://www.xbrl.org/2005/xbrldt-2005.xsd",
+    "https://www.xbrl.org/2005/xbrldt-2005.xsd",
+    "http://www.xbrl.org/2006/xbrldi-2006.xsd",
+    "https://www.xbrl.org/2006/xbrldi-2006.xsd",
+    "http://www.xbrl.org/2006/ref-2006-02-27.xsd",
+    "https://www.xbrl.org/2006/ref-2006-02-27.xsd",
+    "http://www.xbrl.org/2020/extensible-enumerations-2.0.xsd",
+    "https://www.xbrl.org/2020/extensible-enumerations-2.0.xsd",
+    "http://www.xbrl.org/2023/calculation-1.1.xsd",
+    "https://www.xbrl.org/2023/calculation-1.1.xsd",
+    "http://www.xbrl.org/dtr/type/2024-01-31/types.xsd",
+    "https://www.xbrl.org/dtr/type/2024-01-31/types.xsd",
+    "http://www.xbrl.org/lrr/arcrole/esma-arcrole-2018-11-21.xsd",
+    "https://www.xbrl.org/lrr/arcrole/esma-arcrole-2018-11-21.xsd",
+    "http://www.xbrl.org/lrr/role/negated-2009-12-16.xsd",
+    "https://www.xbrl.org/lrr/role/negated-2009-12-16.xsd",
+    "http://www.xbrl.org/lrr/role/net-2009-12-16.xsd",
+    "https://www.xbrl.org/lrr/role/net-2009-12-16.xsd",
+];
+
 /// Supplies the documents of a taxonomy, by absolute URL.
 ///
 /// A map from URL to bytes is a source, which suits documents held in memory:
@@ -137,6 +178,7 @@ impl SourceError {
 pub struct TaxonomyLoader<'s, S: ?Sized> {
     source: &'s S,
     limits: Limits,
+    complete: bool,
 }
 
 impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
@@ -145,6 +187,7 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
         Self {
             source,
             limits: Limits::default(),
+            complete: false,
         }
     }
 
@@ -152,6 +195,33 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// Requires the whole taxonomy, as when the user supplies its packages: each
+    /// document the source does not supply is an error finding, but for a few schemas
+    /// of XBRL International specifications no package holds. No namespace is then
+    /// left out of [`Taxonomy::missing_namespaces`], so every fact whose concept no
+    /// schema declares is an error.
+    ///
+    /// Without it, a document that is not supplied is only listed in
+    /// [`Taxonomy::missing`], and the facts of the namespaces such documents may
+    /// declare are left unchecked, with a warning: enough to explore a filing, but
+    /// not to prove that its concepts exist.
+    ///
+    /// ```
+    /// use std::collections::HashMap;
+    /// use ixtick_core::{Rule, dts::TaxonomyLoader};
+    ///
+    /// let source: HashMap<String, Vec<u8>> = HashMap::new();
+    /// let refs = ["ex.xsd".to_owned()];
+    /// let taxonomy = TaxonomyLoader::new(&source).complete().load(&refs, "file:///f/r.htm")?;
+    /// assert_eq!(taxonomy.findings[0].rule, Rule::TaxonomyDocumentUnreadable);
+    /// # Ok::<(), ixtick_core::Error>(())
+    /// ```
+    #[must_use]
+    pub fn complete(mut self) -> Self {
+        self.complete = true;
         self
     }
 
@@ -182,7 +252,11 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
                 .check(Limit::TaxonomyDocuments, discovery.seen.len())?;
             self.read(&url, &mut discovery)?;
         }
-        Ok(discovery.finish())
+        let mut taxonomy = discovery.finish();
+        if self.complete {
+            require_complete(&mut taxonomy);
+        }
+        Ok(taxonomy)
     }
 
     fn read(&self, url: &Url, discovery: &mut Discovery) -> Result<()> {
@@ -248,6 +322,23 @@ fn read_root(
         message: "the document is neither a schema nor a linkbase".to_owned(),
         position: reader.event_start(),
     })
+}
+
+/// Turns each document a complete taxonomy lacks into an error finding, and leaves no
+/// namespace whose facts go unchecked.
+fn require_complete(taxonomy: &mut Taxonomy) {
+    let findings = taxonomy
+        .missing
+        .iter()
+        .filter(|url| !XBRL_INTERNATIONAL_SCHEMAS.contains(&url.as_str()))
+        .map(|url| {
+            let message =
+                format!("{url} was not supplied: pass the taxonomy package that holds it");
+            Finding::new(Rule::TaxonomyDocumentUnreadable, message, None)
+        })
+        .collect::<Vec<_>>();
+    taxonomy.findings.extend(findings);
+    taxonomy.missing_namespaces.clear();
 }
 
 #[derive(Default)]
@@ -375,6 +466,20 @@ impl Discovery {
         }
         let findings = resolver.findings();
         self.taxonomy.findings.extend(findings);
+        // The listed schemas of XBRL International declare no concept a fact reports
+        // and import no other taxonomy, so no fact is left unchecked for them.
+        let missing = self
+            .taxonomy
+            .missing
+            .iter()
+            .filter(|document| !XBRL_INTERNATIONAL_SCHEMAS.contains(&document.as_str()));
+        for document in missing {
+            if let Some(namespace) = self.namespaces.get(document) {
+                self.taxonomy
+                    .missing_namespaces
+                    .insert(document.clone(), namespace.clone());
+            }
+        }
         self.taxonomy
     }
 }
@@ -456,7 +561,7 @@ fn shorthand(fragment: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     use rust_decimal::Decimal;
 
@@ -571,6 +676,13 @@ mod tests {
         assert_eq!(taxonomy.findings, []);
         assert_eq!(taxonomy.documents, ["file:///filing/ex.xsd"]);
         assert_eq!(taxonomy.missing, [GAAP_XSD]);
+        assert_eq!(
+            taxonomy.missing_namespaces,
+            BTreeMap::from([(
+                GAAP_XSD.to_owned(),
+                "http://fasb.org/us-gaap/2026".to_owned()
+            )])
+        );
         let assets = taxonomy.concept(&ex("Assets")).unwrap();
         assert_eq!(assets.id.as_deref(), Some("ex_Assets"));
         assert_eq!(
