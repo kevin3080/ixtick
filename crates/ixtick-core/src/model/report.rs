@@ -35,6 +35,19 @@ pub struct Report {
 }
 
 impl Report {
+    /// The byte offsets the report holds: those of its facts and of its findings.
+    pub(crate) fn positions_mut(&mut self) -> impl Iterator<Item = &mut u64> {
+        let facts = self
+            .facts
+            .iter_mut()
+            .filter_map(|fact| fact.inline.as_mut().map(|inline| &mut inline.offset));
+        let findings = self
+            .findings
+            .iter_mut()
+            .filter_map(|finding| finding.position.as_mut());
+        facts.chain(findings)
+    }
+
     /// The context with the given identifier.
     #[must_use]
     pub fn context(&self, id: &str) -> Option<&Context> {

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use ixtick_core::{Finding, Report, Severity, Taxonomy};
 use serde::Serialize;
 
-use crate::{lines::LineIndex, terminal::clean};
+use crate::{lines::Places, terminal::clean};
 
 /// The findings of one document, as `--format json` prints them.
 #[derive(Debug, Serialize)]
@@ -40,17 +40,17 @@ impl Validation {
         taxonomy: &Taxonomy,
         input: &[u8],
     ) -> Self {
-        let mut lines = LineIndex::new(input);
-        let mut findings: Vec<FindingOutput> = report
-            .findings
-            .iter()
-            .chain(checks)
-            .map(|finding| output(finding, &mut lines))
+        let in_input = || report.findings.iter().chain(checks);
+        let places = Places::new(input, in_input().filter_map(|finding| finding.position));
+        let mut findings: Vec<FindingOutput> = in_input()
+            .map(|finding| output(finding, Some(&places)))
             .collect();
-        findings.extend(taxonomy.findings.iter().map(|finding| FindingOutput {
-            source: None,
-            ..output(finding, &mut lines)
-        }));
+        findings.extend(
+            taxonomy
+                .findings
+                .iter()
+                .map(|finding| output(finding, None)),
+        );
         Self {
             valid: report
                 .findings
@@ -103,13 +103,15 @@ impl Validation {
     }
 }
 
-fn output(finding: &Finding, lines: &mut LineIndex<'_>) -> FindingOutput {
+/// The output of `finding`, placed in the document by `places`; findings of the
+/// taxonomy have none, since they name the taxonomy document they are in.
+fn output(finding: &Finding, places: Option<&Places>) -> FindingOutput {
     FindingOutput {
         severity: finding.severity().to_string(),
         rule: finding.rule.code(),
         message: finding.message.clone(),
-        source: finding.position.map(|offset| {
-            let (line, column) = lines.position(offset);
+        source: places.zip(finding.position).map(|(places, offset)| {
+            let (line, column) = places.of(offset);
             Place {
                 line,
                 column,

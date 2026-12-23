@@ -295,6 +295,7 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
             }
             Err(error @ Error::LimitExceeded { .. }) => Err(error),
             Err(error) => {
+                let error = document.locate(error);
                 discovery.find(Rule::TaxonomyDocumentUnreadable, format!("{url}: {error}"));
                 Ok(())
             }

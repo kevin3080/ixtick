@@ -35,11 +35,14 @@ impl Encoding {
 
 /// A document decoded to UTF-8, with the encoding it was detected in. The text of a
 /// UTF-8 document is the input itself; that of a UTF-16 one is decoded without its
-/// byte order mark, so positions in it are offsets in the decoded text.
+/// byte order mark, so the readers find positions in the decoded text and
+/// [`Document::translate`] turns them into byte offsets in the input.
 #[derive(Debug)]
 pub(crate) struct Document<'i> {
     text: Cow<'i, [u8]>,
     encoding: Encoding,
+    /// The length of the byte order mark the decoded text leaves out.
+    skip: usize,
 }
 
 impl<'i> Document<'i> {
@@ -54,7 +57,39 @@ impl<'i> Document<'i> {
                 Cow::Owned(decode_utf16(input, skip, encoding, limits)?.into_bytes())
             }
         };
-        Ok(Self { text, encoding })
+        Ok(Self {
+            text,
+            encoding,
+            skip,
+        })
+    }
+
+    /// Turns `positions`, byte offsets in the decoded text, into byte offsets in the
+    /// input, in one pass over the text whatever their number: they are sorted, and
+    /// the text is walked once from each to the next. A position past the end of the
+    /// text becomes the length of the input.
+    pub(crate) fn translate<'p>(&self, positions: impl IntoIterator<Item = &'p mut u64>) {
+        if self.encoding == Encoding::Utf8 {
+            return;
+        }
+        let mut positions: Vec<&mut u64> = positions.into_iter().collect();
+        positions.sort_unstable_by_key(|position| **position);
+        let (mut from, mut units) = (0_usize, 0_usize);
+        for position in positions {
+            let to = usize::try_from(*position)
+                .unwrap_or(usize::MAX)
+                .min(self.text.len());
+            units = units.saturating_add(utf16_units(self.text.get(from..to).unwrap_or_default()));
+            from = to;
+            *position = offset(self.skip.saturating_add(units.saturating_mul(2)));
+        }
+    }
+
+    /// `error` with its position, if it has one, turned into a byte offset in the
+    /// input.
+    pub(crate) fn locate(&self, mut error: Error) -> Error {
+        self.translate(error.position_mut());
+        error
     }
 
     /// The document as UTF-8.
@@ -112,7 +147,7 @@ impl<'i> Document<'i> {
 }
 
 /// The encoding of `input` and the length of its byte order mark, if any.
-fn detect(input: &[u8]) -> Result<(Encoding, usize)> {
+pub(super) fn detect(input: &[u8]) -> Result<(Encoding, usize)> {
     let unsupported = |message: &str| Error::Xml {
         message: message.to_owned(),
         position: 0,
@@ -167,6 +202,16 @@ fn decode_utf16(input: &[u8], skip: usize, encoding: Encoding, limits: &Limits) 
         limits.check(Limit::DocumentBytes, text.len())?;
     }
     Ok(text)
+}
+
+/// The number of UTF-16 code units of the UTF-8 `text`: one for each character, and a
+/// second one for each character outside the Basic Multilingual Plane, whose UTF-8 form
+/// starts with a byte of `0xF0` or more. Counted without branching so that a large
+/// document stays cheap.
+fn utf16_units(text: &[u8]) -> usize {
+    text.iter()
+        .map(|byte| usize::from(byte & 0xC0 != 0x80).wrapping_add(usize::from(*byte >= 0xF0)))
+        .fold(0, usize::wrapping_add)
 }
 
 /// Whether every byte of `text` is ASCII, checked without branching so that the check
@@ -229,6 +274,58 @@ mod tests {
                 assert_eq!(document.encoding, encoding);
             }
         }
+    }
+
+    #[test]
+    fn translates_positions_in_the_decoded_text_into_offsets_in_the_input() {
+        let text = "<?x?><a>é😀\r\n<b/>表</a>";
+        let cases = [
+            (Encoding::Utf16Le, true),
+            (Encoding::Utf16Le, false),
+            (Encoding::Utf16Be, true),
+            (Encoding::Utf16Be, false),
+        ];
+        for (encoding, bom) in cases {
+            let input = utf16(text, encoding, bom);
+            let document = Document::decode(&input, &Limits::default()).unwrap();
+            let (mut positions, mut expected) = in_input(text, if bom { 2 } else { 0 });
+            positions.reverse();
+            expected.reverse();
+            positions.push(u64::MAX);
+            expected.push(input.len() as u64);
+            document.translate(&mut positions);
+            assert_eq!(positions, expected, "{encoding:?}, byte order mark {bom}");
+        }
+    }
+
+    /// The offset of each character of `text` in UTF-8, and in UTF-16 after `skip`
+    /// bytes.
+    fn in_input(text: &str, skip: usize) -> (Vec<u64>, Vec<u64>) {
+        let mut units = 0;
+        text.char_indices()
+            .map(|(at, character)| {
+                let offset = skip + 2 * units;
+                units += character.len_utf16();
+                (at as u64, offset as u64)
+            })
+            .unzip()
+    }
+
+    #[test]
+    fn utf_8_positions_and_errors_without_one_are_left_as_they_are() {
+        let document = Document::decode("<a>é</a>".as_bytes(), &Limits::default()).unwrap();
+        let mut positions = [5_u64, 1];
+        document.translate(&mut positions);
+        assert_eq!(positions, [5, 1]);
+        let input = utf16("<a/>", Encoding::Utf16Le, true);
+        let document = Document::decode(&input, &Limits::default()).unwrap();
+        let error = Error::InvalidUrl { url: "x".into() };
+        assert_eq!(document.locate(error.clone()), error);
+        let located = document.locate(Error::DuplicateId {
+            id: "x".into(),
+            position: 3,
+        });
+        assert!(matches!(located, Error::DuplicateId { position: 8, .. }));
     }
 
     #[test]

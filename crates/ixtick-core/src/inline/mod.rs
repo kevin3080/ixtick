@@ -138,7 +138,16 @@ impl Reader {
     /// XBRL or XBRL rules, uses a format the registry does not know, or exceeds a limit.
     pub fn read(&self, input: &[u8]) -> Result<Report> {
         let document = Document::decode(input, &self.limits)?;
-        let mut reader = XmlReader::new(&document, self.limits)?;
+        let mut report = self
+            .build(&document)
+            .map_err(|error| document.locate(error))?;
+        document.translate(report.positions_mut());
+        Ok(report)
+    }
+
+    /// The report in `document`, with positions in its decoded text.
+    fn build(&self, document: &Document<'_>) -> Result<Report> {
+        let mut reader = XmlReader::new(document, self.limits)?;
         let mut builder = ReportBuilder::new(&self.transforms, self.limits, self.target.as_deref());
         builder.read_body(&mut reader, false)?;
         builder.finish()

@@ -16,7 +16,7 @@ use ixtick_core::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{labels::Labels, lines::LineIndex};
+use crate::{labels::Labels, lines::Places};
 
 /// The version of this output format; it changes only when a change could break a
 /// consumer.
@@ -226,13 +226,19 @@ impl<'r> Extraction<'r> {
         document: String,
         labels: Option<&Labels<'r>>,
     ) -> Result<Self, OutputError> {
-        let mut lines = LineIndex::new(input);
+        let facts: Vec<&Fact> = facts.into_iter().collect();
+        let places = Places::new(
+            input,
+            facts
+                .iter()
+                .filter_map(|fact| fact.inline.as_ref().map(|inline| inline.offset)),
+        );
         let mut names = Names::default();
         let footnotes_by_fact = footnotes_by_fact(report);
         let facts = facts
             .into_iter()
             .map(|fact| {
-                let mut output = fact_output(report, fact, &mut lines, &mut names)?;
+                let mut output = fact_output(report, fact, &places, &mut names)?;
                 if let Some(labels) = labels {
                     add_labels(&mut output, fact, report, labels, &mut names)?;
                 }
@@ -356,7 +362,7 @@ fn footnote_output(footnote: &Footnote) -> FootnoteOutput<'_> {
 fn fact_output<'r>(
     report: &'r Report,
     fact: &'r Fact,
-    lines: &mut LineIndex<'_>,
+    places: &Places,
     names: &mut Names,
 ) -> Result<FactOutput<'r>, OutputError> {
     let context =
@@ -402,7 +408,7 @@ fn fact_output<'r>(
         })
         .transpose()?;
     let source = fact.inline.as_ref().map(|inline| {
-        let (line, column) = lines.position(inline.offset);
+        let (line, column) = places.of(inline.offset);
         SourceOutput {
             line,
             column,

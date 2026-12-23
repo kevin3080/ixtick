@@ -86,8 +86,9 @@ pub struct InlineSource {
     /// Whether a text fact's value is XHTML markup (`escape="true"`) rather than plain
     /// text.
     pub escape: bool,
-    /// Byte offset of the fact's start tag in the document, to trace the value back
-    /// to its source.
+    /// Byte offset of the fact's start tag in the input, whatever its encoding, to
+    /// trace the value back to its source; [`line_columns`](crate::line_columns) gives
+    /// its line and column.
     pub offset: u64,
     /// The text as displayed, before any transformation or scale: always for numeric
     /// facts, and for text facts with a `format`.

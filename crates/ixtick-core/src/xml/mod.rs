@@ -7,6 +7,7 @@
 //! character references.
 
 pub(crate) mod encoding;
+pub(crate) mod lines;
 pub(crate) mod names;
 
 use std::borrow::Cow;

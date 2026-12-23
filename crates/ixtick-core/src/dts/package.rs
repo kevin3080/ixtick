@@ -381,11 +381,11 @@ fn read_metadata(bytes: &[u8], limits: Limits) -> Result<Metadata> {
         Error::LimitExceeded { .. } => error,
         error => metadata_error(error.to_string()),
     })?;
-    let mut reader =
-        XmlReader::new(&document, limits).map_err(|error| metadata_error(error.to_string()))?;
+    let mut reader = XmlReader::new(&document, limits)
+        .map_err(|error| metadata_error(document.locate(error).to_string()))?;
     let parsed = read_package(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
-        error => metadata_error(error.to_string()),
+        error => metadata_error(document.locate(error).to_string()),
     })?;
     if parsed.identifier.is_empty() {
         return Err(metadata_error("it has no tp:identifier"));
@@ -489,11 +489,11 @@ fn read_catalog(bytes: &[u8], top: &str, limits: Limits) -> Result<HashMap<Strin
         Error::LimitExceeded { .. } => error,
         error => catalog_error(error.to_string()),
     })?;
-    let mut reader =
-        XmlReader::new(&document, limits).map_err(|error| catalog_error(error.to_string()))?;
+    let mut reader = XmlReader::new(&document, limits)
+        .map_err(|error| catalog_error(document.locate(error).to_string()))?;
     let rewrites = read_rewrites(&mut reader).map_err(|error| match error {
         Error::LimitExceeded { .. } | Error::InvalidPackage { .. } => error,
-        error => catalog_error(error.to_string()),
+        error => catalog_error(document.locate(error).to_string()),
     })?;
     let mut resolved = HashMap::with_capacity(rewrites.len());
     for (start, prefix) in rewrites {
