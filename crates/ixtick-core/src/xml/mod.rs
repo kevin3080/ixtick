@@ -28,6 +28,8 @@ pub(crate) struct XmlReader<'i> {
     inner: NsReader<&'i [u8]>,
     limits: Limits,
     depth: usize,
+    /// Whether the root element has started, since a document has exactly one.
+    rooted: bool,
     event_start: u64,
     /// The `xml:lang` values in scope, each with the depth of the element declaring it.
     languages: Vec<(usize, String)>,
@@ -50,6 +52,7 @@ impl<'i> XmlReader<'i> {
             inner,
             limits,
             depth: 0,
+            rooted: false,
             event_start: 0,
             languages: Vec::new(),
         })
@@ -82,9 +85,27 @@ impl<'i> XmlReader<'i> {
                     let position = self.event_start.saturating_add(1).saturating_add(offset);
                     return Err(not_allowed("character reference to", character, position));
                 }
+                if self.depth == 0 && self.rooted {
+                    return Err(self.not_well_formed("the document has a second root element"));
+                }
+                self.rooted = true;
                 self.depth = self.depth.saturating_add(1);
                 self.limits.check(Limit::Depth, self.depth)?;
                 self.enter_language(start)?;
+            }
+            Event::Text(text)
+                if self.depth == 0
+                    && !text
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) =>
+            {
+                return Err(self.not_well_formed("text outside the root element"));
+            }
+            Event::CData(_) | Event::GeneralRef(_) if self.depth == 0 => {
+                return Err(self.not_well_formed("text outside the root element"));
+            }
+            Event::Eof if !self.rooted => {
+                return Err(self.not_well_formed("the document has no root element"));
             }
             Event::End(_) => {
                 if self
@@ -369,6 +390,13 @@ impl<'i> XmlReader<'i> {
                 message: format!("undefined entity `&{name};`"),
                 position: self.position(),
             })
+    }
+
+    fn not_well_formed(&self, message: &str) -> Error {
+        Error::Xml {
+            message: message.to_owned(),
+            position: self.event_start,
+        }
     }
 
     fn xml_error(&self, error: &quick_xml::Error) -> Error {
@@ -665,6 +693,26 @@ mod tests {
             forbidden_character("\t\n\r\u{EFFF}\u{FFFD}é€😀".repeat(5).as_bytes()),
             None
         );
+    }
+
+    #[test]
+    fn a_document_has_exactly_one_root_element_and_no_text_outside_it() {
+        for (xml, expected) in [
+            ("", "the document has no root element"),
+            ("hello", "text outside the root element"),
+            ("<!-- c --> <?p?>", "the document has no root element"),
+            ("<a/>x", "text outside the root element"),
+            ("<a/>&amp;", "text outside the root element"),
+            ("<a/><b/>", "the document has a second root element"),
+        ] {
+            let message = match first_error(xml.as_bytes(), Limits::default()) {
+                Some(Error::Xml { message, .. }) => message,
+                other => format!("{other:?}"),
+            };
+            assert_eq!(message, expected, "{xml:?}");
+        }
+        let prolog = "\u{FEFF}<?xml version='1.0'?>\n<!-- c -->\r\n\t<a>x</a>\n<!-- d -->\n";
+        assert_eq!(first_error(prolog.as_bytes(), Limits::default()), None);
     }
 
     #[test]

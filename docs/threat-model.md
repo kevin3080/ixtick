@@ -48,6 +48,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | Continuation cycles and shared continuations | The continuation resolver rejects a continuation reached twice or nested in its own chain. |
 | Duplicate identifiers | Rejected as an error. |
 | Invalid UTF-8 | Rejected by the parser with an error. |
+| Text outside the root element, no root element or a second one | Rejected as not well-formed, so that a document that is not XML, or bytes misread in another encoding, end in an error rather than in an empty report. |
 | Characters outside the XML `Char` production (C0 controls other than tab, line feed and carriage return, U+FFFE, U+FFFF), raw or as character references | Rejected as an XML error naming the code point, never the character: raw ones by a scan of the UTF-8 input before parsing, references in text as they are read and in every attribute of every start tag. The scan is valid only on UTF-8, so other encodings are decoded before it. |
 
 ### Fact values and transformations
