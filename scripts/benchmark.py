@@ -104,6 +104,31 @@ class Result:
         )
 
 
+def file_name(value: object) -> str:
+    """A plain file name from the manifest: no folder, no parent, never read as an option."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or Path(value).name != value
+        or value.startswith((".", "-"))
+    ):
+        raise ValueError(f"unexpected file name in the manifest: {value!r}")
+    return value
+
+
+def filing_document(edgar: Path, filing: dict) -> Path:
+    # Absolute, so the path handed to ixtick and to the Arelle workers starts with "/"
+    # and cannot be taken for one of their options.
+    return edgar.resolve() / file_name(filing["directory"]) / file_name(filing["primary_document"])
+
+
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def offline_controller():
     """An Arelle controller that reads taxonomies only from the local cache."""
     from arelle import Cntlr, PluginManager
@@ -171,7 +196,7 @@ def warm_cache(manifest: list[dict], edgar: Path) -> int:
         return 2
     cntlr = extract_reference.create_controller(user_agent)
     for filing in manifest:
-        document = edgar / filing["directory"] / filing["primary_document"]
+        document = filing_document(edgar, filing)
         print(f"{filing['ticker']}: {load_facts(cntlr, document)} facts", file=sys.stderr)
     return 0
 
@@ -225,18 +250,18 @@ def criterion_seconds(ticker: str) -> float:
 
 
 def benchmark(filing: dict, edgar: Path, runs: int, profile: str) -> Result:
-    document = edgar / filing["directory"] / filing["primary_document"]
+    document = filing_document(edgar, filing)
     script = [sys.executable, "-I", str(Path(__file__).resolve())]
     print(f"{filing['ticker']}: measuring end to end", file=sys.stderr)
     ixtick, arelle = compare(
         [str(IXTICK), "extract", str(document), "--regulator", "sec", "--format", "json"],
-        [*script, "--arelle-worker", str(document)],
+        [*script, f"--arelle-worker={document}"],
         runs,
     )
     print(f"{filing['ticker']}: measuring Arelle in process", file=sys.stderr)
     in_process = json.loads(
         subprocess.run(
-            [*script, "--arelle-in-process", str(document), "--runs", str(runs)],
+            [*script, f"--arelle-in-process={document}", f"--runs={runs}"],
             capture_output=True,
             text=True,
             check=True,
@@ -275,11 +300,7 @@ def record_in_manifest(manifest_path: Path, results: list[Result]) -> None:
     for filing in manifest:
         result = by_ticker.get(filing["ticker"])
         if result is not None:
-            filing["document_bytes"] = (
-                (manifest_path.parent / filing["directory"] / filing["primary_document"])
-                .stat()
-                .st_size
-            )
+            filing["document_bytes"] = filing_document(manifest_path.parent, filing).stat().st_size
             filing["facts"] = result.facts
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
@@ -536,19 +557,22 @@ def render(results: list[Result], runs: int, measured: str) -> tuple[str, str]:
         "memory. This "
         "compares fact extraction only; validation is not compared yet."
     )
-    slope = size_slope(results)
-    # Within this band the read time is proportional to the size, up to the noise of
-    # a sample of real documents; past it the text says the time grows faster.
-    trend = (
-        "where 1 is linear: the differences between filings come from what each document "
-        "holds, such as its number of facts, not from its size."
-        if slope <= LINEAR_SLOPE
-        else "where 1 is linear: the read time grows faster than the document."
-    )
-    scaling = (
-        f"ixtick reads {min(per_mib):.0f} to {max(per_mib):.0f} ms per MiB of document. Its "
-        f"read time grows with the document's size with a log-log slope of {slope:.2f}, " + trend
-    )
+    scaling = f"ixtick reads {min(per_mib):.0f} to {max(per_mib):.0f} ms per MiB of document."
+    # A slope needs at least two document sizes, which a run with --only does not have.
+    if len({result.size_mib for result in results}) > 1:
+        slope = size_slope(results)
+        # Within this band the read time is proportional to the size, up to the noise of
+        # a sample of real documents; past it the text says the time grows faster.
+        trend = (
+            "the differences between filings come from what each document holds, such as "
+            "its number of facts, not from its size."
+            if slope <= LINEAR_SLOPE
+            else "the read time grows faster than the document."
+        )
+        scaling += (
+            " Its read time grows with the document's size with a log-log slope of "
+            f"{slope:.2f}, where 1 is linear: {trend}"
+        )
     page = [
         measured,
         (
@@ -590,7 +614,7 @@ def write_docs(results: list[Result], runs: int, measured: str) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--edgar", type=Path, default=REPO_ROOT / "fixtures" / "benchmark")
-    parser.add_argument("--runs", type=int, default=5, help="measured runs per tool")
+    parser.add_argument("--runs", type=positive, default=5, help="measured runs per tool")
     parser.add_argument("--only", help="process only this ticker")
     parser.add_argument(
         "--warm-cache", action="store_true", help="fill Arelle's taxonomy cache and stop"
