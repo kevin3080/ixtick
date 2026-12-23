@@ -8,6 +8,7 @@ mod lines;
 mod output;
 mod read;
 mod table;
+mod terminal;
 mod validate;
 
 use std::{
@@ -210,14 +211,17 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error @ (CliError::Query(_) | CliError::Regulator(_))) => {
-            eprintln!("error: {error}");
+            eprintln!("error: {}", terminal::clean(&error.to_string()));
             // Same status as clap's usage errors: the options, not the document, are wrong.
             ExitCode::from(2)
         }
         Err(error) => {
             match regulator_to_choose(&error) {
-                Some(regulator) => eprintln!("error: {error}; pass --regulator {regulator}"),
-                None => eprintln!("error: {error}"),
+                Some(regulator) => eprintln!(
+                    "error: {}; pass --regulator {regulator}",
+                    terminal::clean(&error.to_string())
+                ),
+                None => eprintln!("error: {}", terminal::clean(&error.to_string())),
             }
             ExitCode::FAILURE
         }
@@ -370,7 +374,7 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
 
 fn warn(document: &Extraction<'_>) {
     for warning in &document.warnings {
-        eprintln!("warning: {}", warning.message);
+        eprintln!("warning: {}", terminal::clean(&warning.message));
     }
 }
 

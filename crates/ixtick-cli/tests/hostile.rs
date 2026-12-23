@@ -245,3 +245,73 @@ fn an_archive_larger_than_the_limit_is_not_read() {
         );
     }
 }
+
+/// Whether `character` could move the cursor, reorder a line or print as nothing.
+fn unsafe_on_a_terminal(character: char) -> bool {
+    (character.is_control() && character != '\n')
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
+}
+
+#[test]
+fn validation_text_prints_no_terminal_controls() {
+    use std::io::Write as _;
+
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-validation-text");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(
+        corpus("semantic/undeclared-concepts/ex.xsd"),
+        folder.join("ex.xsd"),
+    )
+    .unwrap();
+    let report = fs::read_to_string(corpus("semantic/undeclared-concepts/r.htm")).unwrap();
+    let mut inputs = Vec::new();
+    for (name, concept) in [
+        ("escape.htm", "ex:Undeclared\u{1b}[2K\u{202E}"),
+        ("format.htm", "ex:Undeclared\u{202E}\u{E0041}\u{200B}"),
+    ] {
+        let path = folder.join(name);
+        fs::write(&path, report.replace("ex:Undeclared", concept)).unwrap();
+        inputs.push(path);
+    }
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(
+            "acme/META-INF/reportPackage.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    writer
+        .write_all(br#"{"documentInfo": {"documentType": "x\u001b[2K\u202e"}}"#)
+        .unwrap();
+    let package = folder.join("acme.xbri");
+    fs::write(&package, writer.finish().unwrap().into_inner()).unwrap();
+    inputs.push(package);
+    for input in inputs {
+        let output = ixtick(&["validate", input.to_str().unwrap()]);
+        let text = format!(
+            "{}{}",
+            stdout(&output),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let found: Vec<char> = text.chars().filter(|c| unsafe_on_a_terminal(*c)).collect();
+        assert!(
+            found.is_empty(),
+            "{}: {found:?} in {text:?}",
+            input.display()
+        );
+    }
+}

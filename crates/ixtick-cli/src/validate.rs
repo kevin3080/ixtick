@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use ixtick_core::{Finding, Report, Severity, Taxonomy};
 use serde::Serialize;
 
-use crate::lines::LineIndex;
+use crate::{lines::LineIndex, terminal::clean};
 
 /// The findings of one document, as `--format json` prints them.
 #[derive(Debug, Serialize)]
@@ -62,8 +62,10 @@ impl Validation {
         }
     }
 
-    /// One line per finding, then a summary line.
+    /// One line per finding, then a summary line, with the text taken from the
+    /// document cleaned for the terminal.
     pub(crate) fn write_text(&self, out: &mut impl Write, name: &str) -> io::Result<()> {
+        let name = clean(name);
         for finding in &self.findings {
             write!(out, "{name}")?;
             if let Some(place) = &finding.source {
@@ -72,7 +74,9 @@ impl Validation {
             writeln!(
                 out,
                 ": {} {}: {}",
-                finding.severity, finding.rule, finding.message
+                finding.severity,
+                finding.rule,
+                clean(&finding.message)
             )?;
         }
         let errors = self
