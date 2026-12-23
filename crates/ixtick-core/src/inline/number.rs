@@ -48,8 +48,7 @@ impl Presentation<'_> {
             }
             trimmed.to_owned()
         };
-        let number = parse(&lexical).ok_or_else(|| NumberError::Invalid(lexical.clone()))?;
-        let scaled = scale(number, self.scale).ok_or(NumberError::OutOfRange(lexical))?;
+        let scaled = exact(&lexical, self.scale)?;
         let mut canonical = scaled.normalize();
         if self.negative && !canonical.is_zero() {
             canonical.set_sign_negative(!canonical.is_sign_negative());
@@ -58,34 +57,56 @@ impl Presentation<'_> {
     }
 }
 
-/// Parses an `xs:decimal` without rounding: a number with more significant digits
-/// than [`Decimal`] holds is rejected.
-fn parse(lexical: &str) -> Option<Decimal> {
+/// The value of the `xs:decimal` `lexical` times ten to the power of `scale`, found by
+/// moving its decimal point before converting, so that it is exact or rejected, never
+/// rounded: [`NumberError::OutOfRange`] when [`Decimal`] cannot hold the final value.
+/// Leading and trailing zeros are dropped first, so they never count against its
+/// precision, and no number is ever written out with zeros added by `scale`.
+fn exact(lexical: &str, scale: i32) -> Result<Decimal, NumberError> {
     if !DECIMAL.is_match(lexical) {
-        return None;
+        return Err(NumberError::Invalid(lexical.to_owned()));
     }
-    let lexical = lexical.strip_prefix('+').unwrap_or(lexical);
-    let lexical = lexical.strip_suffix('.').unwrap_or(lexical);
-    let normalized = match lexical.strip_prefix('-') {
-        Some(rest) if rest.starts_with('.') => format!("-0{rest}"),
-        _ if lexical.starts_with('.') => format!("0{lexical}"),
-        _ => lexical.to_owned(),
+    let out_of_range = || NumberError::OutOfRange(lexical.to_owned());
+    let negative = lexical.starts_with('-');
+    let unsigned = lexical.trim_start_matches(['+', '-']);
+    let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = || integer.bytes().chain(fraction.bytes());
+    let Some(first) = digits().position(|digit| digit != b'0') else {
+        return Ok(Decimal::ZERO);
     };
-    Decimal::from_str_exact(&normalized).ok()
-}
-
-/// Multiplies `number` by ten to the power of `scale` by moving its decimal point,
-/// so the result is exact or absent, never rounded.
-fn scale(number: Decimal, scale: i32) -> Option<Decimal> {
-    let mantissa = number.mantissa();
-    let places = i64::from(number.scale()).checked_sub(i64::from(scale))?;
-    if places >= 0 {
-        let places = u32::try_from(places).ok()?;
-        Decimal::try_from_i128_with_scale(mantissa, places).ok()
-    } else {
-        let factor = 10_i128.checked_pow(u32::try_from(places.unsigned_abs()).ok()?)?;
-        Decimal::try_from_i128_with_scale(mantissa.checked_mul(factor)?, 0).ok()
+    let total = integer.len().saturating_add(fraction.len());
+    let trailing = digits().rev().take_while(|digit| *digit == b'0').count();
+    let significant = digits()
+        .skip(first)
+        .take(total.saturating_sub(first).saturating_sub(trailing));
+    let mut mantissa: i128 = 0;
+    for digit in significant {
+        mantissa = mantissa
+            .checked_mul(10)
+            .and_then(|mantissa| mantissa.checked_add(i128::from(digit.saturating_sub(b'0'))))
+            .ok_or_else(out_of_range)?;
     }
+    let exponent = i64::try_from(trailing)
+        .ok()
+        .and_then(|trailing| trailing.checked_sub(i64::try_from(fraction.len()).ok()?))
+        .and_then(|exponent| exponent.checked_add(i64::from(scale)))
+        .ok_or_else(out_of_range)?;
+    let number = if exponent >= 0 {
+        let factor = u32::try_from(exponent)
+            .ok()
+            .and_then(|exponent| 10_i128.checked_pow(exponent))
+            .ok_or_else(out_of_range)?;
+        let mantissa = mantissa.checked_mul(factor).ok_or_else(out_of_range)?;
+        Decimal::try_from_i128_with_scale(mantissa, 0)
+    } else {
+        let places = u32::try_from(exponent.unsigned_abs())
+            .ok()
+            .ok_or_else(out_of_range)?;
+        Decimal::try_from_i128_with_scale(mantissa, places)
+    };
+    let mut number = number.ok().ok_or_else(out_of_range)?;
+    number.set_sign_negative(negative);
+    Ok(number)
 }
 
 #[cfg(test)]
@@ -169,7 +190,37 @@ mod tests {
         assert_eq!(value("1", None, i32::MIN, false), "OutOfRange(\"1\")");
         assert_eq!(
             value("0.12345678901234567890123456789", None, 0, false),
-            "Invalid(\"0.12345678901234567890123456789\")"
+            "OutOfRange(\"0.12345678901234567890123456789\")"
+        );
+        let integer = "123456789012345678901234567890";
+        assert_eq!(
+            value(integer, None, 0, false),
+            format!("OutOfRange({integer:?})")
+        );
+    }
+
+    #[test]
+    fn zeros_never_count_against_precision() {
+        let one = format!("1.{}", "0".repeat(31));
+        assert_eq!(value(&one, None, 0, false), "1");
+        assert_eq!(
+            value(&format!("1.5{}", "0".repeat(40)), None, 3, false),
+            "1500"
+        );
+        assert_eq!(value(&format!("{}7", "0".repeat(40)), None, 0, false), "7");
+        assert_eq!(value(&format!("0.{}", "0".repeat(40)), None, 0, true), "0");
+        let tiny = format!("0.{}1", "0".repeat(28));
+        assert_eq!(
+            value(&tiny, None, 0, false),
+            format!("OutOfRange({tiny:?})")
+        );
+        assert_eq!(
+            value(&tiny, None, 2, false),
+            format!("0.{}1", "0".repeat(26))
+        );
+        assert_eq!(
+            value(&format!("1{}", "0".repeat(40)), None, -40, false),
+            "1"
         );
     }
 

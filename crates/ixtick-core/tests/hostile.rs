@@ -132,7 +132,8 @@ const PATHS: [&str; 5] = [
 
 /// Corpus inputs checked by their own tests below, or by the CLI hostile tests (the
 /// `output` folder).
-const CHECKED_ELSEWHERE: [&str; 5] = [
+const CHECKED_ELSEWHERE: [&str; 6] = [
+    "numbers/trailing-zeros-beyond-precision.htm",
     "semantic/duplicate-context.htm",
     "semantic/undeclared-concepts/r.htm",
     "semantic/undeclared-concepts/ex.xsd",
@@ -209,6 +210,17 @@ fn references_out_of_the_filing_are_only_asked_of_the_source() {
         assert!(taxonomy.documents.is_empty(), "{name}");
         assert_eq!(taxonomy.missing, asked, "{name}");
     }
+}
+
+#[test]
+fn exact_values_with_trailing_zeros_are_read() {
+    let report = read("numbers/trailing-zeros-beyond-precision.htm").unwrap();
+    let values: Vec<Option<Decimal>> = report
+        .facts
+        .iter()
+        .map(|fact| fact.value.as_numeric())
+        .collect();
+    assert_eq!(values, [Some(Decimal::ONE)]);
 }
 
 #[cfg(feature = "sec")]
