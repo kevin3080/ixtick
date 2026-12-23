@@ -89,5 +89,5 @@ Checked by the CLI tests.
 
 | File | Attack | Property |
 |---|---|---|
-| `ansi-escapes.htm` | ANSI colour and title sequences, BEL, CR | No control characters in `--format table`; valid JSON and NDJSON |
+| `ansi-escapes.htm` | Colour and title sequences with the C1 controls CSI, OSC and ST, DEL, CR (XML rejects C0 controls such as ESC and BEL) | No control characters in `--format table`; valid JSON and NDJSON |
 | `line-breaks.htm` | LF, CRLF, NEL, line and paragraph separators | Same |

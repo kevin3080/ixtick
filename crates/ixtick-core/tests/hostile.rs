@@ -85,7 +85,7 @@ fn text_values(report: &Report) -> Vec<&str> {
 type Property = fn(&Result<Report>) -> bool;
 
 /// Corpus inputs read as an Inline XBRL document, each with the property it must keep.
-const DOCUMENTS: [(&str, Property); 20] = [
+const DOCUMENTS: [(&str, Property); 22] = [
     ("entities/billion-laughs.htm", is_xml_error),
     ("entities/xxe-file.htm", is_xml_error),
     ("entities/xxe-network.htm", is_xml_error),
@@ -116,6 +116,8 @@ const DOCUMENTS: [(&str, Property); 20] = [
     ("numbers/exponent.htm", is_number_error),
     ("numbers/fullwidth-digits.htm", is_number_error),
     ("encoding/nul-reference.htm", is_xml_error),
+    ("encoding/control-character.htm", is_xml_error),
+    ("encoding/noncharacter-reference.htm", is_xml_error),
     ("encoding/surrogate-reference.htm", is_xml_error),
     ("semantic/duplicate-id.htm", |result| {
         matches!(result, Err(Error::DuplicateId { .. }))
@@ -132,7 +134,8 @@ const PATHS: [&str; 5] = [
 
 /// Corpus inputs checked by their own tests below, or by the CLI hostile tests (the
 /// `output` folder).
-const CHECKED_ELSEWHERE: [&str; 5] = [
+const CHECKED_ELSEWHERE: [&str; 6] = [
+    "numbers/trailing-zeros-beyond-precision.htm",
     "semantic/duplicate-context.htm",
     "semantic/undeclared-concepts/r.htm",
     "semantic/undeclared-concepts/ex.xsd",
@@ -209,6 +212,28 @@ fn references_out_of_the_filing_are_only_asked_of_the_source() {
         assert!(taxonomy.documents.is_empty(), "{name}");
         assert_eq!(taxonomy.missing, asked, "{name}");
     }
+}
+
+#[test]
+fn characters_xml_forbids_are_rejected() {
+    for name in [
+        "encoding/control-character.htm",
+        "encoding/noncharacter-reference.htm",
+    ] {
+        let result = read(name);
+        assert!(is_xml_error(&result), "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn exact_values_with_trailing_zeros_are_read() {
+    let report = read("numbers/trailing-zeros-beyond-precision.htm").unwrap();
+    let values: Vec<Option<Decimal>> = report
+        .facts
+        .iter()
+        .map(|fact| fact.value.as_numeric())
+        .collect();
+    assert_eq!(values, [Some(Decimal::ONE)]);
 }
 
 #[cfg(feature = "sec")]

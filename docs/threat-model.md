@@ -48,13 +48,14 @@ taxonomy documents. The CLI is the only component that reads files.
 | Continuation cycles and shared continuations | The continuation resolver rejects a continuation reached twice or nested in its own chain. |
 | Duplicate identifiers | Rejected as an error. |
 | Invalid UTF-8 | Rejected by the parser with an error. |
+| Characters outside the XML `Char` production (C0 controls other than tab, line feed and carriage return, U+FFFE, U+FFFF), raw or as character references | Rejected as an XML error naming the code point, never the character: raw ones by a scan of the UTF-8 input before parsing, references in text as they are read and in every attribute of every start tag. The scan is valid only on UTF-8, so other encodings are decoded before it. |
 
 ### Fact values and transformations
 
 | Threat | Control today |
 |---|---|
-| Numbers beyond `rust_decimal` | `Decimal::from_str_exact` rejects them; no `f64` anywhere (lint `float_arithmetic`). |
-| Extreme `scale` | Scaling moves the decimal point with checked arithmetic; values that cannot be exact are errors. |
+| Numbers beyond `rust_decimal` | The value is built from its significant digits with checked arithmetic, leading and trailing zeros dropped; one that cannot be held exactly is an error, never rounded. No `f64` anywhere (lint `float_arithmetic`). |
+| Extreme `scale` | The decimal point is moved on the digits before converting, without writing out zeros; values that cannot be exact are errors. |
 | Out-of-range `decimals` | Parsed into a bounded integer; out-of-range values are errors. |
 | Doubled signs, exponents, other digits | The lexical patterns of `xs:decimal` and of each transformation reject them. |
 | Transformations of a regulator that was not chosen | The profile decides the registry; the error names the regulator and its option. |
