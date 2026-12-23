@@ -109,6 +109,7 @@ taxonomy documents. The CLI is the only component that reads files.
 |---|---|
 | Characters breaking JSON or NDJSON | serde_json escapes every control character; NDJSON lines are single JSON values. |
 | ANSI escape sequences and line breaks in `--format table` | Control characters, including C1 and line separators, are replaced before printing. |
+| Bidirectional overrides and invisible characters in `--format table`, which reorder a line or make two names print the same | Unicode format characters (category Cf, such as U+200B and U+202E, and tags) and Hangul fillers are replaced like control characters. JSON and NDJSON keep values exact. |
 
 ### CLI arguments and bindings
 

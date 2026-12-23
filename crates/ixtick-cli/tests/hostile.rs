@@ -88,6 +88,21 @@ fn json_output_stays_valid() {
 }
 
 #[test]
+fn table_output_shows_no_bidi_or_invisible_characters() {
+    let path = corpus("output/bidi-and-invisible.htm");
+    let output = ixtick(&["extract", path.to_str().unwrap(), "--format", "table"]);
+    let table = stdout(&output);
+    let hidden = |character: &char| {
+        matches!(
+            character,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+    };
+    let found: Vec<char> = table.chars().filter(hidden).collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn references_out_of_the_folder_are_not_read() {
     for name in [
         "paths/schema-ref-local-file.htm",
