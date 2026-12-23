@@ -553,10 +553,8 @@ def render(results: list[Result], runs: int, measured: str) -> tuple[str, str]:
     in_process = [r.in_process_speedup for r in results]
     memory_ratios = [r.memory_ratio for r in results]
     per_mib = [r.read_ms_per_mib for r in results]
-    charts = (
-        f"![{SPEEDUP_TITLE}]({IMAGES_URL}/{SPEEDUP_CHART})\n\n"
-        f"![{MEMORY_TITLE}]({IMAGES_URL}/{MEMORY_CHART})"
-    )
+    speedup_chart = f"![{SPEEDUP_TITLE}]({IMAGES_URL}/{SPEEDUP_CHART})"
+    memory_chart = f"![{MEMORY_TITLE}]({IMAGES_URL}/{MEMORY_CHART})"
     headline = (
         f"Across {len(results)} real 10-K filings, from {by_size[0].size_mib:.1f} MiB to "
         f"{by_size[-1].size_mib:.1f} MiB, ixtick extracts every fact "
@@ -593,7 +591,8 @@ def render(results: list[Result], runs: int, measured: str) -> tuple[str, str]:
             "between both tools."
         ),
         headline,
-        charts,
+        speedup_chart,
+        memory_chart,
         "### Sample\n\n" + "\n".join(sample),
         "### Time\n\nLower is better. *Read* and *load* are measured in process; *extract* "
         "is the whole command, start-up and JSON output included.\n\n"
@@ -603,7 +602,8 @@ def render(results: list[Result], runs: int, measured: str) -> tuple[str, str]:
         "### Memory\n\nPeak resident memory of the whole command, extracting every fact. "
         "Lower is better.\n\n" + "\n".join(memory),
     ]
-    summary = [headline, measured, charts]
+    # The README stays short: the memory chart is on the benchmarks page only.
+    summary = [headline, measured, speedup_chart]
     return "\n\n".join(page), "\n\n".join(summary)
 
 

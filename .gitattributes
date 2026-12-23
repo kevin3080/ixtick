@@ -1,0 +1,4 @@
+# Test documents and the hostile corpus are data, not source code: keep them out of
+# GitHub's language statistics.
+*.htm linguist-detectable=false
+fuzz/hostile/** linguist-detectable=false
