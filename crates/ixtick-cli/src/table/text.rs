@@ -3,27 +3,13 @@
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::terminal::clean;
+
 /// Elements that separate blocks of text, so their tags become a space.
 const BLOCK_ELEMENTS: [&str; 16] = [
     "br", "div", "p", "li", "ul", "ol", "table", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5",
     "h6",
 ];
-
-/// Collapses whitespace and replaces control characters, which could otherwise move
-/// the cursor or rewrite earlier output.
-pub(super) fn clean(text: &str) -> String {
-    text.split_whitespace()
-        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
-        .skip(1)
-        .map(|character| {
-            if character.is_control() {
-                '\u{FFFD}'
-            } else {
-                character
-            }
-        })
-        .collect()
-}
 
 /// Cleans `text` and cuts it to `max_width` columns, ending with `…` when cut.
 pub(super) fn shorten(text: &str, max_width: usize) -> String {
@@ -159,12 +145,6 @@ fn break_point(line: &[char], next: char) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn control_characters_never_reach_the_terminal() {
-        assert_eq!(clean("a\u{1b}[2Jb\u{9b}c"), "a\u{FFFD}[2Jb\u{FFFD}c");
-        assert_eq!(clean("  one \n\t two  "), "one two");
-    }
 
     #[test]
     fn long_text_is_shortened_to_its_width() {

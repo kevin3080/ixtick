@@ -14,8 +14,11 @@ use std::{
 
 use unicode_width::UnicodeWidthStr;
 
-use crate::output::{FactOutput, PeriodOutput};
-use text::{clean, shorten, visible_text, wrap};
+use crate::{
+    output::{FactOutput, PeriodOutput},
+    terminal::clean,
+};
+use text::{shorten, visible_text, wrap};
 
 const HEADERS: [&str; 7] = [
     "concept",

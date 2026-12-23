@@ -88,6 +88,21 @@ fn json_output_stays_valid() {
 }
 
 #[test]
+fn table_output_shows_no_bidi_or_invisible_characters() {
+    let path = corpus("output/bidi-and-invisible.htm");
+    let output = ixtick(&["extract", path.to_str().unwrap(), "--format", "table"]);
+    let table = stdout(&output);
+    let hidden = |character: &char| {
+        matches!(
+            character,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+    };
+    let found: Vec<char> = table.chars().filter(hidden).collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn references_out_of_the_folder_are_not_read() {
     for name in [
         "paths/schema-ref-local-file.htm",
@@ -153,4 +168,150 @@ fn deep_entry_names_of_a_report_package_do_not_exhaust_memory() {
         "killed by a signal: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_the_folder_does_not_block_validation() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-fifo");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    let report = folder.join("r.htm");
+    fs::copy(corpus("semantic/undeclared-concepts/r.htm"), &report).unwrap();
+    let fifo = folder.join("ex.xsd");
+    let made = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let output = ixtick(&["validate", report.to_str().unwrap(), "--format", "json"]);
+    assert!(output.status.code().is_some());
+    let findings = stdout(&output);
+    assert!(findings.contains("not a regular file"), "{findings}");
+}
+
+/// A folder holding `r.htm` from the corpus, with a sparse `ex.xsd` of `size` bytes.
+#[cfg(unix)]
+fn sparse_schema(name: &str, size: u64) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    let report = folder.join("r.htm");
+    fs::copy(corpus("semantic/undeclared-concepts/r.htm"), &report).unwrap();
+    fs::File::create(folder.join("ex.xsd"))
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    report
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_larger_than_the_limit_is_not_read_whole() {
+    let report = sparse_schema("hostile-sparse", 4 << 30);
+    let output = contained(&["validate", report.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("document size limit exceeded"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_archive_larger_than_the_limit_is_not_read() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-sparse-archive");
+    fs::create_dir_all(&folder).unwrap();
+    let package = folder.join("large.xbri");
+    fs::File::create(&package)
+        .unwrap()
+        .set_len(3 << 30)
+        .unwrap();
+    let report = corpus("semantic/undeclared-concepts/r.htm");
+    for args in [
+        vec!["validate", package.to_str().unwrap()],
+        vec![
+            "validate",
+            report.to_str().unwrap(),
+            "--taxonomy-package",
+            package.to_str().unwrap(),
+        ],
+    ] {
+        let output = contained(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains("taxonomy size limit exceeded"),
+            "{args:?}: {error}"
+        );
+    }
+}
+
+/// Whether `character` could move the cursor, reorder a line or print as nothing.
+fn unsafe_on_a_terminal(character: char) -> bool {
+    (character.is_control() && character != '\n')
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
+}
+
+#[test]
+fn validation_text_prints_no_terminal_controls() {
+    use std::io::Write as _;
+
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-validation-text");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(
+        corpus("semantic/undeclared-concepts/ex.xsd"),
+        folder.join("ex.xsd"),
+    )
+    .unwrap();
+    let report = fs::read_to_string(corpus("semantic/undeclared-concepts/r.htm")).unwrap();
+    let mut inputs = Vec::new();
+    for (name, concept) in [
+        ("escape.htm", "ex:Undeclared\u{1b}[2K\u{202E}"),
+        ("format.htm", "ex:Undeclared\u{202E}\u{E0041}\u{200B}"),
+    ] {
+        let path = folder.join(name);
+        fs::write(&path, report.replace("ex:Undeclared", concept)).unwrap();
+        inputs.push(path);
+    }
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(
+            "acme/META-INF/reportPackage.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    writer
+        .write_all(br#"{"documentInfo": {"documentType": "x\u001b[2K\u202e"}}"#)
+        .unwrap();
+    let package = folder.join("acme.xbri");
+    fs::write(&package, writer.finish().unwrap().into_inner()).unwrap();
+    inputs.push(package);
+    for input in inputs {
+        let output = ixtick(&["validate", input.to_str().unwrap()]);
+        let text = format!(
+            "{}{}",
+            stdout(&output),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let found: Vec<char> = text.chars().filter(|c| unsafe_on_a_terminal(*c)).collect();
+        assert!(
+            found.is_empty(),
+            "{}: {found:?} in {text:?}",
+            input.display()
+        );
+    }
 }
