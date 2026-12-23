@@ -201,13 +201,30 @@ def warm_cache(manifest: list[dict], edgar: Path) -> int:
     return 0
 
 
-def measure(command: list[str]) -> Measurement:
+# A command and the text it reads on standard input. The Arelle workers take the
+# document to read on standard input, so no value from this script's command line or
+# from the manifest reaches their arguments.
+Command = tuple[list[str], str | None]
+
+
+def worker(mode: str, job: dict) -> Command:
+    return [sys.executable, "-I", str(Path(__file__).resolve()), mode], json.dumps(job)
+
+
+def read_job() -> dict:
+    job = json.load(sys.stdin)
+    return {"document": Path(job["document"]), "runs": positive(str(job.get("runs", 1)))}
+
+
+def measure(command: Command) -> Measurement:
+    arguments, stdin = command
     # Linux carries the parent's peak memory into a child across exec, so a child of
     # this Python process would report at least this process's size. GNU time forks the
     # command from its own small process and reports the command's real peak in KiB.
     started = time.perf_counter()
     process = subprocess.run(
-        [GNU_TIME, "--format", "%M", *command],
+        [GNU_TIME, "--format", "%M", *arguments],
+        input=stdin,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -215,7 +232,7 @@ def measure(command: list[str]) -> Measurement:
     )
     seconds = time.perf_counter() - started
     if process.returncode != 0:
-        raise RuntimeError(f"{' '.join(command)} failed:\n{process.stderr}")
+        raise RuntimeError(f"{' '.join(arguments)} failed:\n{process.stderr}")
     peak_kib = int(process.stderr.strip().splitlines()[-1])
     return Measurement(seconds=seconds, peak_mib=peak_kib / 1024)
 
@@ -227,7 +244,7 @@ def summarize(samples: list[Measurement]) -> Measurement:
     )
 
 
-def compare(first: list[str], second: list[str], runs: int) -> tuple[Measurement, Measurement]:
+def compare(first: Command, second: Command, runs: int) -> tuple[Measurement, Measurement]:
     """Measure two commands in alternation, so CPU throttling affects both alike."""
     measure(first)
     measure(second)
@@ -251,21 +268,16 @@ def criterion_seconds(ticker: str) -> float:
 
 def benchmark(filing: dict, edgar: Path, runs: int, profile: str) -> Result:
     document = filing_document(edgar, filing)
-    script = [sys.executable, "-I", str(Path(__file__).resolve())]
     print(f"{filing['ticker']}: measuring end to end", file=sys.stderr)
     ixtick, arelle = compare(
-        [str(IXTICK), "extract", str(document), "--regulator", "sec", "--format", "json"],
-        [*script, f"--arelle-worker={document}"],
+        ([str(IXTICK), "extract", str(document), "--regulator", "sec", "--format", "json"], None),
+        worker("--arelle-worker", {"document": str(document)}),
         runs,
     )
     print(f"{filing['ticker']}: measuring Arelle in process", file=sys.stderr)
+    arguments, stdin = worker("--arelle-in-process", {"document": str(document), "runs": runs})
     in_process = json.loads(
-        subprocess.run(
-            [*script, f"--arelle-in-process={document}", f"--runs={runs}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        subprocess.run(arguments, input=stdin, capture_output=True, text=True, check=True).stdout
     )
     result = Result(
         ticker=filing["ticker"],
@@ -629,8 +641,8 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="write the docs from the last saved results, without measuring",
     )
-    parser.add_argument("--arelle-worker", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--arelle-in-process", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--arelle-worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--arelle-in-process", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
 
@@ -638,9 +650,10 @@ def main() -> int:
     args = parse_args()
     if args.arelle_worker or args.arelle_in_process:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
+        job = read_job()
         if args.arelle_worker:
-            return arelle_worker(args.arelle_worker)
-        return arelle_in_process_worker(args.arelle_in_process, args.runs)
+            return arelle_worker(job["document"])
+        return arelle_in_process_worker(job["document"], job["runs"])
 
     saved = args.edgar / "results.json"
     if args.from_results:
