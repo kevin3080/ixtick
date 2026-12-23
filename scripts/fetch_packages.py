@@ -1,52 +1,102 @@
 """Download the standard taxonomy packages the filings in fixtures/edgar import.
 
 Each filing's extension schema imports the US GAAP, SRT and SEC taxonomies of a
-year. FASB publishes US GAAP and SRT as taxonomy packages; the SEC publishes one
-archive a year with its taxonomies, whose folders mirror their URLs. The same
-SEC_USER_AGENT and throttling as fetch_edgar.py apply.
+year. FASB publishes US GAAP and SRT as taxonomy packages, named after the version
+of their schemas (us-gaap-2026.zip, us-gaap-2019-01-31.zip). The SEC publishes one
+archive a year with its taxonomies, whose folders mirror their URLs; for the years
+it has none, the schemas the filings import and the documents they refer to on
+xbrl.sec.gov are downloaded one by one into an archive laid out the same way. The
+same SEC_USER_AGENT and throttling as fetch_edgar.py apply.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import urllib.error
+import zipfile
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from fetch_edgar import REPO_ROOT, SecClient
 
 IMPORT = re.compile(r'schemaLocation="(https?://[^"]+)"')
+REFERENCE = re.compile(r'(?:schemaLocation|xlink:href)="([^"#]+)')
+VERSION = r"-(\d{4}(?:-\d{2}-\d{2})?)\.xsd$"
 PACKAGES = (
     (
-        re.compile(r"^https?://xbrl\.fasb\.org/us-gaap/(\d{4})/"),
-        "https://xbrl.fasb.org/us-gaap/{year}/us-gaap-{year}.zip",
+        re.compile(r"^https?://xbrl\.fasb\.org/us-gaap/(\d{4})/.*" + VERSION),
+        "https://xbrl.fasb.org/us-gaap/{year}/us-gaap-{version}.zip",
     ),
     (
-        re.compile(r"^https?://xbrl\.fasb\.org/srt/(\d{4})/"),
-        "https://xbrl.fasb.org/srt/{year}/srt-{year}.zip",
+        re.compile(r"^https?://xbrl\.fasb\.org/srt/(\d{4})/.*" + VERSION),
+        "https://xbrl.fasb.org/srt/{year}/srt-{version}.zip",
     ),
-    (re.compile(r"^https?://xbrl\.sec\.gov/[a-z]+/(\d{4})/"), "https://xbrl.sec.gov/{year}.zip"),
+    (
+        re.compile(r"^https?://xbrl\.sec\.gov/[a-z-]+/(\d{4})/.*" + VERSION),
+        "https://xbrl.sec.gov/{year}.zip",
+    ),
 )
+SEC_HOST = "xbrl.sec.gov"
+# A bound on the documents of one year of SEC taxonomies downloaded one by one.
+MAX_SEC_DOCUMENTS = 500
 
 
-def package_urls(edgar: Path) -> dict[str, list[str]]:
-    """The URL of each package the filings import, with the filings importing it."""
-    manifest = json.loads((edgar / "manifest.json").read_text())
-    packages: dict[str, set[str]] = {}
-    for filing in manifest:
-        for file in filing["files"]:
-            if not file["name"].endswith(".xsd"):
-                continue
-            schema = (edgar / filing["directory"] / file["name"]).read_text(encoding="utf-8")
+def package_urls(edgar: Path) -> dict[str, dict[str, set[str]]]:
+    """The URL of each package the filings import, with the filings importing it and
+    the schemas they import from it."""
+    packages: dict[str, dict[str, set[str]]] = {}
+    for folder in sorted(path for path in edgar.iterdir() if path.is_dir()):
+        for schema_path in sorted(folder.glob("*.xsd")):
+            schema = schema_path.read_text(encoding="utf-8")
             for location in IMPORT.findall(schema):
                 for pattern, template in PACKAGES:
                     if match := pattern.match(location):
-                        url = template.format(year=match.group(1))
-                        packages.setdefault(url, set()).add(filing["directory"])
-    return {url: sorted(filings) for url, filings in sorted(packages.items())}
+                        url = template.format(year=match.group(1), version=match.group(2))
+                        package = packages.setdefault(url, {"filings": set(), "schemas": set()})
+                        package["filings"].add(folder.name)
+                        package["schemas"].add(location)
+    return dict(sorted(packages.items()))
+
+
+def mirror_sec(client: SecClient, schemas: set[str]) -> bytes:
+    """An archive of `schemas` and the documents they refer to on xbrl.sec.gov, with
+    folders that mirror their URLs as the SEC's yearly archives do."""
+    # http:// and https:// name the same document, which the archive holds once.
+    pending = sorted({urlsplit(url).path: url for url in schemas}.values())
+    seen = {urlsplit(url).path for url in pending}
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+        while pending:
+            url = pending.pop()
+            if len(seen) > MAX_SEC_DOCUMENTS:
+                raise RuntimeError(f"more than {MAX_SEC_DOCUMENTS} SEC documents from {url}")
+            content = client.get(url)
+            parts = urlsplit(url)
+            year = parts.path.split("/")[2]
+            out.writestr(f"{year}/{SEC_HOST}{parts.path}", content)
+            for reference in REFERENCE.findall(content.decode("utf-8", "replace")):
+                target = urlsplit(urljoin(url, reference))
+                if target.hostname == SEC_HOST and target.path not in seen:
+                    seen.add(target.path)
+                    pending.append(target.geturl())
+    return archive.getvalue()
+
+
+def download(client: SecClient, url: str, schemas: set[str]) -> bytes:
+    """The package at `url`, or for a year the SEC publishes no archive of, one built
+    from the schemas imported from it."""
+    try:
+        return client.get(url)
+    except urllib.error.HTTPError as error:
+        if error.code != 404 or urlsplit(url).hostname != SEC_HOST:
+            raise
+    return mirror_sec(client, schemas)
 
 
 def file_name(url: str) -> str:
@@ -71,10 +121,11 @@ def main() -> int:
     client = SecClient(user_agent)
     args.out.mkdir(parents=True, exist_ok=True)
     manifest = []
-    for url, filings in package_urls(args.edgar).items():
+    for url, package in package_urls(args.edgar).items():
+        filings = sorted(package["filings"])
         path = args.out / file_name(url)
         if not path.exists():
-            path.write_bytes(client.get(url))
+            path.write_bytes(download(client, url, package["schemas"]))
         content = path.read_bytes()
         manifest.append(
             {

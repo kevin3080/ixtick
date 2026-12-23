@@ -21,8 +21,8 @@ use std::{
 };
 
 use ixtick_core::{
-    CalculationMode, Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Taxonomy,
-    TaxonomyLoader, TaxonomyPackage, Validator,
+    CalculationMode, Error, FactValue, Limit, Limits, Report, ReportPackage, Result, Rule,
+    Taxonomy, TaxonomyLoader, TaxonomyPackage, Validator,
     dts::{DocumentSource, SourceError},
 };
 use rust_decimal::Decimal;
@@ -132,8 +132,10 @@ const PATHS: [&str; 5] = [
 
 /// Corpus inputs checked by their own tests below, or by the CLI hostile tests (the
 /// `output` folder).
-const CHECKED_ELSEWHERE: [&str; 3] = [
+const CHECKED_ELSEWHERE: [&str; 5] = [
     "semantic/duplicate-context.htm",
+    "semantic/undeclared-concepts/r.htm",
+    "semantic/undeclared-concepts/ex.xsd",
     "regulator/sec-transformation-without-profile.htm",
     "output/",
 ];
@@ -1064,4 +1066,175 @@ fn facts_of_many_other_targets_are_counted_in_linear_time() {
     let report = report.unwrap();
     assert_eq!(report.facts.len(), 0);
     assert_eq!(report.warnings.len(), FACTS);
+}
+
+#[test]
+fn facts_of_undeclared_concepts_are_reported() {
+    let report = read("semantic/undeclared-concepts/r.htm").unwrap();
+    let source = HashMap::from([(
+        "file:///filing/ex.xsd".to_owned(),
+        input("semantic/undeclared-concepts/ex.xsd"),
+    )]);
+    let taxonomy = ixtick_core::load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
+    let findings = ixtick_core::validate(&report, &taxonomy).unwrap();
+    let messages: Vec<&str> = findings
+        .iter()
+        .chain(&report.findings)
+        .chain(&taxonomy.findings)
+        .map(|finding| finding.message.as_str())
+        .collect();
+    for concept in ["ex:Undeclared", "ex:Assets\u{200b}"] {
+        assert!(
+            messages.iter().any(|message| message.contains(concept)),
+            "no finding names {concept:?}: {messages:?}"
+        );
+    }
+}
+
+/// The rules of validating the undeclared concepts document with `ex:Undeclared`
+/// renamed `fake:Assets`, `schema_ref` added to its schema references and `ex.xsd`
+/// importing `import`, with the taxonomy loaded completely or not.
+fn fake_concept_rules(schema_ref: &str, import: &str, complete: bool) -> Vec<Rule> {
+    let document = String::from_utf8(input("semantic/undeclared-concepts/r.htm"))
+        .unwrap()
+        .replace(
+            r#"<link:schemaRef xlink:type="simple" xlink:href="ex.xsd"/>"#,
+            &format!(r#"<link:schemaRef xlink:type="simple" xlink:href="ex.xsd"/>{schema_ref}"#),
+        )
+        .replace(
+            r#"xmlns:ex="urn:ex""#,
+            r#"xmlns:ex="urn:ex" xmlns:fake="urn:fake""#,
+        )
+        .replace("ex:Undeclared", "fake:Assets");
+    let report = ixtick_core::read_inline(document.as_bytes()).unwrap();
+    let schema = String::from_utf8(input("semantic/undeclared-concepts/ex.xsd"))
+        .unwrap()
+        .replace("<xs:element", &format!("{import}<xs:element"));
+    let source = HashMap::from([("file:///filing/ex.xsd".to_owned(), schema.into_bytes())]);
+    let loader = TaxonomyLoader::new(&source);
+    let loader = if complete { loader.complete() } else { loader };
+    let taxonomy = loader
+        .load(&report.schema_refs, "file:///filing/r.htm")
+        .unwrap();
+    let findings = ixtick_core::validate(&report, &taxonomy).unwrap();
+    let mut rules: Vec<Rule> = taxonomy
+        .findings
+        .iter()
+        .chain(&findings)
+        .map(|finding| finding.rule)
+        .collect();
+    rules.sort_by_key(|rule| rule.code());
+    rules
+}
+
+#[test]
+fn a_reference_to_a_missing_document_does_not_hide_undeclared_concepts() {
+    let schema_ref =
+        r#"<link:schemaRef xlink:type="simple" xlink:href="https://example.com/absent.xsd"/>"#;
+    let undeclared = [Rule::UndeclaredConcept, Rule::UndeclaredConcept];
+    assert_eq!(fake_concept_rules(schema_ref, "", false), undeclared);
+    let mut complete = vec![Rule::TaxonomyDocumentUnreadable];
+    complete.extend(undeclared);
+    complete.sort_by_key(|rule| rule.code());
+    assert_eq!(fake_concept_rules(schema_ref, "", true), complete);
+}
+
+#[test]
+fn an_import_of_a_missing_schema_leaves_concepts_unchecked_only_when_exploring() {
+    let import =
+        r#"<xs:import namespace="urn:absent" schemaLocation="https://example.com/absent.xsd"/>"#;
+    // Exploring, the missing schema may import urn:fake: a warning, but ex:Assets with
+    // a zero-width space is still in a namespace a schema read declares.
+    assert_eq!(
+        fake_concept_rules("", import, false),
+        [Rule::ConceptsNotChecked, Rule::UndeclaredConcept]
+    );
+    let mut complete = vec![
+        Rule::TaxonomyDocumentUnreadable,
+        Rule::UndeclaredConcept,
+        Rule::UndeclaredConcept,
+    ];
+    complete.sort_by_key(|rule| rule.code());
+    assert_eq!(fake_concept_rules("", import, true), complete);
+}
+
+#[test]
+fn a_complete_taxonomy_leaves_out_only_the_listed_xbrl_international_schemas() {
+    let listed = r#"<xs:import namespace="http://www.xbrl.org/2003/instance"
+        schemaLocation="http://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd"/>"#;
+    let undeclared = vec![Rule::UndeclaredConcept, Rule::UndeclaredConcept];
+    assert_eq!(fake_concept_rules("", listed, true), undeclared);
+    for unlisted in [
+        "http://www.xbrl.org/2003/absent.xsd",
+        "https://www.xbrl.org/2003/xbrl-instance-2003-12-31.xsd.bak",
+        "http://xbrl.org/2003/xbrl-instance-2003-12-31.xsd",
+    ] {
+        let import = format!(r#"<xs:import namespace="urn:absent" schemaLocation="{unlisted}"/>"#);
+        let mut complete = vec![Rule::TaxonomyDocumentUnreadable];
+        complete.extend(&undeclared);
+        complete.sort_by_key(|rule| rule.code());
+        assert_eq!(
+            fake_concept_rules("", &import, true),
+            complete,
+            "{unlisted}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_document_of_a_complete_taxonomy_names_it_and_its_package() {
+    let source: HashMap<String, Vec<u8>> = HashMap::new();
+    let taxonomy = TaxonomyLoader::new(&source)
+        .complete()
+        .load(&["ex.xsd".to_owned()], "file:///filing/r.htm")
+        .unwrap();
+    let messages: Vec<&str> = taxonomy
+        .findings
+        .iter()
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        ["file:///filing/ex.xsd was not supplied: pass the taxonomy package that holds it"]
+    );
+}
+
+#[test]
+fn facts_of_schemas_not_supplied_are_left_unchecked_and_said_so() {
+    let gaap = "https://xbrl.fasb.org/us-gaap/2026/elts/us-gaap-2026.xsd";
+    let dei = "https://xbrl.sec.gov/dei/2026/dei-2026.xsd";
+    let schema = format!(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:ex">
+           <xs:import namespace="http://fasb.org/us-gaap/2026" schemaLocation="{gaap}"/>
+           <xs:import namespace="http://xbrl.sec.gov/dei/2026" schemaLocation="{dei}"/>
+           </xs:schema>"#
+    );
+    let document = String::from_utf8(input("semantic/undeclared-concepts/r.htm"))
+        .unwrap()
+        .replace(
+            r#"xmlns:ex="urn:ex""#,
+            r#"xmlns:ex="urn:ex" xmlns:us-gaap="http://fasb.org/us-gaap/2026"
+               xmlns:dei="http://xbrl.sec.gov/dei/2026""#,
+        )
+        .replace(
+            "ex:Assets\u{200b}",
+            "dei:EntityCommonStockSharesOutstanding",
+        )
+        .replace("ex:Undeclared", "us-gaap:Liabilities")
+        .replace("ex:Assets", "us-gaap:Assets");
+    let report = ixtick_core::read_inline(document.as_bytes()).unwrap();
+    let source = HashMap::from([("file:///filing/ex.xsd".to_owned(), schema.into_bytes())]);
+    let taxonomy = ixtick_core::load_taxonomy(&report, "file:///filing/r.htm", &source).unwrap();
+    let findings = ixtick_core::validate(&report, &taxonomy).unwrap();
+    let rules: Vec<(Rule, &str)> = findings
+        .iter()
+        .map(|finding| (finding.rule, finding.message.as_str()))
+        .collect();
+    assert_eq!(
+        rules.iter().map(|(rule, _)| *rule).collect::<Vec<_>>(),
+        [Rule::ConceptsNotChecked, Rule::ConceptsNotChecked],
+        "{rules:?}"
+    );
+    assert!(rules.iter().any(|(_, message)| message.contains(gaap)));
+    assert!(rules.iter().any(|(_, message)| message.contains(dei)));
 }

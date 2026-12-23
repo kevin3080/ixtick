@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rust_decimal::Decimal;
 
@@ -18,6 +18,12 @@ pub struct Taxonomy {
     /// Documents the taxonomy refers to that were not supplied, in the order they
     /// were found.
     pub missing: Vec<String>,
+    /// The namespace each missing document is known to declare, from the `xs:import`
+    /// that refers to it, by URL. A missing document no import names, such as one a
+    /// schema reference points to, is not here, nor are the base schemas of XBRL
+    /// International, which declare no concept a fact can report. Empty when the
+    /// taxonomy was loaded with [`TaxonomyLoader::complete`](crate::dts::TaxonomyLoader::complete).
+    pub missing_namespaces: BTreeMap<String, String>,
     /// Concepts declared by the schemas read.
     pub concepts: Vec<Concept>,
     /// Extended link roles the schemas define (`link:roleType`).

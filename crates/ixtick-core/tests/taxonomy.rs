@@ -18,7 +18,7 @@ use std::{
 use ixtick_core::{
     Balance, CalculationMode, Concept, ConceptArc, Finding, Label, Limits, PeriodType, QName,
     Report, Rule, Taxonomy, Validator,
-    dts::{DocumentSource, SourceError, TaxonomyPackage},
+    dts::{DocumentSource, SourceError, TaxonomyLoader, TaxonomyPackage},
 };
 use serde_json::{Value, json};
 use url::Url;
@@ -479,9 +479,12 @@ fn edgar_calculations_match_the_arelle_references() {
                 .with_calculations(mode)
                 .validate(&report, &taxonomy)
                 .unwrap();
+            // Without the standard packages, the facts of their namespaces are left
+            // unchecked, which is no calculation finding.
             let actual = sorted(
                 findings
                     .iter()
+                    .filter(|finding| finding.rule != Rule::ConceptsNotChecked)
                     .map(|finding| calculation(&report, finding))
                     .collect(),
             );
@@ -499,6 +502,113 @@ fn edgar_calculations_match_the_arelle_references() {
             let kind = format!("{mode:?} calculation findings");
             assert_same(&directory, &kind, &actual, &expected);
             eprintln!("{directory}: {} {kind} match Arelle", actual.len());
+        }
+    }
+}
+
+/// The findings about facts whose concept no schema declares, about namespaces left
+/// unchecked, and about documents a complete taxonomy lacks.
+fn undeclared<'f>(findings: impl IntoIterator<Item = &'f Finding>) -> Vec<String> {
+    findings
+        .into_iter()
+        .filter(|finding| {
+            matches!(
+                finding.rule,
+                Rule::UndeclaredConcept
+                    | Rule::ConceptsNotChecked
+                    | Rule::TaxonomyDocumentUnreadable
+            )
+        })
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Every filing folder in `fixtures/edgar`, with the path of its one Inline XBRL
+/// document, and the packages `fixtures/packages/manifest.json` gives it.
+fn filings_with_packages() -> Vec<(String, PathBuf, Vec<TaxonomyPackage>)> {
+    let packages = fixtures().join("packages");
+    let Ok(manifest) = fs::read_to_string(packages.join("manifest.json")) else {
+        eprintln!("skipped: no packages in {}", packages.display());
+        return Vec::new();
+    };
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    let mut folders: Vec<PathBuf> = fs::read_dir(fixtures().join("edgar"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders
+        .into_iter()
+        .map(|folder| {
+            let directory = folder.file_name().unwrap().to_str().unwrap().to_owned();
+            let document = fs::read_dir(&folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|extension| extension == "htm"))
+                .unwrap()
+                .canonicalize()
+                .unwrap();
+            let own: Vec<TaxonomyPackage> = manifest
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|package| {
+                    package["filings"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(directory))
+                })
+                .map(|package| {
+                    let path = packages.join(package["file"].as_str().unwrap());
+                    TaxonomyPackage::read(fs::read(path).unwrap()).unwrap()
+                })
+                .collect();
+            assert!(
+                !own.is_empty(),
+                "{directory} has no packages: run scripts/fetch_packages.py"
+            );
+            (directory, document, own)
+        })
+        .collect()
+}
+
+#[test]
+fn edgar_facts_have_schema_definitions() {
+    for (directory, path, packages) in filings_with_packages() {
+        let report = sec_reader().read(&fs::read(&path).unwrap()).unwrap();
+        let url = Url::from_file_path(&path).unwrap();
+        // With its packages the taxonomy is whole, but for the base schemas of XBRL
+        // International, and every concept is declared, as Arelle finds.
+        let mut sources: Vec<&dyn DocumentSource> = vec![&Folder];
+        sources.extend(
+            packages
+                .iter()
+                .map(|package| package as &dyn DocumentSource),
+        );
+        let taxonomy = TaxonomyLoader::new(sources.as_slice())
+            .complete()
+            .load(&report.schema_refs, url.as_str())
+            .unwrap();
+        let findings = ixtick_core::validate(&report, &taxonomy).unwrap();
+        let found = undeclared(taxonomy.findings.iter().chain(&findings));
+        assert_eq!(found, Vec::<String>::new(), "{directory} with packages");
+        // Without them, the facts of the standard taxonomies are left unchecked, never
+        // reported as undeclared.
+        let taxonomy = ixtick_core::load_taxonomy(&report, url.as_str(), &Folder).unwrap();
+        let findings = ixtick_core::validate(&report, &taxonomy).unwrap();
+        let found = undeclared(&findings);
+        assert!(
+            found
+                .iter()
+                .all(|finding| finding.starts_with("ConceptsNotChecked")),
+            "{directory}: {found:?}"
+        );
+        for namespace in ["http://fasb.org/us-gaap/", "http://xbrl.sec.gov/dei/"] {
+            assert!(
+                found.iter().any(|finding| finding.contains(namespace)),
+                "{directory}: {namespace} {found:?}"
+            );
         }
     }
 }

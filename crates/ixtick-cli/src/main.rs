@@ -22,7 +22,7 @@ use filter::FilterArgs;
 use input::Input;
 use ixtick_core::{
     CalculationMode, Error, Profile, Report, Taxonomy, Validator,
-    dts::{DocumentSource, TaxonomyPackage},
+    dts::{DocumentSource, TaxonomyLoader, TaxonomyPackage},
     inline::Reader,
     query::QueryError,
     transform::TransformError,
@@ -90,7 +90,9 @@ enum Command {
         calc: Calc,
         /// A taxonomy package (ZIP) with documents the filing refers to, such as the
         /// US GAAP one. Repeat it for several; the folder of the document, or the
-        /// report package holding it, goes first.
+        /// report package holding it, goes first. With packages, every document of
+        /// the taxonomy must be found and every concept declared; without them,
+        /// facts of schemas not supplied are left unchecked, with a warning.
         #[arg(long = "taxonomy-package", value_name = "FILE")]
         packages: Vec<PathBuf>,
     },
@@ -291,11 +293,14 @@ fn taxonomy(input: &Input, packages: &[PathBuf], report: &Report) -> Result<Taxo
             .iter()
             .map(|package| package as &dyn DocumentSource),
     );
-    Ok(ixtick_core::load_taxonomy(
-        report,
-        &input.url,
-        sources.as_slice(),
-    )?)
+    let loader = TaxonomyLoader::new(sources.as_slice());
+    // Packages mean the user supplies the taxonomy, so it must be whole.
+    let loader = if packages.is_empty() {
+        loader
+    } else {
+        loader.complete()
+    };
+    Ok(loader.load(&report.schema_refs, &input.url)?)
 }
 
 /// How `extract` writes the facts it selects.
