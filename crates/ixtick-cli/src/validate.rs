@@ -5,7 +5,10 @@ use std::io::{self, Write};
 use ixtick_core::{Finding, Report, Severity, Taxonomy};
 use serde::Serialize;
 
-use crate::{lines::Places, terminal::clean};
+use crate::{
+    lines::{Documents, Places},
+    terminal::clean,
+};
 
 /// The findings of one document, as `--format json` prints them.
 #[derive(Debug, Serialize)]
@@ -25,25 +28,28 @@ pub(crate) struct FindingOutput {
 
 #[derive(Debug, Serialize)]
 struct Place {
+    /// The document the finding is in, when the report was read from several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
     line: usize,
     column: usize,
     offset: u64,
 }
 
 impl Validation {
-    /// The findings of `report`, read from `input`, of the `checks` against its
+    /// The findings of `report`, read from `documents`, of the `checks` against its
     /// taxonomy, and of the taxonomy itself, whose findings name the taxonomy
-    /// document they are in rather than a place in `input`.
+    /// document they are in rather than a place in `documents`.
     pub(crate) fn new(
         report: &Report,
         checks: &[Finding],
         taxonomy: &Taxonomy,
-        input: &[u8],
+        documents: &Documents<'_>,
     ) -> Self {
         let in_input = || report.findings.iter().chain(checks);
-        let places = Places::new(input, in_input().filter_map(|finding| finding.position));
+        let places = documents.places(in_input().filter_map(place_of));
         let mut findings: Vec<FindingOutput> = in_input()
-            .map(|finding| output(finding, Some(&places)))
+            .map(|finding| output(finding, Some((documents, &places))))
             .collect();
         findings.extend(
             taxonomy
@@ -67,9 +73,18 @@ impl Validation {
     pub(crate) fn write_text(&self, out: &mut impl Write, name: &str) -> io::Result<()> {
         let name = clean(name);
         for finding in &self.findings {
-            write!(out, "{name}")?;
-            if let Some(place) = &finding.source {
-                write!(out, ":{}:{}", place.line, place.column)?;
+            match &finding.source {
+                Some(place) => write!(
+                    out,
+                    "{}:{}:{}",
+                    place
+                        .document
+                        .as_deref()
+                        .map_or_else(|| name.clone(), clean),
+                    place.line,
+                    place.column
+                )?,
+                None => write!(out, "{name}")?,
             }
             writeln!(
                 out,
@@ -103,21 +118,31 @@ impl Validation {
     }
 }
 
-/// The output of `finding`, placed in the document by `places`; findings of the
+/// The document index and offset of `finding`, when it has a place.
+fn place_of(finding: &Finding) -> Option<(usize, u64)> {
+    finding
+        .position
+        .map(|offset| (finding.document.unwrap_or_default(), offset))
+}
+
+/// The output of `finding`, placed in its document by `places`; findings of the
 /// taxonomy have none, since they name the taxonomy document they are in.
-fn output(finding: &Finding, places: Option<&Places>) -> FindingOutput {
+fn output(finding: &Finding, places: Option<(&Documents<'_>, &Places)>) -> FindingOutput {
     FindingOutput {
         severity: finding.severity().to_string(),
         rule: finding.rule.code(),
         message: finding.message.clone(),
-        source: places.zip(finding.position).map(|(places, offset)| {
-            let (line, column) = places.of(offset);
-            Place {
-                line,
-                column,
-                offset,
-            }
-        }),
+        source: places
+            .zip(place_of(finding))
+            .map(|((documents, places), (document, offset))| {
+                let (line, column) = places.of(document, offset);
+                Place {
+                    document: documents.name(document).map(str::to_owned),
+                    line,
+                    column,
+                    offset,
+                }
+            }),
     }
 }
 
@@ -137,7 +162,12 @@ mod tests {
 
     fn validation(html: &str) -> Validation {
         let report = ixtick_core::read_inline(html.as_bytes()).unwrap();
-        Validation::new(&report, &[], &Taxonomy::default(), html.as_bytes())
+        Validation::new(
+            &report,
+            &[],
+            &Taxonomy::default(),
+            &Documents::single(html.as_bytes()),
+        )
     }
 
     #[test]

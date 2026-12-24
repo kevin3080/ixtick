@@ -300,8 +300,22 @@ fn validation_text_prints_no_terminal_controls() {
     let package = folder.join("acme.xbri");
     fs::write(&package, writer.finish().unwrap().into_inner()).unwrap();
     inputs.push(package);
-    for input in inputs {
-        let output = ixtick(&["validate", input.to_str().unwrap()]);
+    let mut runs: Vec<Vec<PathBuf>> = inputs.into_iter().map(|input| vec![input]).collect();
+    // A document set names the document of each finding, taken from its file name.
+    let head = report.split_once("<body>").unwrap().0;
+    let set = folder.join("set\u{1b}[2K\u{202E}");
+    fs::create_dir_all(&set).unwrap();
+    fs::copy(folder.join("ex.xsd"), set.join("ex.xsd")).unwrap();
+    let first = set.join("1\u{1b}]0;title\u{7}.htm");
+    let second = set.join("2\u{202E}\u{200B}.htm");
+    fs::write(&first, format!("{head}<body></body></html>")).unwrap();
+    fs::write(&second, &report).unwrap();
+    runs.push(vec![first, second]);
+    for run in runs {
+        let mut args = vec!["validate"];
+        args.extend(run.iter().map(|path| path.to_str().unwrap()));
+        let input = run.last().unwrap();
+        let output = ixtick(&args);
         let text = format!(
             "{}{}",
             stdout(&output),
@@ -339,4 +353,33 @@ fn a_utf_16_document_too_large_once_decoded_stops_at_the_limit() {
         );
     }
     fs::remove_file(document).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn too_many_documents_are_refused_before_any_is_read() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-many-documents");
+    if folder.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    fs::create_dir_all(&folder).unwrap();
+    // Reading the FIFO would block until the time limit.
+    let fifo = folder.join("part.htm");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fifo = fifo.to_str().unwrap();
+    let mut args = vec!["extract"];
+    args.extend(std::iter::repeat_n(fifo, 257));
+    let output = ixtick(&args);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("documents in the document set limit exceeded"),
+        "{error}"
+    );
 }

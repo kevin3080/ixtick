@@ -41,9 +41,11 @@ struct Cli {
 enum Command {
     /// Extract every fact of an Inline XBRL document.
     Extract {
-        /// The Inline XBRL document, such as a 10-K `.htm` file, or a report package
-        /// (`.xbri`, `.xbr` or `.zip`) holding one.
-        file: PathBuf,
+        /// The Inline XBRL document, such as a 10-K `.htm` file; several, read in
+        /// the order given as one document set, for a report spread over them; or a
+        /// report package (`.xbri`, `.xbr` or `.zip`) holding one report.
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
         /// Output format.
         #[arg(long, value_enum, default_value_t = Format::Json)]
         format: Format,
@@ -70,9 +72,11 @@ enum Command {
     /// Check an Inline XBRL document against the rules of the specification, with
     /// the taxonomy files of its folder. Exits with status 1 when it breaks any.
     Validate {
-        /// The Inline XBRL document, such as a 10-K `.htm` file, or a report package
-        /// (`.xbri`, `.xbr` or `.zip`) holding one.
-        file: PathBuf,
+        /// The Inline XBRL document, such as a 10-K `.htm` file; several, read in
+        /// the order given as one document set, for a report spread over them; or a
+        /// report package (`.xbri`, `.xbr` or `.zip`) holding one report.
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
         /// Output format.
         #[arg(long, value_enum, default_value_t = ValidateFormat::Text)]
         format: ValidateFormat,
@@ -169,7 +173,7 @@ impl From<serde_json::Error> for CliError {
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Extract {
-            file,
+            files,
             format,
             pretty,
             target,
@@ -186,10 +190,10 @@ fn main() -> ExitCode {
                 packages: &packages,
             };
             reader(&regulator, target)
-                .and_then(|reader| extract(&reader, &file, &options).map(|()| true))
+                .and_then(|reader| extract(&reader, &files, &options).map(|()| true))
         }
         Command::Validate {
-            file,
+            files,
             format,
             target,
             regulator,
@@ -198,7 +202,7 @@ fn main() -> ExitCode {
         } => {
             let validator = Validator::new().with_calculations(calc.into());
             reader(&regulator, target)
-                .and_then(|reader| validate(&reader, validator, &file, &packages, format))
+                .and_then(|reader| validate(&reader, validator, &files, &packages, format))
         }
     };
     match result {
@@ -237,10 +241,13 @@ fn reader(regulator: &str, target: Option<String>) -> Result<Reader, CliError> {
 /// regulator the build includes but the options did not choose.
 fn regulator_to_choose(error: &CliError) -> Option<&str> {
     match error {
-        CliError::Document(Error::Transform {
-            source: TransformError::NotChosen { regulator, .. },
-            ..
-        }) => Some(regulator),
+        CliError::Document(error) => match error.root() {
+            Error::Transform {
+                source: TransformError::NotChosen { regulator, .. },
+                ..
+            } => Some(regulator),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -264,15 +271,15 @@ fn read_archive(file: &Path, limits: &Limits) -> Result<Vec<u8>, CliError> {
 fn validate(
     reader: &Reader,
     validator: Validator,
-    file: &Path,
+    files: &[PathBuf],
     packages: &[PathBuf],
     format: ValidateFormat,
 ) -> Result<bool, CliError> {
-    let input = Input::open(file)?;
-    let report = reader.read(&input.bytes)?;
+    let input = Input::open(files)?;
+    let report = input.read(reader)?;
     let taxonomy = taxonomy(&input, packages, &report)?;
     let checks = validator.validate(&report, &taxonomy)?;
-    let validation = Validation::new(&report, &checks, &taxonomy, &input.bytes);
+    let validation = Validation::new(&report, &checks, &taxonomy, &input.sources());
     let mut out = BufWriter::new(io::stdout().lock());
     match format {
         ValidateFormat::Text => validation.write_text(&mut out, &input.name)?,
@@ -310,7 +317,7 @@ fn taxonomy(input: &Input, packages: &[PathBuf], report: &Report) -> Result<Taxo
     } else {
         loader.complete()
     };
-    Ok(loader.load(&report.schema_refs, &input.url)?)
+    Ok(loader.load(&report.schema_refs, input.url())?)
 }
 
 /// How `extract` writes the facts it selects.
@@ -322,7 +329,11 @@ struct ExtractOptions<'a> {
     packages: &'a [PathBuf],
 }
 
-fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result<(), CliError> {
+fn extract(
+    reader: &Reader,
+    files: &[PathBuf],
+    options: &ExtractOptions<'_>,
+) -> Result<(), CliError> {
     let ExtractOptions {
         format,
         pretty,
@@ -330,8 +341,8 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
         labels: label_args,
         packages,
     } = *options;
-    let input = Input::open(file)?;
-    let report = reader.read(&input.bytes)?;
+    let input = Input::open(files)?;
+    let report = input.read(reader)?;
     let filter = filter.to_filter(&report)?;
     let taxonomy = if label_args.wanted() {
         taxonomy(&input, packages, &report)?
@@ -342,7 +353,7 @@ fn extract(reader: &Reader, file: &Path, options: &ExtractOptions<'_>) -> Result
     let document = Extraction::new(
         &report,
         filter.select(&report),
-        &input.bytes,
+        &input.sources(),
         input.name.clone(),
         labels.as_ref(),
     )?;

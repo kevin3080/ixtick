@@ -960,3 +960,172 @@ fn taxonomy_packages_supply_the_documents_a_filing_imports() {
     ]);
     assert_eq!(output.status.code(), Some(2));
 }
+
+/// The two documents of a document set: the header, and the body with its facts, one
+/// of them for the target document `notes`.
+fn document_set() -> (String, String) {
+    let (start, rest) = DOCUMENT.split_once("<p>Assets").unwrap();
+    let end = rest.split_once("</p>").unwrap().1;
+    let head = format!("{start}{end}");
+    let open = DOCUMENT.split_once("<ix:header>").unwrap().0;
+    let body = format!(
+        r#"{open}<p>Assets
+<ix:nonFraction name="us-gaap:Assets" contextRef="c-2" unitRef="usd" decimals="-6" scale="6" format="ixt:num-dot-decimal">1,234.5</ix:nonFraction></p>
+<p><ix:nonFraction target="notes" name="us-gaap:Liabilities" contextRef="c-2" unitRef="usd" decimals="0">7</ix:nonFraction></p>
+</body></html>"#
+    );
+    (head, body)
+}
+
+/// The one-based line of `text` holding `needle`.
+fn line_of(text: &str, needle: &str) -> u64 {
+    let index = text.lines().position(|line| line.contains(needle)).unwrap();
+    u64::try_from(index + 1).unwrap()
+}
+
+fn write_set(folder: &str) -> (PathBuf, PathBuf) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    fs::create_dir_all(&folder).unwrap();
+    let (head, body) = document_set();
+    let (head_path, body_path) = (folder.join("head.htm"), folder.join("body.htm"));
+    fs::write(&head_path, head).unwrap();
+    fs::write(&body_path, body).unwrap();
+    (head_path, body_path)
+}
+
+#[test]
+fn several_files_are_read_as_one_document_set_in_command_line_order() {
+    let (head, body) = write_set("set-loose");
+    let (head, body) = (head.to_str().unwrap(), body.to_str().unwrap());
+    let output = ixtick(&["extract", head, body]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = output_json(&output);
+    assert_valid(&json);
+    assert_eq!(json["document"], "head.htm, body.htm");
+    let facts = json["facts"].as_array().unwrap();
+    let places: Vec<(&str, &str, u64)> = facts
+        .iter()
+        .map(|fact| {
+            (
+                fact["concept"].as_str().unwrap(),
+                fact["source"]["document"].as_str().unwrap(),
+                fact["source"]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let (head_text, body_text) = document_set();
+    assert_eq!(
+        places,
+        [
+            (
+                "dei:DocumentType",
+                "head.htm",
+                line_of(&head_text, "dei:DocumentType")
+            ),
+            (
+                "us-gaap:Assets",
+                "body.htm",
+                line_of(&body_text, "us-gaap:Assets")
+            ),
+        ]
+    );
+
+    let reversed = output_json(&extract(Path::new(body), &[head]));
+    assert_eq!(reversed["document"], "body.htm, head.htm");
+    assert_eq!(reversed["facts"][0]["concept"], "us-gaap:Assets");
+}
+
+#[test]
+fn target_documents_are_read_from_a_report_spread_over_several_documents() {
+    let (head, body) = write_set("set-target");
+    let (head, body) = (head.to_str().unwrap(), body.to_str().unwrap());
+    let notes = output_json(&extract(Path::new(head), &[body, "--target", "notes"]));
+    assert_valid(&notes);
+    let facts = notes["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0]["concept"], "us-gaap:Liabilities");
+    assert_eq!(facts[0]["source"]["document"], "body.htm");
+    assert_eq!(
+        facts[0]["source"]["line"],
+        line_of(&document_set().1, "us-gaap:Liabilities")
+    );
+    assert_eq!(notes["warnings"][0]["facts"], 2);
+}
+
+#[test]
+fn validate_names_the_document_of_each_finding_in_a_set() {
+    let (head, body) = write_set("set-validate");
+    let duplicate = fs::read_to_string(&body).unwrap().replace(
+        "</p>\n<p>",
+        r#"<ix:nonFraction name="us-gaap:Assets" contextRef="c-2" unitRef="usd" decimals="-6" scale="6">9</ix:nonFraction></p>
+<p>"#,
+    );
+    fs::write(&body, duplicate).unwrap();
+    let output = ixtick(&["validate", head.to_str().unwrap(), body.to_str().unwrap()]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| {
+            line.contains("InconsistentDuplicateFacts")
+                || line.contains("inconsistentDuplicateFacts")
+        })
+        .unwrap_or_else(|| panic!("{text}"));
+    let expected = format!("body.htm:{}:", line_of(&document_set().1, "us-gaap:Assets"));
+    assert!(line.starts_with(&expected), "{line}");
+    assert!(
+        text.lines()
+            .last()
+            .unwrap()
+            .starts_with("head.htm, body.htm: "),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_report_package_reads_a_report_spread_over_several_documents() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("set-package");
+    fs::create_dir_all(&folder).unwrap();
+    let (head, body) = document_set();
+    let package = folder.join("set.xbri");
+    fs::write(
+        &package,
+        zip_archive(&[
+            (
+                "set/META-INF/reportPackage.json",
+                r#"{"documentInfo": {"documentType": "https://xbrl.org/report-package/2023/xbri"}}"#,
+            ),
+            ("set/reports/annual/1-head.htm", &head),
+            ("set/reports/annual/2-body.htm", &body),
+        ]),
+    )
+    .unwrap();
+    let json = output_json(&extract(&package, &[]));
+    assert_valid(&json);
+    assert_eq!(json["document"], "set.xbri");
+    assert_eq!(
+        json["facts"][1]["source"]["document"],
+        "set.xbri/set/reports/annual/2-body.htm"
+    );
+}
+
+#[test]
+fn a_document_set_names_each_document_once_and_no_package() {
+    let (head, body) = write_set("set-errors");
+    let (head_str, body_str) = (head.to_str().unwrap(), body.to_str().unwrap());
+    let again = head.parent().unwrap().join(".").join("head.htm");
+    let output = ixtick(&["extract", head_str, body_str, again.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("more than once"), "{error}");
+
+    let package = head.parent().unwrap().join("p.xbri");
+    fs::write(&package, b"").unwrap();
+    let output = ixtick(&["extract", head_str, package.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("must be the only file"), "{error}");
+}

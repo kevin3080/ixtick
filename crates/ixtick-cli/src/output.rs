@@ -16,7 +16,10 @@ use ixtick_core::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{labels::Labels, lines::Places};
+use crate::{
+    labels::Labels,
+    lines::{Documents, Places},
+};
 
 /// The version of this output format; it changes only when a change could break a
 /// consumer.
@@ -132,6 +135,9 @@ pub(crate) struct InlineOutput {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct SourceOutput<'r> {
+    /// The document the fact is in, when the report was read from several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
     line: usize,
     column: usize,
     offset: u64,
@@ -220,28 +226,28 @@ impl Names {
 }
 
 impl<'r> Extraction<'r> {
-    /// Builds the output for `facts` of `report`, read from `input` stored as
-    /// `document`, with `labels` when given.
+    /// Builds the output for `facts` of `report`, read from `documents` and named
+    /// `document` as a whole, with `labels` when given.
     pub(crate) fn new(
         report: &'r Report,
         facts: impl IntoIterator<Item = &'r Fact>,
-        input: &[u8],
+        documents: &Documents<'_>,
         document: String,
         labels: Option<&Labels<'r>>,
     ) -> Result<Self, OutputError> {
         let facts: Vec<&Fact> = facts.into_iter().collect();
-        let places = Places::new(
-            input,
+        let places = documents.places(
             facts
                 .iter()
-                .filter_map(|fact| fact.inline.as_ref().map(|inline| inline.offset)),
+                .filter_map(|fact| fact.inline.as_ref())
+                .map(|inline| (inline.document, inline.offset)),
         );
         let mut names = Names::default();
         let footnotes_by_fact = footnotes_by_fact(report);
         let facts = facts
             .into_iter()
             .map(|fact| {
-                let mut output = fact_output(report, fact, &places, &mut names)?;
+                let mut output = fact_output(report, fact, documents, &places, &mut names)?;
                 if let Some(labels) = labels {
                     add_labels(&mut output, fact, report, labels, &mut names)?;
                 }
@@ -365,6 +371,7 @@ fn footnote_output(footnote: &Footnote) -> FootnoteOutput<'_> {
 fn fact_output<'r>(
     report: &'r Report,
     fact: &'r Fact,
+    documents: &Documents<'_>,
     places: &Places,
     names: &mut Names,
 ) -> Result<FactOutput<'r>, OutputError> {
@@ -412,8 +419,9 @@ fn fact_output<'r>(
         })
         .transpose()?;
     let source = fact.inline.as_ref().map(|inline| {
-        let (line, column) = places.of(inline.offset);
+        let (line, column) = places.of(inline.document, inline.offset);
         SourceOutput {
+            document: documents.name(inline.document).map(str::to_owned),
             line,
             column,
             offset: inline.offset,
@@ -549,7 +557,7 @@ mod tests {
             Extraction::new(
                 &report,
                 &report.facts,
-                DOCUMENT.as_bytes(),
+                &Documents::single(DOCUMENT.as_bytes()),
                 "d.htm".into(),
                 None,
             )
@@ -600,10 +608,24 @@ mod tests {
         let mut report = report(DOCUMENT);
         report.facts.truncate(1);
         report.units.clear();
-        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap_err();
+        let error = Extraction::new(
+            &report,
+            &report.facts,
+            &Documents::single(b""),
+            "d.htm".into(),
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown unit `u`");
         report.contexts.clear();
-        let error = Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap_err();
+        let error = Extraction::new(
+            &report,
+            &report.facts,
+            &Documents::single(b""),
+            "d.htm".into(),
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.to_string(), "fact refers to unknown context `c-1`");
     }
 
@@ -613,7 +635,14 @@ mod tests {
         report.facts.truncate(1);
         report.facts[0].inline = None;
         let output = serde_json::to_value(
-            Extraction::new(&report, &report.facts, b"", "d.htm".into(), None).unwrap(),
+            Extraction::new(
+                &report,
+                &report.facts,
+                &Documents::single(b""),
+                "d.htm".into(),
+                None,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(output["facts"][0].get("source"), None);
