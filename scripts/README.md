@@ -52,6 +52,8 @@ uv run --project scripts scripts/fetch_packages.py       # taxonomy packages int
 uv run --project scripts scripts/extract_reference.py    # reference facts into fixtures/expected/
 uv run --project scripts scripts/compare_references.py   # Arelle vs SEC agreement report
 uv run --project scripts scripts/fetch_conformance.py    # conformance suite into fixtures/conformance/
+uv run --project scripts scripts/fetch_esef.py           # ESEF reports and taxonomies into fixtures/esef/
+uv run --project scripts scripts/extract_esef.py         # ESEF reference into fixtures/expected/arelle-esef/
 ```
 
 The benchmark measures a wider sample of filings, listed in `benchmark_filings.json`,
@@ -83,6 +85,16 @@ refer to on `xbrl.sec.gov`, one by one into an archive laid out the same way. It
 records them in `fixtures/packages/manifest.json` with the filings that import each
 one, and skips the packages already downloaded. Like `fetch_edgar.py`, it reads the
 User-Agent from `SEC_USER_AGENT` and makes at most 5 requests per second.
+
+`fetch_esef.py` downloads the ESEF reports listed in `esef_reports.json` from
+[filings.xbrl.org](https://filings.xbrl.org), checked against the sha256 checksums of
+its yearly index, and the taxonomies they import: the ESEF taxonomy package ESMA
+publishes, at a pinned checksum, and the documents referred to on `xbrl.ifrs.org` and
+`xbrl.org`, one by one into two archives whose folders mirror their URLs. It makes at
+most one request every two seconds, the crawl delay of filings.xbrl.org, and needs no
+SEC User-Agent. The site asks those who use it routinely to identify themselves: set
+`ESEF_USER_AGENT` to do so. filings.xbrl.org sometimes drops connections; the script
+retries, and running it again keeps what was already downloaded.
 
 ## Reference format
 
@@ -135,6 +147,15 @@ The dimensional validity of each filing's facts goes to
 `fixtures/expected/arelle-dimensions/`: for every concept and context the facts use,
 one `[concept, context, role, valid]` row for each extended link role where the
 concept has hypercubes, with whether the context meets them.
+
+`extract_esef.py` validates every ESEF report with Arelle's ESEF plugin and the rules of
+2025 (`esef-2025`), and writes `fixtures/expected/arelle-esef/`: the facts of the default
+target document in the format above, and every warning and error as a `code`, `severity`
+and `message`. They include Calculation 1.1 in round-to-nearest mode, and the formulas
+of the taxonomy (`message:*`), which ixtick does not run. The script fails if Arelle did not load the plugin, because Arelle itself goes
+on without its rules and the report would look valid. It needs the network: Arelle reads
+the IFRS and XBRL International schemas from their URLs and keeps them in
+`scripts/.arelle/`.
 
 Numeric values are exact decimal strings with no exponent and no trailing fractional
 zeros. QName prefixes for the XBRL instance and ISO 4217 namespaces are canonical, so
