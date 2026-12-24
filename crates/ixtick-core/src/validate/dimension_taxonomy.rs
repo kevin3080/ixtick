@@ -235,7 +235,7 @@ fn by_role_and_source(arcs: Vec<&ConceptArc>) -> Network<'_> {
     let mut network: Network<'_> = HashMap::new();
     for arc in arcs {
         network
-            .entry((arc.link_role.as_str(), &arc.from))
+            .entry((&*arc.link_role, &arc.from))
             .or_default()
             .push(arc);
     }
@@ -295,7 +295,7 @@ impl<'t> Drs<'t> {
         let mut checked = HashSet::new();
         for (arc, domain) in dimension_arcs {
             budget.spend(1)?;
-            if checked.insert((&arc.from, arc.link_role.as_str(), &arc.to, domain)) {
+            if checked.insert((&arc.from, &*arc.link_role, &arc.to, domain)) {
                 pairs.push((arc, domain));
             }
         }
@@ -357,7 +357,7 @@ impl<'t> Drs<'t> {
         let usable = self.usable_members(start, budget)?;
         let primaries: Vec<Step<'t>> = pairs
             .iter()
-            .map(|(arc, _)| (arc.link_role.as_str(), &arc.from))
+            .map(|(arc, _)| (&*arc.link_role, &arc.from))
             .collect();
         let polymorphic = self.reaching(&primaries, &usable, budget)?;
         let mut cycles: HashMap<&QName, bool> = HashMap::new();
@@ -424,7 +424,7 @@ impl<'t> Drs<'t> {
         start: &[&'t ConceptArc],
         budget: &mut Budget<'_>,
     ) -> Result<HashSet<&'t str>> {
-        let mut roles: HashSet<&str> = start.iter().map(|arc| arc.link_role.as_str()).collect();
+        let mut roles: HashSet<&str> = start.iter().map(|arc| &*arc.link_role).collect();
         let mut seen = HashSet::new();
         let mut stack = start.to_vec();
         while let Some(arc) = stack.pop() {

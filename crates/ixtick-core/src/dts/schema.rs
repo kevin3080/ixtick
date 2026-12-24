@@ -1,12 +1,18 @@
 //! Reads taxonomy schemas: the concepts they declare, the roles they define, the
 //! documents they refer to and the linkbases they embed.
 
+use std::sync::Arc;
+
 use quick_xml::events::{BytesStart, Event};
 use url::Url;
 
-use super::linkbase::{self, Linkbase};
+use super::{
+    linkbase::{self, Linkbase},
+    references::{References, split},
+};
 use crate::{
     error::Result,
+    limits::Limits,
     model::{Balance, Concept, PeriodType, QName, RoleType, TypeDefinition},
     xml::{
         XmlReader,
@@ -22,21 +28,16 @@ pub(super) struct Schema {
     pub(super) role_types: Vec<RoleType>,
     pub(super) arcrole_types: Vec<RoleType>,
     /// The namespace of each imported schema, by its absolute URL.
-    pub(super) imports: Vec<(String, String)>,
+    pub(super) imports: Vec<(Arc<str>, Arc<str>)>,
     /// Documents the schema refers to, which belong to the taxonomy.
-    pub(super) references: Vec<Url>,
+    pub(super) references: References,
     /// The linkbases embedded in the schema.
     pub(super) linkbase: Linkbase,
 }
 
 impl Schema {
-    fn refer(&mut self, base: &Url, location: &str) -> Option<String> {
-        let document = linkbase::document(base, location)?;
-        let url = document.as_str().to_owned();
-        if !self.references.contains(&document) {
-            self.references.push(document);
-        }
-        Some(url)
+    fn refer(&mut self, base: &Url, location: &str, limits: &Limits) -> Result<Option<Arc<str>>> {
+        self.references.refer(base, split(location).0, limits)
     }
 }
 
@@ -46,9 +47,10 @@ pub(super) fn read_schema(
     start: &BytesStart<'_>,
     base: &Url,
 ) -> Result<Schema> {
-    let namespace = reader
+    let namespace: Arc<str> = reader
         .attribute(start, names::TARGET_NAMESPACE)?
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into();
     let mut schema = Schema::default();
     let depth = reader.depth();
     loop {
@@ -57,16 +59,16 @@ pub(super) fn read_schema(
                 Some(xs::Element::Import) => {
                     let imported = reader.attribute(&child, names::NAMESPACE)?;
                     if let Some(location) = reader.attribute(&child, names::SCHEMA_LOCATION)?
-                        && let Some(document) = schema.refer(base, &location)
+                        && let Some(document) = schema.refer(base, &location, reader.limits())?
                         && let Some(imported) = imported
                     {
-                        schema.imports.push((document, imported.trim().to_owned()));
+                        schema.imports.push((document, imported.trim().into()));
                     }
                     reader.skip()?;
                 }
                 Some(xs::Element::Include) => {
                     if let Some(location) = reader.attribute(&child, names::SCHEMA_LOCATION)? {
-                        schema.refer(base, &location);
+                        schema.refer(base, &location, reader.limits())?;
                     }
                     reader.skip()?;
                 }
@@ -78,7 +80,7 @@ pub(super) fn read_schema(
                 }
                 Some(xs::Element::SimpleType | xs::Element::ComplexType) => {
                     if let Some(name) = reader.attribute(&child, names::NAME)? {
-                        let name = QName::new(&namespace, name.trim());
+                        let name = QName::new(Arc::clone(&namespace), name.trim());
                         let base = read_type_base(reader)?;
                         schema.types.push(TypeDefinition { name, base });
                     } else {
@@ -98,7 +100,7 @@ pub(super) fn read_schema(
 fn read_concept(
     reader: &XmlReader<'_>,
     start: &BytesStart<'_>,
-    namespace: &str,
+    namespace: &Arc<str>,
 ) -> Result<Concept> {
     let name = reader.required_token(start, "xs:element", names::NAME)?;
     let qname = |attribute| -> Result<Option<QName>> {
@@ -127,7 +129,7 @@ fn read_concept(
         _ => None,
     };
     Ok(Concept {
-        name: QName::new(namespace, &name),
+        name: QName::new(Arc::clone(namespace), name),
         id: reader.token_attribute(start, names::ID)?,
         data_type: qname(names::TYPE)?,
         substitution_group: qname(names::SUBSTITUTION_GROUP)?,
@@ -196,7 +198,7 @@ fn read_appinfo_child(
     match reader.element::<link::Element>(start) {
         Some(link::Element::LinkbaseRef) => {
             if let Some(href) = reader.attribute(start, xlink::HREF)? {
-                schema.refer(base, &href);
+                schema.refer(base, &href, reader.limits())?;
             }
             reader.skip()
         }

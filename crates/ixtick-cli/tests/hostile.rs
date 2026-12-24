@@ -10,42 +10,19 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Command, Output},
 };
 
-const LIMIT: Duration = Duration::from_secs(10);
+#[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
+mod support;
 
-fn corpus(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fuzz/hostile")
-        .join(name)
-}
+#[cfg(unix)]
+use support::contained;
+use support::{corpus, ixtick};
 
-/// Runs `command`, killing it and failing when it runs longer than [`LIMIT`].
-fn run(mut command: Command) -> Output {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let start = Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if start.elapsed() > LIMIT {
-            child.kill().unwrap();
-            panic!("{command:?} took longer than {LIMIT:?}");
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    child.wait_with_output().unwrap()
-}
-
-/// Runs `ixtick` with `args` within [`LIMIT`].
-fn ixtick(args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ixtick"));
-    command.args(args);
-    run(command)
+/// The inputs here are small, so their time limit always applies.
+fn asserts_time() -> bool {
+    true
 }
 
 fn stdout(output: &Output) -> String {
@@ -120,21 +97,6 @@ fn references_out_of_the_folder_are_not_read() {
         );
         assert!(!findings.contains("root:"), "{name}: {findings}");
     }
-}
-
-/// Runs `ixtick` with `args` under a 2 GB address space limit, so that an attack that
-/// exhausts memory fails alone instead of taking the machine down.
-#[cfg(unix)]
-fn contained(args: &[&str]) -> Output {
-    let mut shell = vec![
-        "-c",
-        r#"ulimit -v 2000000; exec "$0" "$@""#,
-        env!("CARGO_BIN_EXE_ixtick"),
-    ];
-    shell.extend_from_slice(args);
-    let mut command = Command::new("sh");
-    command.args(&shell);
-    run(command)
 }
 
 #[cfg(unix)]
@@ -328,31 +290,6 @@ fn validation_text_prints_no_terminal_controls() {
             input.display()
         );
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_utf_16_document_too_large_once_decoded_stops_at_the_limit() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hostile-utf-16");
-    fs::create_dir_all(&folder).unwrap();
-    let document = folder.join("wide.htm");
-    let mut bytes = vec![0xFF, 0xFE];
-    bytes.extend("<html><!--".encode_utf16().flat_map(u16::to_le_bytes));
-    let wide = 0x8868_u16.to_le_bytes().repeat(45 << 20);
-    bytes.extend_from_slice(&wide);
-    bytes.extend("--></html>".encode_utf16().flat_map(u16::to_le_bytes));
-    assert!(bytes.len() < 128 << 20);
-    fs::write(&document, bytes).unwrap();
-    for command in ["extract", "validate"] {
-        let output = contained(&[command, document.to_str().unwrap()]);
-        assert_eq!(output.status.code(), Some(1), "{command}");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            error.contains("document size limit exceeded"),
-            "{command}: {error}"
-        );
-    }
-    fs::remove_file(document).unwrap();
 }
 
 #[cfg(unix)]

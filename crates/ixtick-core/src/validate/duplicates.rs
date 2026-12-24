@@ -185,7 +185,7 @@ mod tests {
                 unit_ref: None,
                 value: FactValue::Text((*value).to_owned()),
                 decimals: None,
-                language: language.map(str::to_owned),
+                language: language.map(Into::into),
                 inline: None,
             })
             .collect();

@@ -44,6 +44,8 @@ taxonomy documents. The CLI is the only component that reads files.
 | Deep nesting | `Limits::max_depth`, checked on every start tag. |
 | Many facts, contexts, units | `Limits::max_facts`, `max_contexts`, `max_units`. |
 | Long attribute values and texts | `Limits::max_attribute_bytes`, `max_text_bytes`. |
+| A long text every fact repeats: a namespace or an `xml:lang` declared once on the root element | Names and languages are shared, so a fact that repeats one adds no copy of it. |
+| Facts nested in others, each holding the text of those inside it | `Limits::max_nested_text_bytes` bounds the text of the nested ones, as text and as XHTML, counted once per level. |
 | Many namespace declarations | `Limits::max_namespace_bindings`. |
 | Continuation cycles and shared continuations | The continuation resolver rejects a continuation reached twice or nested in its own chain. |
 | Duplicate identifiers | Rejected as an error. |
@@ -90,7 +92,10 @@ the set.
 | Circular imports and linkbase references | Discovery keeps the set of URLs seen and reads each once. |
 | Cycles in dimensional and calculation arcs | Traversals are iterative with visited sets. |
 | Many documents, concepts, relationships | `Limits::max_taxonomy_documents`, `max_concepts`, `max_relationships`. |
-| Arcs that relate many nodes of one `xlink:label` to many others, or one long label shared by many concepts: a small linkbase asks for gigabytes of relationships | Locators of one name that point to the same element are collapsed into one. The relationships of each arc and the bytes they take are computed from the number and size of its nodes, and checked against `Limits::max_relationships` and `max_multiplied_bytes` before any is made; the concept names they resolve to and the copies of a label count too. Arcs to resources the taxonomy keeps nothing of, such as references, do not go through them. |
+| Arcs that relate many nodes of one `xlink:label` to many others, or one long label shared by many concepts: a small linkbase asks for gigabytes of relationships | Locators of one name that point to the same element are collapsed into one. The relationships of each arc and the bytes they take are computed from the number and size of its nodes, and checked against `Limits::max_relationships` and `max_multiplied_bytes` before any is made; the copies of a label count too. Arcs to resources the taxonomy keeps nothing of, such as references, do not go through them. |
+| A long text many concepts, arcs, labels or locators repeat: a link role, a namespace, the name of a concept, an `xml:lang`, the fragment of a locator | Each is held once and shared, and each locator is resolved once. |
+| Short relative references in a document with a long URL, which a package can map | URLs are shared, and the bytes each distinct one adds to its reference count against `Limits::max_multiplied_bytes`. A document may refer to at most `max_taxonomy_documents`. |
+| Findings that repeat a long name or URL | The message of a finding is cut at 4 KiB. |
 | Dimensional relationship sets that are costly to check | Each domain is walked once for all the primary items and hypercubes that lead to it, and primary items that share relationships share one walk, without caches that grow beyond the taxonomy. The hypercubes a concept inherits from the primary items above it are found once per concept, not once per context its facts are in. Work that still grows faster than the taxonomy or the report, such as many dimensions over one large domain or facts of concepts that inherit many hypercubes, is bounded by `Limits::max_dimensional_steps`, counted over one validation. |
 | Calculations with many contributing concepts or many contexts | Only the values of concepts a fact reports are kept, and each total in a context and unit looks through its contributing concepts or the concepts of that context and unit, whichever are fewer. A finding names a few of the contributing concepts not reported and counts the rest. Work that still grows faster than the report, such as many totals reported where many concepts of other totals are, is bounded by `Limits::max_calculation_steps`. |
 | Many large documents, or one document under many URLs | `Limits::max_taxonomy_bytes` bounds the bytes of all the documents read for one taxonomy, whatever the source and however many URLs name one document, counting each document by the larger of its bytes and its decoded text. Dropping the query from URLs saves reading some of them again, but is not the control: other spellings of one file, such as percent-encoded characters, remain distinct URLs. |
@@ -160,3 +165,7 @@ core and must be added to the fuzz targets and to the hostile corpus.
   time is asserted only in the timed CI job, a release build running them one at a
   time on a runner of its own; elsewhere, such as under coverage, they run without
   asserting time.
+- `crates/ixtick-cli/tests/timed.rs`: the same for the attacks on the CLI.
+- `crates/ixtick-core/tests/memory.rs`: small inputs that ask for gigabytes, against a
+  maximum of 96 MiB for the whole process. A new text of the input that many facts,
+  concepts or arcs may repeat adds its case there.

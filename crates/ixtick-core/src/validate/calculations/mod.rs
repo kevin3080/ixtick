@@ -152,7 +152,7 @@ fn totals<'t>(network: &[&'t ConceptArc]) -> Vec<Total<'t>> {
             continue;
         };
         let index = *indexes
-            .entry((arc.link_role.as_str(), &arc.from))
+            .entry((&*arc.link_role, &arc.from))
             .or_insert(totals.len());
         match totals.get_mut(index) {
             Some(total) => {
@@ -520,7 +520,7 @@ mod fixtures {
 
     pub(super) fn arc(arcrole: &str, from: &str, to: &str, weight: Option<i64>) -> ConceptArc {
         ConceptArc {
-            link_role: ROLE.to_owned(),
+            link_role: ROLE.into(),
             arcrole: arcrole.to_owned(),
             from: name(from),
             to: name(to),

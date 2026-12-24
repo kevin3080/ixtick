@@ -56,10 +56,10 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --release --package ixtick-core --test timed --no-run
+      - run: cargo test --release --package ixtick-core --package ixtick --test timed --no-run
       # A release build alone on its runner, one test at a time, so the times measured
       # are those of the attack and not of other jobs or tests.
-      - run: cargo test --release --package ixtick-core --test timed -- --test-threads=1
+      - run: cargo test --release --package ixtick-core --package ixtick --test timed -- --test-threads=1
         env:
           IXTICK_ASSERT_TIME: "1"
 
