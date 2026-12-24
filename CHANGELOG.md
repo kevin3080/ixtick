@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3](https://github.com/kevin3080/ixtick/compare/v0.0.2...v0.0.3) - 2026-12-24
+
+### Added
+
+- read Inline XBRL document sets ([#53](https://github.com/kevin3080/ixtick/pull/53))
+
+### Fixed
+
+- apply label prohibitions across linkbases and accept unnamed packages ([#57](https://github.com/kevin3080/ixtick/pull/57))
+
+### Other
+
+- run the timed hostile tests apart, checking how their time scales ([#55](https://github.com/kevin3080/ixtick/pull/55))
+
 ## [0.0.2](https://github.com/kevin3080/ixtick/compare/v0.0.1...v0.0.2) - 2026-12-24
 
 ### Other
