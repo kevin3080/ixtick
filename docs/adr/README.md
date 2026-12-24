@@ -17,3 +17,4 @@ one instead of editing it.
 | [0009](0009-taxonomy-packages.md) | Standard taxonomies come from taxonomy packages the user supplies | Accepted |
 | [0010](0010-regulator-registry.md) | Regulators are chosen at run time from a registry | Accepted |
 | [0011](0011-public-api-evolution.md) | The public API can grow without breaking callers | Accepted |
+| [0012](0012-inline-document-sets.md) | A document set is read as one report in one position space | Accepted |
