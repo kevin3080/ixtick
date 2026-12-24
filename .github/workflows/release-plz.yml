@@ -1,0 +1,98 @@
+name: Release-plz
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release-pr:
+    name: Open or update the release PR
+    if: github.repository_owner == 'kevin3080'
+    runs-on: ubuntu-latest
+    # The App key is an environment secret, usable only from main.
+    environment: release-pr
+    permissions:
+      contents: read # the release PR is written with the App token
+    concurrency:
+      group: release-plz-pr
+      cancel-in-progress: false
+    steps:
+      # A pull request opened with the default GITHUB_TOKEN runs no workflow, so the
+      # release PR is opened with a short-lived token of the release GitHub App, which
+      # lets CI run on it.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+  release-check:
+    name: Check for a merged release PR
+    if: github.repository_owner == 'kevin3080'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # to find the pull request the pushed commit comes from
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      # Only the merge of the release PR asks for approval in the crates-io environment;
+      # an ordinary push to main skips the release job.
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          merged=$(gh api "repos/$REPOSITORY/commits/$SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and (.head.ref | startswith("release-plz-")))] | length')
+          if [ "$merged" -gt 0 ]; then release=true; else release=false; fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish to crates.io and tag the release
+    needs: release-check
+    if: needs.release-check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/ixtick
+    # No concurrency group: GitHub cancels the older pending run of a group, which would
+    # skip a release.
+    permissions:
+      contents: read
+      # Trusted Publishing: release-plz exchanges the OIDC token for a short-lived
+      # crates.io token, so no crates.io secret is stored in the repository.
+      id-token: write # for Trusted Publishing on crates.io
+    steps:
+      # The tag is pushed with the App token, not GITHUB_TOKEN, so that it triggers the
+      # Python workflow, which publishes the same version to PyPI.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}

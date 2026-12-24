@@ -1,0 +1,27 @@
+# ixtick-core and ixtick are released together: one shared version, one changelog at the
+# root, one tag v{version} and one GitHub release for the workspace.
+[workspace]
+# Release only when the release PR is merged, never on an ordinary push to main.
+release_always = false
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
+pr_labels = ["release"]
+
+[[package]]
+name = "ixtick-core"
+version_group = "ixtick"
+
+# The command depends on the library, so its release carries the tag, the GitHub release
+# and the changelog of both.
+[[package]]
+name = "ixtick"
+version_group = "ixtick"
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = ["ixtick-core"]
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+git_release_enable = true
+git_release_name = "v{{ version }}"
+git_release_type = "prod"
