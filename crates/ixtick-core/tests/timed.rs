@@ -270,6 +270,34 @@ fn rewrites_of_many_lengths_are_looked_up_in_linear_time() {
     assert_eq!(loaded.unwrap().missing.len(), LENGTHS);
 }
 
+/// Arcs to resources the taxonomy keeps nothing of do not go through them.
+#[test]
+fn many_arcs_to_many_references_read_in_linear_time() {
+    grows_linearly(20_000, |count| {
+        let links = format!(
+            r#"{LINKBASE}<link:referenceLink xlink:type="extended" xlink:role="urn:r">{}{}{}</link:referenceLink></link:linkbase>"#,
+            r#"<link:loc xlink:type="locator" xlink:href="ex.xsd#ex_A" xlink:label="a"/>"#
+                .repeat(count),
+            r#"<link:reference xlink:type="resource" xlink:label="r"/>"#.repeat(count),
+            r#"<link:referenceArc xlink:type="arc" xlink:from="a" xlink:to="r"/>"#.repeat(count)
+        );
+        let source = filing([
+            (
+                "ex.xsd",
+                schema(
+                    &["ref.xml".to_owned()],
+                    r#"<xs:element name="A" id="ex_A"/>"#,
+                ),
+            ),
+            ("ref.xml", links),
+        ]);
+        move || {
+            let taxonomy = TaxonomyLoader::new(&source).load(&["ex.xsd".to_owned()], BASE);
+            assert_eq!(taxonomy.unwrap().arcs, []);
+        }
+    });
+}
+
 #[test]
 fn unresolved_locators_resolve_in_linear_time() {
     grows_linearly(20_000, |locators| {

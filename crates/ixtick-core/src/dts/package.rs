@@ -77,7 +77,8 @@ pub enum Layout {
 pub struct Metadata {
     /// The URI that identifies the package.
     pub identifier: String,
-    /// The name of the package, in the first language it gives.
+    /// The name of the package, in the first language it gives; empty when it has
+    /// none, as the specification allows.
     pub name: String,
     /// The version of the package.
     pub version: Option<String>,
@@ -389,9 +390,6 @@ fn read_metadata(bytes: &[u8], limits: Limits) -> Result<Metadata> {
     })?;
     if parsed.identifier.is_empty() {
         return Err(metadata_error("it has no tp:identifier"));
-    }
-    if parsed.name.is_empty() {
-        return Err(metadata_error("it has no tp:name"));
     }
     Ok(parsed)
 }
@@ -752,6 +750,29 @@ mod tests {
     }
 
     #[test]
+    fn a_package_needs_no_name() {
+        let unnamed = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package">
+          <tp:identifier>http://example.com/taxonomy</tp:identifier>
+          <tp:entryPoints><tp:entryPoint>
+            <tp:entryPointDocument href="https://example.com/t/2025/all.xsd"/>
+          </tp:entryPoint></tp:entryPoints>
+        </tp:taxonomyPackage>"#;
+        let catalog = catalog_xml(
+            r#"<rewriteURI uriStartString="https://example.com/t/" rewritePrefix="../t/"/>"#,
+        );
+        let package = TaxonomyPackage::read(archive(&[
+            ("p/META-INF/taxonomyPackage.xml", unnamed),
+            ("p/META-INF/catalog.xml", &catalog),
+            ("p/t/2025/all.xsd", "all"),
+        ]))
+        .unwrap();
+        assert_eq!(package.metadata().name, "");
+        assert_eq!(package.metadata().entry_points.len(), 1);
+        let document = package.document("https://example.com/t/2025/all.xsd");
+        assert_eq!(document.unwrap(), Some(b"all".to_vec()));
+    }
+
+    #[test]
     fn a_package_without_a_catalog_supplies_nothing() {
         let package =
             TaxonomyPackage::read(archive(&[("p/META-INF/taxonomyPackage.xml", METADATA_XML)]))
@@ -826,11 +847,6 @@ mod tests {
         );
         assert_eq!(
             code(package("<tp:taxonomyPackage", &catalog)),
-            Some("tpe:invalidMetaDataFile")
-        );
-        let unnamed = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package"><tp:identifier>i</tp:identifier></tp:taxonomyPackage>"#;
-        assert_eq!(
-            code(package(unnamed, &catalog)),
             Some("tpe:invalidMetaDataFile")
         );
         let anonymous = r#"<tp:taxonomyPackage xmlns:tp="http://xbrl.org/2016/taxonomy-package"><tp:name>n</tp:name></tp:taxonomyPackage>"#;
