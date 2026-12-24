@@ -138,7 +138,7 @@ Measured on 2026-12-23 with ixtick 0.0.1 and Arelle 2.49.0, on Intel(R) Core(TM)
 
 ## What it checks today
 
-- **Inline XBRL 1.1**: facts, continuations, footnotes, transformations and the rules of the specification.
+- **Inline XBRL 1.1**: facts, continuations, footnotes, transformations, reports spread over several documents, and the rules of the specification.
 - **XBRL 2.1**: the rules a report can break on its own, and its facts against the filing's taxonomy.
 - **Dimensions 1.0**: the dimensions of contexts and facts, and the dimensional taxonomy.
 - **Calculation 1.1**: every total with exact decimals; XBRL 2.1 calculations on request.
@@ -153,7 +153,7 @@ are in [`docs/conformance.md`](https://github.com/kevin3080/ixtick/blob/main/doc
 
 <!-- conformance:begin -->
 
-ixtick passes **195 of the 262 cases** in scope (74 %). Another 157 cases test features ixtick does not support yet.
+ixtick passes **207 of the 276 cases** in scope (75 %). Another 143 cases test features ixtick does not support yet.
 
 <!-- conformance:end -->
 

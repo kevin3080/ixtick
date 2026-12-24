@@ -400,10 +400,10 @@ impl<'a, S: Semantics> Checker<'a, S> {
             reported.join(" and "),
             self.role(total.link_role)
         );
-        let position = first
-            .and_then(|fact| fact.inline.as_ref())
-            .map(|inline| inline.offset);
-        Finding::new(S::INCONSISTENCY, message, position)
+        match first {
+            Some(fact) => Finding::of_fact(S::INCONSISTENCY, message, fact),
+            None => Finding::new(S::INCONSISTENCY, message, None),
+        }
     }
 
     /// The contributing concepts of `total` no fact reports in `binding`, `missing` of

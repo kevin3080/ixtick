@@ -103,6 +103,24 @@ the cybersecurity (`cyd`) ones, have no label unless their taxonomy package is s
 with `--taxonomy-package` (see [Taxonomy packages](#taxonomy-packages)), and one warning
 says how many. In the library, `Taxonomy::labeler(language)` looks labels up.
 
+### Reports of several documents
+
+A report can be spread over several Inline XBRL documents, a document set: the header
+in one, facts and continuations in others. Name every document, and they are read as
+one report, **in the order they are named on the command line**, which is the order
+facts and findings come out in:
+
+```sh
+ixtick extract report-part1.htm report-part2.htm report-part3.htm
+```
+
+Identifiers are unique across the documents, continuations may go from one to another,
+and the header may be in any of them. Each fact's `source` then has a `document` field
+naming the document it is in, and so does each finding of `ixtick validate`; with one
+document the field is absent. Each document supplies the taxonomy files below its own
+folder. A set holds at most 256 documents and 512 MiB, and a document named twice,
+under another path or through a link, is an error.
+
 ### Target documents
 
 A document can address some facts to other target documents with the `target`
@@ -168,7 +186,8 @@ Both commands also read report packages (Report Package 1.0): a `.xbri`, `.xbr` 
 `.zip` archive with the report and the taxonomy files it needs. ixtick checks the
 package against the specification, reporting the `rpe:` code of what it breaks, and
 reads the report and its taxonomy from inside it. For now the package must hold one
-Inline XBRL report of a single document:
+Inline XBRL report, of one document or of several in its own folder under `reports/`,
+read as a document set in file name order; a package is the only file named:
 
 ```sh
 ixtick validate acme-2025.xbri
@@ -200,7 +219,7 @@ for its own arcs only.
 
 | Option | Output |
 | --- | --- |
-| `--format text` (default) | One line per finding, with its line and column, then a summary |
+| `--format text` (default) | One line per finding, with its document, line and column, then a summary |
 | `--format json` | One JSON document with the findings |
 
 It exits with 1 when the document breaks a rule, not for warnings.

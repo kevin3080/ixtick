@@ -32,6 +32,11 @@ impl Folder {
         let url = Url::from_file_path(&document).map_or_else(|()| String::new(), Into::into);
         Ok((Self { root, max_bytes }, url))
     }
+
+    /// The folder whose files it supplies, canonical.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl DocumentSource for Folder {

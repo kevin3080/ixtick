@@ -33,6 +33,11 @@ pub struct Report {
     pub warnings: Vec<Warning>,
     /// Rules the document breaks that did not stop reading.
     pub findings: Vec<Finding>,
+    /// The URLs of the documents of the document set the report was read from, in the
+    /// order they were read; empty for a report read from one document without a URL.
+    /// Facts and findings name theirs by index.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub documents: Vec<String>,
 }
 
 impl Report {

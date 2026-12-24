@@ -86,6 +86,7 @@ impl ReportBuilder<'_> {
                     hidden,
                     escape: false,
                     offset,
+                    document: 0,
                     displayed: None,
                 }),
             },

@@ -278,7 +278,7 @@ mod tests {
         let extraction = crate::output::Extraction::new(
             &report,
             &report.facts,
-            document.as_bytes(),
+            &crate::lines::Documents::single(document.as_bytes()),
             "d".into(),
             None,
         )
@@ -348,9 +348,14 @@ mod tests {
             .iter()
             .filter(|fact| fact.concept.local_name() == "Note")
             .collect();
-        let extraction =
-            crate::output::Extraction::new(&report, note, document.as_bytes(), "d".into(), None)
-                .unwrap();
+        let extraction = crate::output::Extraction::new(
+            &report,
+            note,
+            &crate::lines::Documents::single(document.as_bytes()),
+            "d".into(),
+            None,
+        )
+        .unwrap();
         let mut out = Vec::new();
         write_table(&mut out, &extraction.facts, None).unwrap();
         let expected = "\

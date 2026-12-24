@@ -21,8 +21,8 @@ use std::{
 };
 
 use ixtick_core::{
-    CalculationMode, DocumentSource, Error, FactValue, Limit, Limits, Report, ReportPackage,
-    Result, Rule, SourceError, Taxonomy, TaxonomyLoader, TaxonomyPackage, Validator,
+    CalculationMode, DocumentSet, DocumentSource, Error, FactValue, Limit, Limits, Reader, Report,
+    ReportPackage, Result, Rule, SourceError, Taxonomy, TaxonomyLoader, TaxonomyPackage, Validator,
 };
 use rust_decimal::Decimal;
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -162,12 +162,265 @@ fn every_corpus_input_is_checked() {
     let checked = |file: &str| {
         DOCUMENTS.iter().any(|(name, _)| *name == file)
             || PATHS.contains(&file)
+            || SETS
+                .iter()
+                .any(|(folder, _)| file.starts_with(&format!("{folder}/")))
             || CHECKED_ELSEWHERE
                 .iter()
                 .any(|name| file == *name || (name.ends_with('/') && file.starts_with(name)))
     };
     let unchecked: Vec<&String> = files.iter().filter(|file| !checked(file)).collect();
     assert!(unchecked.is_empty(), "no test checks {unchecked:?}");
+}
+
+/// Corpus folders read as one Inline XBRL document set, their files in name order,
+/// each with the property it must keep.
+const SETS: [(&str, Property); 5] = [
+    ("sets/continuation-cycle", |result| {
+        matches!(
+            result.as_ref().map_err(Error::root),
+            Err(Error::ContinuationReused { .. } | Error::NestedContinuation { .. })
+        )
+    }),
+    ("sets/shared-continuation", |result| {
+        matches!(
+            result.as_ref().map_err(Error::root),
+            Err(Error::ContinuationReused { .. })
+        )
+    }),
+    ("sets/context-in-two-documents", |result| {
+        in_document(
+            result,
+            "2-again.htm",
+            |error| matches!(error, Error::DuplicateId { id, .. } if id == "c"),
+        )
+    }),
+    ("sets/fact-id-in-two-documents", |result| {
+        in_document(
+            result,
+            "2-again.htm",
+            |error| matches!(error, Error::DuplicateId { id, .. } if id == "f"),
+        )
+    }),
+    ("sets/unknown-context-in-a-later-document", |result| {
+        in_document(
+            result,
+            "2-fact.htm",
+            |error| matches!(error, Error::UnknownContext { id, .. } if id == "elsewhere"),
+        )
+    }),
+];
+
+/// Whether `result` failed in the document whose URL ends with `name`, with an error
+/// that `holds`.
+fn in_document(result: &Result<Report>, name: &str, holds: fn(&Error) -> bool) -> bool {
+    matches!(result, Err(Error::InDocument { document, error }) if document.ends_with(name) && holds(error))
+}
+
+/// Reads `documents` as a document set, each under `file:///set/<name>`, with `limits`.
+fn read_set(documents: Vec<(String, Vec<u8>)>, limits: Limits) -> Result<Report> {
+    within(LARGE, move || {
+        let set = documents
+            .iter()
+            .fold(DocumentSet::new(), |set, (name, bytes)| {
+                set.with_document(format!("file:///set/{name}"), bytes)
+            });
+        Reader::default()
+            .with_limits(limits)
+            .read_document_set(&set)
+    })
+}
+
+#[test]
+fn document_sets_of_the_corpus_keep_their_property() {
+    for (folder, holds) in SETS {
+        let mut names: Vec<String> = fs::read_dir(corpus().join(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let documents = names
+            .into_iter()
+            .map(|name| {
+                let bytes = input(&format!("{folder}/{name}"));
+                (name, bytes)
+            })
+            .collect();
+        let result = read_set(documents, Limits::default());
+        assert!(holds(&result), "{folder}: {result:?}");
+    }
+}
+
+const SET_HEAD: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:ex="urn:ex"><body>
+<ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="ex.xsd"/></ix:references><ix:resources><xbrli:context id="c"><xbrli:entity><xbrli:identifier scheme="urn:s">1</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period></xbrli:context></ix:resources></ix:header>"#;
+
+/// A document of a set with `body`, which declares the prefixes the corpus uses.
+fn set_document(body: &str) -> Vec<u8> {
+    format!(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:ex="urn:ex"><body>{body}</body></html>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn too_many_documents_are_rejected_before_any_is_read() {
+    let max = Limits::default().max_set_documents;
+    // Each would fail as XML if it were read.
+    let documents = (0..=max)
+        .map(|index| (format!("{index}.htm"), b"<".to_vec()))
+        .collect();
+    let result = read_set(documents, Limits::default());
+    assert!(
+        matches!(result, Err(Error::LimitExceeded { limit: Limit::SetDocuments, actual, .. }) if actual == max + 1),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn documents_each_within_their_limit_stop_at_the_limit_of_the_set() {
+    let limits = Limits::default()
+        .with_max_document_bytes(4096)
+        .with_max_document_set_bytes(64 * 1024);
+    let filler = format!("<p>{}</p>", "x".repeat(3900));
+    let documents = (0..20)
+        .map(|index| (format!("{index}.htm"), set_document(&filler)))
+        .collect();
+    let result = read_set(documents, limits);
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded {
+                limit: Limit::DocumentSetBytes,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn one_document_under_several_spellings_is_rejected_or_clashes() {
+    let head = format!("{SET_HEAD}</body></html>").into_bytes();
+    for spelling in ["head.htm?again", "./head.htm#part", "x/../head.htm"] {
+        let result = read_set(
+            vec![
+                ("head.htm".into(), head.clone()),
+                (spelling.into(), head.clone()),
+            ],
+            Limits::default(),
+        );
+        assert!(
+            matches!(result, Err(Error::RepeatedDocument { .. })),
+            "{spelling}: {result:?}"
+        );
+    }
+    // A spelling the normalization keeps apart reads the bytes twice, and their
+    // identifiers clash.
+    let result = read_set(
+        vec![
+            ("head.htm".into(), head.clone()),
+            ("h%65ad.htm".into(), head),
+        ],
+        Limits::default(),
+    );
+    assert!(
+        in_document(&result, "h%65ad.htm", |error| matches!(
+            error,
+            Error::DuplicateId { .. }
+        )),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_continuation_chain_through_every_document_reads_in_linear_time() {
+    let documents_count = Limits::default().max_set_documents - 1;
+    let per_document = 100;
+    let head = format!(
+        r#"{SET_HEAD}<ix:nonNumeric name="ex:T" contextRef="c" continuedAt="k0-0">x</ix:nonNumeric></body></html>"#
+    );
+    let mut documents = vec![("000-head.htm".to_owned(), head.into_bytes())];
+    for document in 0..documents_count {
+        let mut body = String::new();
+        for link in 0..per_document {
+            let next = if link + 1 < per_document {
+                format!(r#" continuedAt="k{document}-{}""#, link + 1)
+            } else if document + 1 < documents_count {
+                format!(r#" continuedAt="k{}-0""#, document + 1)
+            } else {
+                String::new()
+            };
+            write!(
+                body,
+                r#"<ix:continuation id="k{document}-{link}"{next}>y</ix:continuation>"#
+            )
+            .unwrap();
+        }
+        documents.push((format!("{:03}.htm", document + 1), set_document(&body)));
+    }
+    let report = read_set(documents, Limits::default()).unwrap();
+    let expected = 1 + documents_count * per_document;
+    assert_eq!(
+        text_values(&report).first().map(|text| text.len()),
+        Some(expected)
+    );
+}
+
+#[test]
+fn identifiers_of_many_documents_are_checked_in_linear_time() {
+    let documents_count = Limits::default().max_set_documents - 2;
+    let per_document = 50;
+    let head = format!("{SET_HEAD}</body></html>").into_bytes();
+    let mut documents = vec![("000-head.htm".to_owned(), head)];
+    for document in 0..documents_count {
+        let mut body = String::new();
+        for fact in 0..per_document {
+            write!(
+                body,
+                r#"<ix:nonNumeric id="f{document}-{fact}" name="ex:T" contextRef="c">v</ix:nonNumeric>"#
+            )
+            .unwrap();
+        }
+        documents.push((format!("{:03}.htm", document + 1), set_document(&body)));
+    }
+    // The clash is in the last document, so every identifier before it is checked.
+    let clash =
+        set_document(r#"<ix:nonNumeric id="f0-0" name="ex:T" contextRef="c">v</ix:nonNumeric>"#);
+    documents.push(("999-clash.htm".into(), clash));
+    let result = read_set(documents, Limits::default());
+    assert!(
+        in_document(&result, "999-clash.htm", |error| matches!(
+            error,
+            Error::DuplicateId { .. }
+        )),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn positions_in_a_utf_16_document_of_a_set_point_into_that_document() {
+    let fact = r#"<ix:nonNumeric name="ex:T" contextRef="nowhere">é</ix:nonNumeric>"#;
+    let text = String::from_utf8(set_document(&format!("caf\u{e9} {fact}"))).unwrap();
+    let result = read_set(
+        vec![
+            (
+                "head.htm".into(),
+                format!("{SET_HEAD}</body></html>").into_bytes(),
+            ),
+            ("body.htm".into(), utf_16(&text, false, true)),
+        ],
+        Limits::default(),
+    );
+    let units = text.split_once("é</ix").unwrap().0.encode_utf16().count();
+    let expected = u64::try_from(2 + 2 * units).unwrap();
+    assert!(
+        in_document(&result, "body.htm", |_| true)
+            && matches!(
+                result.as_ref().map_err(Error::root),
+                Err(Error::UnknownContext { position, .. }) if *position == expected
+            ),
+        "{result:?}"
+    );
 }
 
 #[test]

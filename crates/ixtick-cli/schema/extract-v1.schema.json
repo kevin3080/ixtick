@@ -8,7 +8,10 @@
   "additionalProperties": false,
   "properties": {
     "format_version": { "const": 1 },
-    "document": { "type": "string", "description": "File name of the document read." },
+    "document": {
+      "type": "string",
+      "description": "File name of the document read: for several documents read as one document set, their file names separated by `, `; for a report package, its file name followed by the path inside it of the report's only document, or by nothing when the report has several."
+    },
     "schema_refs": {
       "type": "array",
       "items": { "type": "string" },
@@ -148,8 +151,12 @@
           "type": "object",
           "required": ["line", "column", "offset"],
           "additionalProperties": false,
-          "description": "Where the fact starts in the document. Lines and columns are one-based; columns count characters, offsets count bytes.",
+          "description": "Where the fact starts in its document. Lines and columns are one-based; columns count characters, offsets count bytes.",
           "properties": {
+            "document": {
+              "type": "string",
+              "description": "The document the fact is in, named as `document` names a single one. Present only when the report was read from several documents."
+            },
             "line": { "type": "integer", "minimum": 1 },
             "column": { "type": "integer", "minimum": 1 },
             "offset": { "type": "integer", "minimum": 0 },

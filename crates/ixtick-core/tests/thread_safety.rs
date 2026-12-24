@@ -4,8 +4,8 @@
 //! compile time, before any test runs.
 
 use ixtick_core::{
-    Error, Fact, FactFilter, Finding, Limits, Profile, Report, ReportPackage, Taxonomy,
-    TaxonomyPackage, Validator,
+    DocumentSet, Error, Fact, FactFilter, Finding, Limits, Profile, Reader, Report, ReportPackage,
+    Taxonomy, TaxonomyPackage, Validator,
 };
 
 const fn assert_send_sync<T: Send + Sync>() {}
@@ -22,4 +22,6 @@ const _: () = {
     assert_send_sync::<ReportPackage>();
     assert_send_sync::<TaxonomyPackage>();
     assert_send_sync::<FactFilter>();
+    assert_send_sync::<DocumentSet<'static>>();
+    assert_send_sync::<Reader>();
 };
