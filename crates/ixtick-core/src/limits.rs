@@ -45,6 +45,12 @@ pub struct Limits {
     /// its source hands them out (decompressed, for a package). The whole US GAAP
     /// package holds about 110 MB.
     pub max_taxonomy_bytes: usize,
+    /// Maximum number of bytes of what the arcs of a taxonomy multiply. One arc
+    /// relates every node of a name to every node of another, and one label may be
+    /// that of many concepts, so a small linkbase can ask for far more memory than its
+    /// size. The arcs of real taxonomies relate a few nodes each, and those of the
+    /// largest SEC 10-K filings multiply about 2 MB.
+    pub max_multiplied_bytes: usize,
     /// Maximum number of concepts declared by the schemas of a taxonomy.
     pub max_concepts: usize,
     /// Maximum number of relationships and labels read from the linkbases of a
@@ -88,6 +94,7 @@ impl Default for Limits {
             max_namespace_bindings: 512,
             max_taxonomy_documents: 4_096,
             max_taxonomy_bytes: 1024 * 1024 * 1024,
+            max_multiplied_bytes: 32 * 1024 * 1024,
             max_concepts: 1_000_000,
             max_relationships: 4_000_000,
             max_package_entries: 100_000,
@@ -131,6 +138,7 @@ setters! {
     with_max_namespace_bindings => max_namespace_bindings,
     with_max_taxonomy_documents => max_taxonomy_documents,
     with_max_taxonomy_bytes => max_taxonomy_bytes,
+    with_max_multiplied_bytes => max_multiplied_bytes,
     with_max_concepts => max_concepts,
     with_max_relationships => max_relationships,
     with_max_package_entries => max_package_entries,
@@ -161,6 +169,7 @@ impl Limits {
             Limit::NamespaceBindings => self.max_namespace_bindings,
             Limit::TaxonomyDocuments => self.max_taxonomy_documents,
             Limit::TaxonomyBytes => self.max_taxonomy_bytes,
+            Limit::MultipliedBytes => self.max_multiplied_bytes,
             Limit::Concepts => self.max_concepts,
             Limit::Relationships => self.max_relationships,
             Limit::PackageEntries => self.max_package_entries,
@@ -236,6 +245,8 @@ pub enum Limit {
     TaxonomyDocuments,
     /// Bytes of all the documents read to load a taxonomy.
     TaxonomyBytes,
+    /// Bytes of what the arcs of a taxonomy multiply.
+    MultipliedBytes,
     /// Number of concepts in a taxonomy.
     Concepts,
     /// Number of relationships and labels in a taxonomy.
@@ -265,6 +276,7 @@ impl fmt::Display for Limit {
             Self::NamespaceBindings => "namespace declarations",
             Self::TaxonomyDocuments => "taxonomy documents",
             Self::TaxonomyBytes => "taxonomy size",
+            Self::MultipliedBytes => "size of the relationships arcs multiply",
             Self::Concepts => "concepts",
             Self::Relationships => "relationships",
             Self::PackageEntries => "taxonomy package entries",
@@ -280,7 +292,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 17] = [
+    const ALL: [Limit; 18] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -293,6 +305,7 @@ mod tests {
         Limit::Concepts,
         Limit::Relationships,
         Limit::TaxonomyBytes,
+        Limit::MultipliedBytes,
         Limit::PackageEntries,
         Limit::DimensionalSteps,
         Limit::CalculationSteps,
@@ -302,7 +315,7 @@ mod tests {
 
     type Setter = fn(Limits, usize) -> Limits;
 
-    const SETTERS: [(Setter, Limit); 17] = [
+    const SETTERS: [(Setter, Limit); 18] = [
         (Limits::with_max_document_bytes, Limit::DocumentBytes),
         (Limits::with_max_depth, Limit::Depth),
         (Limits::with_max_facts, Limit::Facts),
@@ -319,6 +332,7 @@ mod tests {
             Limit::TaxonomyDocuments,
         ),
         (Limits::with_max_taxonomy_bytes, Limit::TaxonomyBytes),
+        (Limits::with_max_multiplied_bytes, Limit::MultipliedBytes),
         (Limits::with_max_concepts, Limit::Concepts),
         (Limits::with_max_relationships, Limit::Relationships),
         (Limits::with_max_package_entries, Limit::PackageEntries),

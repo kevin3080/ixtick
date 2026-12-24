@@ -34,8 +34,12 @@ reach any server.
   taxonomies follow. Each schema resolved this way is reported once as a warning
   (`ConceptsResolvedByConvention`); with the schema supplied, resolution is exact.
 - **Linkbases are kept generic**: every arc between two concepts, whatever its link,
-  with its order, weight, priority and `use`, and every label. Calculation,
-  presentation and dimensional checks read them from the same model.
+  with its order, weight, priority and `use`. Calculation, presentation and
+  dimensional checks read them from the same model.
+- **Labels are the ones in effect**: an arc may lead to a label of another linkbase by
+  its identifier, and a taxonomy that extends another prohibits its labels that way,
+  as the ESEF one does with some of the IFRS labels. A label prohibited by an
+  equivalent arc of the same or a higher priority is left out.
 - URLs are resolved with the `url` crate, and taxonomies are bounded by limits on
   documents, concepts and relationships, besides the limits of each document.
 

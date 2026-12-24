@@ -1,7 +1,10 @@
 //! Reads linkbases, standalone or embedded in a schema, into arcs and labels whose
 //! locators are resolved once every schema of the taxonomy is known.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    rc::Rc,
+};
 
 use quick_xml::events::{BytesStart, Event};
 use rust_decimal::Decimal;
@@ -9,7 +12,8 @@ use url::Url;
 
 use crate::{
     error::{Error, Result},
-    model::{ContextElement, DimensionalAttributes, Finding, Label, Rule},
+    limits::{Limit, Limits},
+    model::{ConceptArc, ContextElement, DimensionalAttributes, Finding, Label, Rule},
     xml::{
         XmlReader,
         names::{self, link, xlink},
@@ -36,15 +40,49 @@ pub(super) struct PendingArc {
     pub(super) prohibited: bool,
     pub(super) preferred_label: Option<String>,
     pub(super) dimensional: DimensionalAttributes,
+    /// Whether it is one of several relationships of its arc.
+    pub(super) multiplied: bool,
 }
 
-/// A label, before the locator of its concept is resolved.
+/// A label of a concept, before the locator of the concept is resolved.
 #[derive(Debug)]
 pub(super) struct PendingLabel {
     pub(super) concept: Target,
+    /// The index of its [`LabelResource`].
+    pub(super) resource: usize,
+    pub(super) arc: Rc<LabelArc>,
+    /// Whether it is one of several relationships of its arc.
+    pub(super) multiplied: bool,
+}
+
+/// What tells apart the relationships between one concept and one label, and which of
+/// them is in effect.
+#[derive(Debug)]
+pub(super) struct LabelArc {
+    pub(super) link_role: Rc<str>,
+    pub(super) arcrole: String,
+    pub(super) order: Decimal,
+    pub(super) priority: i32,
+    pub(super) prohibited: bool,
+}
+
+/// A `link:label`, which the arcs of any linkbase may lead to: those of its own by its
+/// `xlink:label`, and those of others by a locator to its identifier, as a taxonomy
+/// does to prohibit a label of the one it extends.
+#[derive(Debug)]
+pub(super) struct LabelResource {
     pub(super) role: String,
     pub(super) language: Option<String>,
     pub(super) text: String,
+}
+
+/// A resource a locator may point to.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Resource {
+    /// A label, by the index of its [`LabelResource`].
+    Label(usize),
+    /// A resource the taxonomy keeps nothing of, such as a reference.
+    Other,
 }
 
 /// What a linkbase holds.
@@ -54,6 +92,11 @@ pub(super) struct Linkbase {
     pub(super) references: Vec<Url>,
     pub(super) arcs: Vec<PendingArc>,
     pub(super) labels: Vec<PendingLabel>,
+    pub(super) label_resources: Vec<LabelResource>,
+    /// The resources with an identifier.
+    pub(super) identified: HashMap<String, Resource>,
+    /// The bytes of the relationships of the arcs that make several.
+    pub(super) multiplied: usize,
     pub(super) findings: Vec<Finding>,
     /// The absolute URL of each document part of an `href` resolved so far: the
     /// locators of a linkbase point to a few documents thousands of times.
@@ -83,6 +126,14 @@ impl Linkbase {
             fragment: fragment.to_owned(),
         })
     }
+
+    /// Makes sure the relationships of an arc fit in the limits before any is made.
+    fn admit(&mut self, relationships: usize, bytes: usize, limits: &Limits) -> Result<()> {
+        let known = self.arcs.len().saturating_add(self.labels.len());
+        limits.check(Limit::Relationships, known.saturating_add(relationships))?;
+        self.multiplied = self.multiplied.saturating_add(bytes);
+        limits.check(Limit::MultipliedBytes, self.multiplied)
+    }
 }
 
 /// The document and the fragment an `href` points to, resolved against `base`.
@@ -105,6 +156,15 @@ fn split(href: &str) -> (&str, &str) {
     href.split_once('#').unwrap_or((href, ""))
 }
 
+/// The identifier a fragment names: a bare name, or an `element(id)` pointer.
+pub(super) fn shorthand(fragment: &str) -> Option<&str> {
+    let id = fragment
+        .strip_prefix("element(")
+        .and_then(|pointer| pointer.strip_suffix(')'))
+        .unwrap_or(fragment);
+    (!id.is_empty() && !id.contains('/')).then_some(id)
+}
+
 /// The absolute URL of a document part of an `href`, resolved against `base`. The
 /// query is dropped too: the folders and packages that supply documents ignore it,
 /// so URLs that differ only in their query name one document, read once.
@@ -113,17 +173,6 @@ fn document_url(base: &Url, document: &str) -> Option<Url> {
     url.set_query(None);
     url.set_fragment(None);
     Some(url)
-}
-
-/// A node of an extended link, named by its `xlink:label`.
-enum Node {
-    Locator(Target),
-    Label {
-        role: String,
-        language: Option<String>,
-        text: String,
-    },
-    Other,
 }
 
 struct ArcAttributes {
@@ -195,11 +244,8 @@ fn read_extended(
     base: &Url,
     linkbase: &mut Linkbase,
 ) -> Result<()> {
-    let link_role = reader
-        .attribute(start, xlink::ROLE)?
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let link_role = reader.attribute(start, xlink::ROLE)?.unwrap_or_default();
+    let link_role = Rc::from(link_role.trim());
     let mut link = ExtendedLink::default();
     let depth = reader.depth();
     loop {
@@ -210,17 +256,42 @@ fn read_extended(
             _ => {}
         }
     }
+    for locators in link.locators.values_mut() {
+        keep_distinct(locators);
+    }
     for arc in &link.arcs {
-        connect(&link_role, arc, &link.nodes, linkbase);
+        connect(&link_role, arc, &link, reader.limits(), linkbase)?;
     }
     Ok(())
 }
 
+/// Leaves one of the locators that point to the same element, in their order: the
+/// relationships of the others would repeat its own.
+fn keep_distinct(locators: &mut Vec<Target>) {
+    if locators.len() < 2 {
+        return;
+    }
+    let mut seen = HashSet::new();
+    let distinct: Vec<bool> = locators
+        .iter()
+        .map(|target| {
+            let element = shorthand(&target.fragment).unwrap_or(&target.fragment);
+            seen.insert((target.document.as_str(), element))
+        })
+        .collect();
+    let mut distinct = distinct.into_iter();
+    locators.retain(|_| distinct.next().unwrap_or(true));
+}
+
 /// The nodes and arcs of an extended link, read before any arc is followed since an
-/// arc may name nodes that come after it.
+/// arc may name nodes that come after it. Nodes go by their `xlink:label`, which many
+/// may share; the ones no relationship is kept of are left out, so that following an
+/// arc does not go through them.
 #[derive(Default)]
 struct ExtendedLink {
-    nodes: HashMap<String, Vec<Node>>,
+    locators: HashMap<String, Vec<Target>>,
+    /// The index of each [`LabelResource`].
+    labels: HashMap<String, Vec<usize>>,
     arcs: Vec<ArcAttributes>,
 }
 
@@ -232,37 +303,49 @@ impl ExtendedLink {
         base: &Url,
         linkbase: &mut Linkbase,
     ) -> Result<()> {
-        let kind = reader.attribute(child, xlink::TYPE)?;
-        let node = match kind.as_deref() {
+        match reader.attribute(child, xlink::TYPE)?.as_deref() {
             Some("locator") => {
                 let href = reader.attribute(child, xlink::HREF)?.unwrap_or_default();
-                linkbase
-                    .refer(base, &href)
-                    .map_or(Node::Other, Node::Locator)
+                if let Some(target) = linkbase.refer(base, &href) {
+                    let label = reader.attribute(child, xlink::LABEL)?.unwrap_or_default();
+                    self.locators.entry(label).or_default().push(target);
+                }
+                reader.skip()
             }
             Some("resource") => {
                 let label = reader.attribute(child, xlink::LABEL)?.unwrap_or_default();
-                let node = read_resource(reader, child)?;
-                self.nodes.entry(label).or_default().push(node);
-                return Ok(());
+                if let Some(index) = read_resource(reader, child, linkbase)? {
+                    self.labels.entry(label).or_default().push(index);
+                }
+                Ok(())
             }
             Some("arc") => {
                 self.arcs.push(read_arc(reader, child)?);
-                return reader.skip();
+                reader.skip()
             }
-            _ => return reader.skip(),
-        };
-        let label = reader.attribute(child, xlink::LABEL)?.unwrap_or_default();
-        self.nodes.entry(label).or_default().push(node);
-        reader.skip()
+            _ => reader.skip(),
+        }
     }
 }
 
-/// Reads a resource whose start tag was just read; only labels are kept.
-fn read_resource(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<Node> {
-    if reader.element::<link::Element>(start) != Some(link::Element::Label) {
+/// Reads a resource whose start tag was just read, and returns the index of the
+/// [`LabelResource`] it adds; of the resources that are not labels only the identifier
+/// is kept.
+fn read_resource(
+    reader: &mut XmlReader<'_>,
+    start: &BytesStart<'_>,
+    linkbase: &mut Linkbase,
+) -> Result<Option<usize>> {
+    let is_label = reader.element::<link::Element>(start) == Some(link::Element::Label);
+    let index = is_label.then_some(linkbase.label_resources.len());
+    if let Some(id) = reader.attribute(start, names::ID)? {
+        let id = id.trim().to_owned();
+        let resource = index.map_or(Resource::Other, Resource::Label);
+        linkbase.identified.entry(id).or_insert(resource);
+    }
+    if !is_label {
         reader.skip()?;
-        return Ok(Node::Other);
+        return Ok(None);
     }
     let role = reader.attribute(start, xlink::ROLE)?.map_or_else(
         || Label::STANDARD_ROLE.to_owned(),
@@ -270,11 +353,12 @@ fn read_resource(reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<N
     );
     let language = reader.language().map(str::to_owned);
     let text = reader.read_text()?;
-    Ok(Node::Label {
+    linkbase.label_resources.push(LabelResource {
         role,
         language,
         text,
-    })
+    });
+    Ok(index)
 }
 
 fn read_arc(reader: &XmlReader<'_>, start: &BytesStart<'_>) -> Result<ArcAttributes> {
@@ -337,46 +421,91 @@ fn read_arc(reader: &XmlReader<'_>, start: &BytesStart<'_>) -> Result<ArcAttribu
     })
 }
 
+/// The bytes the relationships of an arc take, from the number and the size of the nodes
+/// it relates; none for a single one, which is no larger than the arc and its nodes.
+fn multiplied_bytes(
+    link_role: &str,
+    arc: &ArcAttributes,
+    sources: &[Target],
+    locators: &[Target],
+    labels: usize,
+) -> usize {
+    let targets = locators.len().saturating_add(labels);
+    if sources.len().saturating_mul(targets) < 2 {
+        return 0;
+    }
+    let size = |nodes: &[Target]| {
+        nodes.iter().fold(0_usize, |sum, node| {
+            sum.saturating_add(node.document.len())
+                .saturating_add(node.fragment.len())
+        })
+    };
+    let optional = |text: &Option<String>| text.as_ref().map_or(0, String::len);
+    let fixed_arc = size_of::<PendingArc>()
+        .saturating_add(size_of::<ConceptArc>())
+        .saturating_add(link_role.len())
+        .saturating_add(arc.arcrole.len())
+        .saturating_add(optional(&arc.preferred_label))
+        .saturating_add(optional(&arc.dimensional.target_role));
+    let fixed = fixed_arc
+        .saturating_mul(locators.len())
+        .saturating_add(size_of::<PendingLabel>().saturating_mul(labels));
+    fixed
+        .saturating_mul(sources.len())
+        .saturating_add(size(sources).saturating_mul(targets))
+        .saturating_add(size(locators).saturating_mul(sources.len()))
+}
+
 /// Adds the arcs and labels an arc makes between the nodes it names. Arcs to other
 /// resources, such as references, carry nothing the taxonomy keeps.
 fn connect(
-    link_role: &str,
+    link_role: &Rc<str>,
     arc: &ArcAttributes,
-    nodes: &HashMap<String, Vec<Node>>,
+    link: &ExtendedLink,
+    limits: &Limits,
     linkbase: &mut Linkbase,
-) {
-    let named = |label: &str| nodes.get(label).map_or(&[][..], Vec::as_slice);
-    let sources = named(&arc.from).iter().filter_map(|node| match node {
-        Node::Locator(target) => Some(target),
-        Node::Label { .. } | Node::Other => None,
+) -> Result<()> {
+    let sources = link.locators.get(&arc.from).map_or(&[][..], Vec::as_slice);
+    let locators = link.locators.get(&arc.to).map_or(&[][..], Vec::as_slice);
+    let labels = link.labels.get(&arc.to).map_or(&[][..], Vec::as_slice);
+    if locators.is_empty() && labels.is_empty() {
+        return Ok(());
+    }
+    let relationships = sources
+        .len()
+        .saturating_mul(locators.len().saturating_add(labels.len()));
+    let bytes = multiplied_bytes(link_role, arc, sources, locators, labels.len());
+    linkbase.admit(relationships, bytes, limits)?;
+    let multiplied = relationships > 1;
+    let label_arc = Rc::new(LabelArc {
+        link_role: Rc::clone(link_role),
+        arcrole: arc.arcrole.clone(),
+        order: arc.order,
+        priority: arc.priority,
+        prohibited: arc.prohibited,
     });
     for from in sources {
-        for to in named(&arc.to) {
-            match to {
-                Node::Locator(to) => linkbase.arcs.push(PendingArc {
-                    link_role: link_role.to_owned(),
-                    arcrole: arc.arcrole.clone(),
-                    from: from.clone(),
-                    to: to.clone(),
-                    order: arc.order,
-                    weight: arc.weight,
-                    priority: arc.priority,
-                    prohibited: arc.prohibited,
-                    preferred_label: arc.preferred_label.clone(),
-                    dimensional: arc.dimensional.clone(),
-                }),
-                Node::Label {
-                    role,
-                    language,
-                    text,
-                } => linkbase.labels.push(PendingLabel {
-                    concept: from.clone(),
-                    role: role.clone(),
-                    language: language.clone(),
-                    text: text.clone(),
-                }),
-                Node::Other => {}
-            }
-        }
+        let arcs = locators.iter().map(|to| PendingArc {
+            link_role: link_role.to_string(),
+            arcrole: arc.arcrole.clone(),
+            from: from.clone(),
+            to: to.clone(),
+            order: arc.order,
+            weight: arc.weight,
+            priority: arc.priority,
+            prohibited: arc.prohibited,
+            preferred_label: arc.preferred_label.clone(),
+            dimensional: arc.dimensional.clone(),
+            multiplied,
+        });
+        linkbase.arcs.extend(arcs);
+        let labels = labels.iter().map(|resource| PendingLabel {
+            concept: from.clone(),
+            resource: *resource,
+            arc: Rc::clone(&label_arc),
+            multiplied,
+        });
+        linkbase.labels.extend(labels);
     }
+    Ok(())
 }
