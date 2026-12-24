@@ -19,3 +19,18 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories
+
+  # cargo-deny reads only Cargo.lock and the RustSec database, so the Python packages of
+  # the scripts have an audit of their own.
+  python:
+    name: Python advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # `uv audit` is experimental and may change in any release.
+          version: "0.11.26"
+      - run: scripts/audit.sh
