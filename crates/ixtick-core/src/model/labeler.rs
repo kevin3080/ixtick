@@ -121,7 +121,7 @@ mod tests {
         Label {
             concept: name("Assets"),
             role: role.to_owned(),
-            language: language.map(str::to_owned),
+            language: language.map(Into::into),
             text: text.to_owned(),
         }
     }

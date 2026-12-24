@@ -23,7 +23,8 @@ use super::Fact;
 pub struct Finding {
     /// The rule broken.
     pub rule: Rule,
-    /// What breaks it, for a person to read.
+    /// What breaks it, for a person to read. It names what the input does, so a long
+    /// message is cut, ending with `…`.
     pub message: String,
     /// Byte offset in the input where it was found, whatever its encoding, when it has
     /// one place; [`line_columns`](crate::line_columns) gives its line and column.
@@ -34,11 +35,29 @@ pub struct Finding {
     pub document: Option<usize>,
 }
 
+/// The longest message kept, in bytes: several times the longest of a large filing. Names
+/// and URLs of the input can be thousands of times longer than what is wrong with them,
+/// and be repeated in every finding.
+const MAX_MESSAGE_BYTES: usize = 4096;
+
+/// `message` within [`MAX_MESSAGE_BYTES`], ending with `…` if it was longer.
+fn cut(mut message: String) -> String {
+    if message.len() > MAX_MESSAGE_BYTES {
+        let end = (0..=MAX_MESSAGE_BYTES)
+            .rev()
+            .find(|end| message.is_char_boundary(*end));
+        message.truncate(end.unwrap_or(0));
+        message.push('…');
+        message.shrink_to_fit();
+    }
+    message
+}
+
 impl Finding {
     pub(crate) fn new(rule: Rule, message: impl Into<String>, position: Option<u64>) -> Self {
         Self {
             rule,
-            message: message.into(),
+            message: cut(message.into()),
             position,
             document: None,
         }
@@ -364,6 +383,18 @@ impl fmt::Display for Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_messages_are_cut_between_characters() {
+        let kept = |message: String| Finding::new(Rule::ZeroWeight, message, None).message;
+        assert_eq!(kept("x".repeat(MAX_MESSAGE_BYTES)).len(), MAX_MESSAGE_BYTES);
+        assert_eq!(
+            kept("é".repeat(MAX_MESSAGE_BYTES)),
+            format!("{}…", "é".repeat(MAX_MESSAGE_BYTES / 2))
+        );
+        let odd = kept(format!("x{}", "é".repeat(MAX_MESSAGE_BYTES)));
+        assert_eq!(odd, format!("x{}…", "é".repeat(MAX_MESSAGE_BYTES / 2 - 1)));
+    }
 
     const CODES: [(Rule, &str); 43] = [
         (Rule::HeaderAbsent, "HeaderAbsent"),

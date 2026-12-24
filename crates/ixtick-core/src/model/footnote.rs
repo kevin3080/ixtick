@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rust_decimal::Decimal;
 
 /// A footnote: text attached to facts through a [`Relationship`] (`ix:footnote` in
@@ -11,7 +13,7 @@ pub struct Footnote {
     /// The footnote role; [`Footnote::DEFAULT_ROLE`] unless the report gives another.
     pub role: String,
     /// The language of the footnote (`xml:lang`), when one is in scope.
-    pub language: Option<String>,
+    pub language: Option<Arc<str>>,
     /// The footnote title, when the report gives one.
     pub title: Option<String>,
     /// The content as XHTML, continuations included, as an escaped text fact holds

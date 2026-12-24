@@ -10,7 +10,7 @@ pub(crate) mod encoding;
 pub(crate) mod lines;
 pub(crate) mod names;
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::RefCell, collections::HashSet, sync::Arc};
 
 use quick_xml::{
     NsReader, XmlVersion,
@@ -39,7 +39,10 @@ pub(crate) struct XmlReader<'i> {
     /// every position the reader gives, so positions of different documents differ.
     base: u64,
     /// The `xml:lang` values in scope, each with the depth of the element declaring it.
-    languages: Vec<(usize, String)>,
+    languages: Vec<(usize, Arc<str>)>,
+    /// The namespaces resolved so far, shared by every name in them: a document binds a
+    /// few and names them once per fact or concept.
+    namespaces: RefCell<HashSet<Arc<str>>>,
 }
 
 impl<'i> XmlReader<'i> {
@@ -80,6 +83,7 @@ impl<'i> XmlReader<'i> {
             event_start: base,
             base,
             languages: Vec::new(),
+            namespaces: RefCell::default(),
         })
     }
 
@@ -162,11 +166,22 @@ impl<'i> XmlReader<'i> {
 
     /// The language in scope at the element whose start tag was just read, from its
     /// own `xml:lang` or its nearest ancestor's. An empty `xml:lang` means none.
-    pub(crate) fn language(&self) -> Option<&str> {
+    pub(crate) fn language(&self) -> Option<Arc<str>> {
         self.languages
             .last()
-            .map(|(_, language)| language.as_str())
+            .map(|(_, language)| Arc::clone(language))
             .filter(|language| !language.is_empty())
+    }
+
+    /// The shared copy of `namespace`.
+    fn shared(&self, namespace: &str) -> Arc<str> {
+        let mut namespaces = self.namespaces.borrow_mut();
+        if let Some(shared) = namespaces.get(namespace) {
+            return Arc::clone(shared);
+        }
+        let shared = Arc::from(namespace);
+        namespaces.insert(Arc::clone(&shared));
+        shared
     }
 
     /// Notes the `xml:lang` of an element just entered. The `xml` prefix is bound to
@@ -185,7 +200,7 @@ impl<'i> XmlReader<'i> {
                 .normalized_value(XmlVersion::Implicit1_0)
                 .map_err(|error| self.xml_error(&error))?;
             self.limits.check(Limit::AttributeBytes, value.len())?;
-            self.languages.push((self.depth, value.trim().to_owned()));
+            self.languages.push((self.depth, value.trim().into()));
         }
         Ok(())
     }
@@ -249,7 +264,7 @@ impl<'i> XmlReader<'i> {
             ResolveResult::Bound(Namespace(uri)) => uri,
             ResolveResult::Unbound | ResolveResult::Unknown(_) => "",
         };
-        let qname = QName::new(namespace, local_name.as_ref());
+        let qname = QName::new(self.shared(namespace), local_name.as_ref());
         match name.prefix() {
             Some(prefix) => qname.with_prefix(prefix.as_ref()),
             None => qname,
@@ -293,7 +308,7 @@ impl<'i> XmlReader<'i> {
                 ResolveResult::Bound(Namespace(uri)) => uri,
                 ResolveResult::Unbound | ResolveResult::Unknown(_) => "",
             };
-            let name = QName::new(namespace, local_name.as_ref());
+            let name = QName::new(self.shared(namespace), local_name.as_ref());
             names.push(match attribute.key.prefix() {
                 Some(prefix) => name.with_prefix(prefix.as_ref()),
                 None => name,
@@ -371,7 +386,9 @@ impl<'i> XmlReader<'i> {
         let name = quick_xml::name::QName(lexical);
         let (namespace, local_name) = self.inner.resolver().resolve_element(name);
         let qname = match namespace {
-            ResolveResult::Bound(Namespace(uri)) => QName::new(uri, local_name.as_ref()),
+            ResolveResult::Bound(Namespace(uri)) => {
+                QName::new(self.shared(uri), local_name.as_ref())
+            }
             ResolveResult::Unbound => QName::new("", local_name.as_ref()),
             ResolveResult::Unknown(prefix) => {
                 return Err(Error::UnboundPrefix {
@@ -587,7 +604,7 @@ mod tests {
             match reader.next().unwrap() {
                 Event::Start(start) => languages.push((
                     start.local_name().as_ref().to_owned(),
-                    reader.language().map(str::to_owned),
+                    reader.language().map(|language| language.to_string()),
                 )),
                 Event::Eof => return languages,
                 _ => {}
