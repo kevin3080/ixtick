@@ -40,6 +40,10 @@ reach any server.
   its identifier, and a taxonomy that extends another prohibits its labels that way,
   as the ESEF one does with some of the IFRS labels. A label prohibited by an
   equivalent arc of the same or a higher priority is left out.
+- **Repeated texts are shared** (`Arc<str>`): roles, languages, URLs and the parts of
+  names, which thousands of concepts and arcs may repeat. A copy per use would let a
+  small file ask for hundreds of megabytes. `Rc` appears only in private types, since
+  `Taxonomy` is `Send + Sync`.
 - URLs are resolved with the `url` crate, and taxonomies are bounded by limits on
   documents, concepts and relationships, besides the limits of each document.
 

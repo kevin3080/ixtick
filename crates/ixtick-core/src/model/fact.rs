@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rust_decimal::Decimal;
 
 use super::{Decimals, QName};
@@ -21,7 +23,7 @@ pub struct Fact {
     pub decimals: Option<Decimals>,
     /// The language of a text fact (`xml:lang`), such as `en-US`, when the report
     /// declares one; numeric facts have none.
-    pub language: Option<String>,
+    pub language: Option<Arc<str>>,
     /// How the fact appeared in an Inline XBRL document; `None` for other formats.
     pub inline: Option<InlineSource>,
 }

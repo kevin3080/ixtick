@@ -241,6 +241,8 @@ struct ReportBuilder<'t> {
     unsupported_fact_ids: HashSet<String>,
     holder_ancestors: Vec<Vec<usize>>,
     open_holders: Vec<usize>,
+    /// The bytes of the content of the holders inside others.
+    nested_text: usize,
     findings: Vec<Finding>,
     has_header: bool,
     has_resources: bool,
@@ -272,6 +274,7 @@ impl<'t> ReportBuilder<'t> {
             unsupported_fact_ids: HashSet::new(),
             holder_ancestors: Vec::new(),
             open_holders: Vec::new(),
+            nested_text: 0,
             findings: Vec::new(),
             has_header: false,
             has_resources: false,

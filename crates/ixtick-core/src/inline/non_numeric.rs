@@ -6,6 +6,7 @@ use quick_xml::events::BytesStart;
 use super::{ReportBuilder, content::Content};
 use crate::{
     error::{Error, Result},
+    limits::Limit,
     model::{Fact, FactValue, Footnote, InlineSource, QName, Rule},
     xml::{
         XmlReader,
@@ -75,7 +76,7 @@ impl ReportBuilder<'_> {
                 unit_ref: None,
                 value: FactValue::Nil,
                 decimals: None,
-                language: reader.language().map(str::to_owned),
+                language: reader.language(),
                 inline: Some(InlineSource {
                     format: format.clone(),
                     scale: None,
@@ -155,7 +156,7 @@ impl ReportBuilder<'_> {
                 || Footnote::DEFAULT_ROLE.to_owned(),
                 |role| role.trim().to_owned(),
             ),
-            language: reader.language().map(str::to_owned),
+            language: reader.language(),
             title: reader.attribute(start, names::TITLE)?,
             content: String::new(),
         };
@@ -183,6 +184,13 @@ impl ReportBuilder<'_> {
         self.open_holders.push(holder);
         let content = self.read_content(reader, hidden)?;
         self.open_holders.pop();
+        // The elements around it hold its content too.
+        if !self.open_holders.is_empty() {
+            let bytes = content.text.len().saturating_add(content.html.len());
+            self.nested_text = self.nested_text.saturating_add(bytes);
+            self.limits
+                .check(Limit::NestedTextBytes, self.nested_text)?;
+        }
         Ok((holder, content))
     }
 }
