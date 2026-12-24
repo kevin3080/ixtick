@@ -54,6 +54,24 @@ taxonomy documents. The CLI is the only component that reads files.
 | Text outside the root element, no root element or a second one | Rejected as not well-formed, so that a document that is not XML, or bytes misread in another encoding, end in an error rather than in an empty report. |
 | Characters outside the XML `Char` production (C0 controls other than tab, line feed and carriage return, U+FFFE, U+FFFF), raw or as character references | Rejected as an XML error naming the code point, never the character: raw ones by a scan of the UTF-8 input before parsing, references in text as they are read and in every attribute of every start tag. The scan is valid only on UTF-8, so other encodings are decoded before it. |
 
+### Inline XBRL document sets
+
+A report may be spread over several documents (an Inline XBRL Document Set), read
+together into one report by `Reader::read_document_set`. Each document is an Inline
+XBRL document: every control of the section above applies to it, and those below to
+the set.
+
+| Threat | Control today |
+|---|---|
+| Many tiny documents, each well inside the document limits | `Limits::max_set_documents`, checked before any document is read. |
+| Many large documents, each just below `max_document_bytes` | `Limits::max_document_set_bytes` bounds the bytes of all the documents of the set, counting each by the larger of its bytes and its decoded text, so UTF-16 documents cannot grow past it. |
+| One document named twice, under the same URL or another spelling of it | Document URLs are normalized as the taxonomy loader normalizes the URLs it reads (resolved, without query or fragment) and a repeated one is an error. Spellings this does not unify, such as percent-encoded characters, name distinct documents; reading the same bytes twice then fails on their duplicate identifiers. |
+| Identifiers repeated across documents, such as a context defined in two of them | One set of identifiers for the whole document set: a repeated one is an error, found in time linear in the identifiers. |
+| Continuation chains that cross documents, with cycles or shared continuations | Continuations are resolved once for the whole set by the same iterative resolver, which rejects a continuation reached twice or nested in its own chain, whatever document it is in. |
+| Positions that point into the wrong document, so that an error or a finding names a line of another file | Positions are kept in one space where each document starts after the previous one, mapped back to their document and offset in one pass over the sorted positions, and then translated into byte offsets in that document alone. Every fact and finding names its document; an error names the document it is in. |
+| A partial report when one document is malformed | The whole set fails, with an error naming the document: no report is returned from the documents read before it. |
+| Results that depend on an order the input does not fix | Documents are read in the order the caller gives, or in the order of their names in a report package; schema references are resolved against the URL of the document that holds them. Nothing depends on the iteration order of a hash map. |
+
 ### Fact values and transformations
 
 | Threat | Control today |
@@ -106,6 +124,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | `file:///etc/passwd`, paths outside the filing folder, `..` | Only `file:` URLs below the folder of the document are read, checked before and after canonicalization. |
 | Symlinks leading out of the folder | Canonicalization resolves them; a target outside the folder is not read. |
 | `http:`, `https:`, `jar:`, `data:` and other schemes | Not supplied. |
+| Several documents named on the command line, in different folders | Each document supplies only the files below its own folder; a URL below none of them is not read. The documents are read in command-line order, and a document named twice, through another path or a symlink, is one canonical path, so it is rejected as repeated. |
 | Pipes, devices and folders in the filing folder; huge or sparse files | Only regular files are read, checked by path before opening and on the opened file after, and at most `max_document_bytes` plus one byte of each, so a larger file stops with the limit error. Left out: a file swapped for a pipe between the check and the opening, which needs write access to the folder at that moment; ruling it out would need non-blocking opens. |
 
 ### Output (CLI)
@@ -119,9 +138,9 @@ taxonomy documents. The CLI is the only component that reads files.
 
 ### CLI arguments and bindings
 
-The integrator chooses the files and options, so arguments are trusted. Still, the
+The integrator chooses the files and options, so arguments are trusted. Still, each
 document named on the command line, which may be a pipe, is read up to
-`max_document_bytes` plus one byte, and a report or taxonomy package larger than
+`max_document_bytes` plus one byte, at most `max_set_documents` of them are read, and a report or taxonomy package larger than
 `max_taxonomy_bytes` is rejected before it is read. Bindings
 do not exist yet; when they do, each entry point they expose inherits the limits of the
 core and must be added to the fuzz targets and to the hostile corpus.
