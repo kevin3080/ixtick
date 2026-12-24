@@ -23,10 +23,11 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-from fetch_edgar import REPO_ROOT, SecClient
+from fetch_edgar import REPO_ROOT, HttpClient
 
 IMPORT = re.compile(r'schemaLocation="(https?://[^"]+)"')
-REFERENCE = re.compile(r'(?:schemaLocation|xlink:href)="([^"#]+)')
+# One URL alone: an xsi:schemaLocation holds pairs of a namespace and a URL.
+REFERENCE = re.compile(r'(?:schemaLocation|xlink:href)="([^"#\s]+)["#]')
 VERSION = r"-(\d{4}(?:-\d{2}-\d{2})?)\.xsd$"
 PACKAGES = (
     (
@@ -43,8 +44,8 @@ PACKAGES = (
     ),
 )
 SEC_HOST = "xbrl.sec.gov"
-# A bound on the documents of one year of SEC taxonomies downloaded one by one.
-MAX_SEC_DOCUMENTS = 500
+# A bound on the documents of one taxonomy version downloaded one by one.
+MAX_MIRRORED_DOCUMENTS = 500
 
 
 def package_urls(edgar: Path) -> dict[str, dict[str, set[str]]]:
@@ -64,31 +65,30 @@ def package_urls(edgar: Path) -> dict[str, dict[str, set[str]]]:
     return dict(sorted(packages.items()))
 
 
-def mirror_sec(client: SecClient, schemas: set[str]) -> bytes:
-    """An archive of `schemas` and the documents they refer to on xbrl.sec.gov, with
-    folders that mirror their URLs as the SEC's yearly archives do."""
+def mirror(client: HttpClient, hosts: set[str], documents: set[str], folder: str) -> bytes:
+    """An archive of `documents` and the documents they refer to on `hosts`, whose folders
+    inside `folder` mirror their URLs as the SEC's yearly archives do."""
     # http:// and https:// name the same document, which the archive holds once.
-    pending = sorted({urlsplit(url).path: url for url in schemas}.values())
+    pending = sorted({urlsplit(url).path: url for url in documents}.values())
     seen = {urlsplit(url).path for url in pending}
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
         while pending:
             url = pending.pop()
-            if len(seen) > MAX_SEC_DOCUMENTS:
-                raise RuntimeError(f"more than {MAX_SEC_DOCUMENTS} SEC documents from {url}")
+            if len(seen) > MAX_MIRRORED_DOCUMENTS:
+                raise RuntimeError(f"more than {MAX_MIRRORED_DOCUMENTS} documents from {url}")
             content = client.get(url)
             parts = urlsplit(url)
-            year = parts.path.split("/")[2]
-            out.writestr(f"{year}/{SEC_HOST}{parts.path}", content)
+            out.writestr(f"{folder}/{parts.hostname}{parts.path}", content)
             for reference in REFERENCE.findall(content.decode("utf-8", "replace")):
                 target = urlsplit(urljoin(url, reference))
-                if target.hostname == SEC_HOST and target.path not in seen:
+                if target.hostname in hosts and target.path not in seen:
                     seen.add(target.path)
                     pending.append(target.geturl())
     return archive.getvalue()
 
 
-def download(client: SecClient, url: str, schemas: set[str]) -> bytes:
+def download(client: HttpClient, url: str, schemas: set[str]) -> bytes:
     """The package at `url`, or for a year the SEC publishes no archive of, one built
     from the schemas imported from it."""
     try:
@@ -96,7 +96,8 @@ def download(client: SecClient, url: str, schemas: set[str]) -> bytes:
     except urllib.error.HTTPError as error:
         if error.code != 404 or urlsplit(url).hostname != SEC_HOST:
             raise
-    return mirror_sec(client, schemas)
+    year = urlsplit(url).path.strip("/").removesuffix(".zip")
+    return mirror(client, {SEC_HOST}, schemas, year)
 
 
 def file_name(url: str) -> str:
@@ -118,7 +119,7 @@ def main() -> int:
     if not user_agent:
         print("SEC_USER_AGENT must hold a name and a contact email", file=sys.stderr)
         return 2
-    client = SecClient(user_agent)
+    client = HttpClient(user_agent)
     args.out.mkdir(parents=True, exist_ok=True)
     manifest = []
     for url, package in package_urls(args.edgar).items():

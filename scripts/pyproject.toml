@@ -3,7 +3,7 @@ name = "ixtick-scripts"
 version = "0.0.0"
 description = "Tooling that builds the ixtick reference fixtures"
 requires-python = ">=3.12,<3.13"
-dependencies = ["arelle-release==2.49.0"]
+dependencies = ["arelle-release[esef]==2.49.0"]
 
 [tool.uv]
 package = false
