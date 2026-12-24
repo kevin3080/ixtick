@@ -1,0 +1,22 @@
+[
+  {
+    "name": "bawag-2025-12-31",
+    "id": "529900S9YO2JHTIIDG38-2025-12-31-ESEF-AT-0",
+    "profile": "bank, .xbri report package, in German"
+  },
+  {
+    "name": "raisio-2025-12-31",
+    "id": "74370083282NHIP4QD02-2025-12-31-ESEF-FI-0",
+    "profile": "small company with the largest document, in Finnish"
+  },
+  {
+    "name": "stellantis-2025-12-31",
+    "id": "549300LKT9PW7ZIBDF31-2025-12-31-ESEF-NL-0",
+    "profile": "large company with a net loss, in English"
+  },
+  {
+    "name": "orsted-2026-09-30",
+    "id": "W9NG6WMZIYEU8VEDOG48-2026-09-30-ESEF-DK-0",
+    "profile": "interim report with a second target document for the Danish authority"
+  }
+]

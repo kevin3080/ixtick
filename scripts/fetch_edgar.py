@@ -28,11 +28,13 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 TAXONOMY_FILE = re.compile(r"\.xsd$|_(cal|def|lab|pre)\.xml$|_htm\.xml$")
 
 
-class SecClient:
-    """HTTP client that identifies itself and throttles requests to sec.gov."""
+class HttpClient:
+    """HTTP client that identifies itself, throttles its requests and retries the ones
+    that fail for a moment."""
 
-    def __init__(self, user_agent: str) -> None:
+    def __init__(self, user_agent: str, min_interval: float = MIN_INTERVAL_SECONDS) -> None:
         self._user_agent = user_agent
+        self._min_interval = min_interval
         self._last_request = 0.0
 
     def get(self, url: str) -> bytes:
@@ -51,7 +53,7 @@ class SecClient:
             except urllib.error.HTTPError as error:
                 if error.code not in RETRYABLE_STATUS or attempt == MAX_ATTEMPTS:
                     raise
-            except urllib.error.URLError:
+            except OSError:
                 if attempt == MAX_ATTEMPTS:
                     raise
             time.sleep(2**attempt)
@@ -61,7 +63,7 @@ class SecClient:
         return json.loads(self.get(url))
 
     def _throttle(self) -> None:
-        wait = self._last_request + MIN_INTERVAL_SECONDS - time.monotonic()
+        wait = self._last_request + self._min_interval - time.monotonic()
         if wait > 0:
             time.sleep(wait)
         self._last_request = time.monotonic()
@@ -85,7 +87,7 @@ class Filing:
         return f"{self.ticker}-{self.report_date}"
 
 
-def latest_inline_10k(client: SecClient, ticker: str, cik: int) -> Filing:
+def latest_inline_10k(client: HttpClient, ticker: str, cik: int) -> Filing:
     recent = client.get_json(SUBMISSIONS_URL.format(cik=cik))["filings"]["recent"]
     for index, form in enumerate(recent["form"]):
         if form == "10-K" and recent["isInlineXBRL"][index] == 1:
@@ -100,14 +102,14 @@ def latest_inline_10k(client: SecClient, ticker: str, cik: int) -> Filing:
     raise LookupError(f"no Inline XBRL 10-K found for CIK {cik}")
 
 
-def filing_file_names(client: SecClient, filing: Filing) -> list[str]:
+def filing_file_names(client: HttpClient, filing: Filing) -> list[str]:
     items = client.get_json(f"{filing.archive_url}/index.json")["directory"]["item"]
     names = {item["name"] for item in items if TAXONOMY_FILE.search(item["name"])}
     names.add(filing.primary_document)
     return sorted(names)
 
 
-def download_filing(client: SecClient, filing: Filing, out_dir: Path) -> dict:
+def download_filing(client: HttpClient, filing: Filing, out_dir: Path) -> dict:
     target = out_dir / filing.directory_name
     target.mkdir(parents=True, exist_ok=True)
     files = []
@@ -152,7 +154,7 @@ def main() -> int:
         print("SEC_USER_AGENT must be set to 'Name email@example.com'", file=sys.stderr)
         return 2
 
-    client = SecClient(user_agent)
+    client = HttpClient(user_agent)
     companies = json.loads(args.config.read_text())
     manifest = []
     for company in companies:
