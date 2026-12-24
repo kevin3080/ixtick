@@ -35,6 +35,9 @@ pub(crate) struct XmlReader<'i> {
     /// Whether the root element has started, since a document has exactly one.
     rooted: bool,
     event_start: u64,
+    /// Where the document starts in the position space of its document set, added to
+    /// every position the reader gives, so positions of different documents differ.
+    base: u64,
     /// The `xml:lang` values in scope, each with the depth of the element declaring it.
     languages: Vec<(usize, String)>,
 }
@@ -42,10 +45,24 @@ pub(crate) struct XmlReader<'i> {
 impl<'i> XmlReader<'i> {
     /// A reader of `document`, which [`Document::decode`] has turned into UTF-8.
     pub(crate) fn new(document: &'i Document<'i>, limits: Limits) -> Result<Self> {
+        Self::starting_at(document, limits, 0)
+    }
+
+    /// A reader of `document` whose positions start at `base`, the first position of
+    /// the document in its document set.
+    pub(crate) fn starting_at(
+        document: &'i Document<'i>,
+        limits: Limits,
+        base: u64,
+    ) -> Result<Self> {
         let input = document.text();
         limits.check(Limit::DocumentBytes, input.len())?;
         if let Some((position, character)) = forbidden_character(input) {
-            return Err(not_allowed("character", character, position));
+            return Err(not_allowed(
+                "character",
+                character,
+                base.saturating_add(position),
+            ));
         }
         let mut inner = NsReader::from_reader(input);
         inner
@@ -60,7 +77,8 @@ impl<'i> XmlReader<'i> {
             limits,
             depth: 0,
             rooted: false,
-            event_start: 0,
+            event_start: base,
+            base,
             languages: Vec::new(),
         })
     }
@@ -70,7 +88,7 @@ impl<'i> XmlReader<'i> {
     }
 
     pub(crate) fn position(&self) -> u64 {
-        self.inner.buffer_position()
+        self.base.saturating_add(self.inner.buffer_position())
     }
 
     /// The byte offset where the last event read starts, such as the `<` of a tag.
@@ -81,7 +99,7 @@ impl<'i> XmlReader<'i> {
     /// Reads the next event, tracking depth and rejecting entity references that
     /// are neither predefined nor character references.
     pub(crate) fn next(&mut self) -> Result<Event<'i>> {
-        self.event_start = self.inner.buffer_position();
+        self.event_start = self.position();
         let event = self
             .inner
             .read_event()
@@ -423,7 +441,7 @@ impl<'i> XmlReader<'i> {
         }
         Error::Xml {
             message: error.to_string(),
-            position: self.inner.error_position(),
+            position: self.base.saturating_add(self.inner.error_position()),
         }
     }
 }

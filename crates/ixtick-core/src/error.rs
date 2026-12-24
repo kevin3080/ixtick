@@ -241,6 +241,22 @@ pub enum Error {
         /// Byte offset of the element where the chain starts.
         position: u64,
     },
+    /// An error in one document of an Inline XBRL document set; the position the
+    /// error carries, if any, is a byte offset in that document.
+    #[error("{document}: {error}")]
+    InDocument {
+        /// The URL of the document, as the document set gives it.
+        document: String,
+        /// The error found in it.
+        error: Box<Error>,
+    },
+    /// A document set names one document twice: two of its URLs are the same once
+    /// normalized as the taxonomy loader normalizes the URLs it reads.
+    #[error("the document set names `{url}` more than once")]
+    RepeatedDocument {
+        /// The URL, normalized.
+        url: String,
+    },
     /// A `decimals` attribute was neither `INF` nor an integer.
     #[error("invalid decimals value `{value}`: expected `INF` or an integer")]
     InvalidDecimals {
@@ -279,7 +295,25 @@ impl Error {
             Self::LimitExceeded { .. }
             | Self::InvalidPackage { .. }
             | Self::InvalidUrl { .. }
-            | Self::InvalidDecimals { .. } => None,
+            | Self::InvalidDecimals { .. }
+            | Self::InDocument { .. }
+            | Self::RepeatedDocument { .. } => None,
+        }
+    }
+
+    /// The error itself, without the document of a document set it was found in.
+    ///
+    /// ```
+    /// use ixtick_core::Error;
+    ///
+    /// let error = Error::InvalidUrl { url: "x".into() };
+    /// assert_eq!(error.root(), &error);
+    /// ```
+    #[must_use]
+    pub fn root(&self) -> &Self {
+        match self {
+            Self::InDocument { error, .. } => error.root(),
+            other => other,
         }
     }
 }

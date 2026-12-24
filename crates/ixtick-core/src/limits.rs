@@ -67,6 +67,12 @@ pub struct Limits {
     /// reported where many concepts of other totals are; this bound stops them. The
     /// largest SEC 10-K filings take about 10,000 in either calculation mode.
     pub max_calculation_steps: usize,
+    /// Maximum number of documents in an Inline XBRL document set: the documents
+    /// one report is spread over.
+    pub max_set_documents: usize,
+    /// Maximum number of bytes of all the documents of an Inline XBRL document set,
+    /// counting each by the larger of its bytes and its decoded text.
+    pub max_document_set_bytes: usize,
 }
 
 impl Default for Limits {
@@ -87,6 +93,8 @@ impl Default for Limits {
             max_package_entries: 100_000,
             max_dimensional_steps: 2_000_000,
             max_calculation_steps: 2_000_000,
+            max_set_documents: 256,
+            max_document_set_bytes: 512 * 1024 * 1024,
         }
     }
 }
@@ -128,6 +136,8 @@ setters! {
     with_max_package_entries => max_package_entries,
     with_max_dimensional_steps => max_dimensional_steps,
     with_max_calculation_steps => max_calculation_steps,
+    with_max_set_documents => max_set_documents,
+    with_max_document_set_bytes => max_document_set_bytes,
 }
 
 impl Limits {
@@ -156,6 +166,8 @@ impl Limits {
             Limit::PackageEntries => self.max_package_entries,
             Limit::DimensionalSteps => self.max_dimensional_steps,
             Limit::CalculationSteps => self.max_calculation_steps,
+            Limit::SetDocuments => self.max_set_documents,
+            Limit::DocumentSetBytes => self.max_document_set_bytes,
         }
     }
 
@@ -234,6 +246,10 @@ pub enum Limit {
     DimensionalSteps,
     /// Steps of the calculation checks.
     CalculationSteps,
+    /// Number of documents in an Inline XBRL document set.
+    SetDocuments,
+    /// Bytes of all the documents of an Inline XBRL document set.
+    DocumentSetBytes,
 }
 
 impl fmt::Display for Limit {
@@ -254,6 +270,8 @@ impl fmt::Display for Limit {
             Self::PackageEntries => "taxonomy package entries",
             Self::DimensionalSteps => "dimensional relationship steps",
             Self::CalculationSteps => "calculation steps",
+            Self::SetDocuments => "documents in the document set",
+            Self::DocumentSetBytes => "document set size",
         })
     }
 }
@@ -262,7 +280,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 15] = [
+    const ALL: [Limit; 17] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -278,11 +296,13 @@ mod tests {
         Limit::PackageEntries,
         Limit::DimensionalSteps,
         Limit::CalculationSteps,
+        Limit::SetDocuments,
+        Limit::DocumentSetBytes,
     ];
 
     type Setter = fn(Limits, usize) -> Limits;
 
-    const SETTERS: [(Setter, Limit); 15] = [
+    const SETTERS: [(Setter, Limit); 17] = [
         (Limits::with_max_document_bytes, Limit::DocumentBytes),
         (Limits::with_max_depth, Limit::Depth),
         (Limits::with_max_facts, Limit::Facts),
@@ -304,6 +324,8 @@ mod tests {
         (Limits::with_max_package_entries, Limit::PackageEntries),
         (Limits::with_max_dimensional_steps, Limit::DimensionalSteps),
         (Limits::with_max_calculation_steps, Limit::CalculationSteps),
+        (Limits::with_max_set_documents, Limit::SetDocuments),
+        (Limits::with_max_document_set_bytes, Limit::DocumentSetBytes),
     ];
 
     /// The limits on which `limits` differ from the defaults.

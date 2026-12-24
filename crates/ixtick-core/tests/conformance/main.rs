@@ -24,7 +24,8 @@ use std::{
 };
 
 use ixtick_core::{
-    Context, Dimension, FactValue, Period, QName, Reader, Report, Severity, TransformError,
+    Context, Dimension, DocumentSet, FactValue, Period, QName, Reader, Report, Severity,
+    TransformError,
 };
 use quick_xml::{
     NsReader,
@@ -34,11 +35,7 @@ use quick_xml::{
 use suite::{Case, Expected};
 
 /// Groups that test features ixtick does not support yet, with the reason.
-const OUT_OF_SCOPE: [(&str, &str); 3] = [
-    ("tuple", "tuples"),
-    ("fraction", "ix:fraction"),
-    ("multiIO", "document sets"),
-];
+const OUT_OF_SCOPE: [(&str, &str); 2] = [("tuple", "tuples"), ("fraction", "ix:fraction")];
 const INLINE: &str = "http://www.xbrl.org/2013/inlineXBRL";
 const RESULTS: (&str, &str) = ("<!-- results:begin -->", "<!-- results:end -->");
 const SUMMARY: (&str, &str) = ("<!-- conformance:begin -->", "<!-- conformance:end -->");
@@ -79,18 +76,31 @@ fn run(case: &Case) -> Outcome {
     if let Some((_, reason)) = OUT_OF_SCOPE.iter().find(|(group, _)| *group == case.group) {
         return Outcome::OutOfScope(reason);
     }
-    if case.inputs.len() > 1 {
-        return Outcome::OutOfScope("document sets");
-    }
-    let input = fs::read(&case.inputs[0]).unwrap();
-    if let Some(reason) = unsupported_feature(&input) {
+    let inputs: Vec<Vec<u8>> = case
+        .inputs
+        .iter()
+        .map(|path| fs::read(path).unwrap())
+        .collect();
+    if let Some(reason) = inputs.iter().find_map(|input| unsupported_feature(input)) {
         return Outcome::OutOfScope(reason);
     }
     let read = |target: Option<&str>| {
         let reader = Reader::new(ixtick_core::Profile::generic().transforms());
-        match target {
-            Some(target) => reader.with_target(target).read(&input),
-            None => reader.read(&input),
+        let reader = match target {
+            Some(target) => reader.with_target(target),
+            None => reader,
+        };
+        match inputs.as_slice() {
+            [input] => reader.read(input),
+            inputs => {
+                let set = case.inputs.iter().zip(inputs).fold(
+                    DocumentSet::new(),
+                    |set, (path, input)| {
+                        set.with_document(url::Url::from_file_path(path).unwrap().as_str(), input)
+                    },
+                );
+                reader.read_document_set(&set)
+            }
         }
     };
     match (&case.expected, read(None)) {
@@ -249,7 +259,7 @@ fn relationships(report: &Report, facts: &[instance::Fact]) -> BTreeSet<String> 
 
 /// Why a valid document is rejected, without the details that differ between cases.
 fn rejection(error: &ixtick_core::Error) -> String {
-    match error {
+    match error.root() {
         ixtick_core::Error::Transform {
             source: TransformError::Unknown { name },
             ..

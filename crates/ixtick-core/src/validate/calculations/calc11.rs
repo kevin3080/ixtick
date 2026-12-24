@@ -75,8 +75,7 @@ fn excess_finding(fact: &Fact) -> Finding {
         describe(fact),
         fact.context_ref
     );
-    let position = fact.inline.as_ref().map(|inline| inline.offset);
-    Finding::new(Rule::ExcessDigits, message, position)
+    Finding::of_fact(Rule::ExcessDigits, message, fact)
 }
 
 #[cfg(test)]

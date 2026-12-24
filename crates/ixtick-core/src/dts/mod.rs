@@ -34,6 +34,18 @@ pub use package::{EntryPoint, Layout, Metadata, TaxonomyPackage};
 pub use report_package::{PackagedReport, ReportFormat, ReportPackage, ReportPackageKind};
 use schema::Schema;
 
+/// The URL of the document `href` names, resolved against `base` and normalized as
+/// the loader normalizes every URL it reads: without its query or fragment.
+pub(crate) fn document_url(base: &Url, href: &str) -> Option<Url> {
+    linkbase::document(base, href)
+}
+
+/// `url`, an absolute URL, normalized as [`document_url`] normalizes the URLs it
+/// resolves.
+pub(crate) fn normalized_url(url: &str) -> Option<Url> {
+    linkbase::document(&Url::parse(url).ok()?, "")
+}
+
 /// Schemas of XBRL International specifications that a complete taxonomy may leave
 /// out, as no taxonomy package holds them and they declare no concept a fact can
 /// report. Each URL is compared exactly, with `http://` and `https://` listed apart.

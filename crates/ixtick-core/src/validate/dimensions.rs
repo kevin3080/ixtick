@@ -73,8 +73,7 @@ fn invalid(fact: &Fact) -> Finding {
         "{} in context {} meets the hypercubes of none of the roles where its concept has them",
         fact.concept, fact.context_ref
     );
-    let position = fact.inline.as_ref().map(|inline| inline.offset);
-    Finding::new(Rule::PrimaryItemDimensionallyInvalid, message, position)
+    Finding::of_fact(Rule::PrimaryItemDimensionallyInvalid, message, fact)
 }
 
 /// Each dimension a context gives more than one value: twice in its segment or its

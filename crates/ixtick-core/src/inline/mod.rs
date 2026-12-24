@@ -6,12 +6,16 @@ mod non_fraction;
 mod non_numeric;
 mod number;
 mod relationships;
+mod set;
 mod structure;
 
 use std::collections::{BTreeSet, HashSet};
 
 use quick_xml::events::{BytesStart, Event};
+use url::Url;
 
+pub use set::DocumentSet;
+use set::Layout;
 use structure::HeaderContent;
 
 use crate::{
@@ -142,6 +146,71 @@ impl Reader {
             .build(&document)
             .map_err(|error| document.locate(error))?;
         document.translate(report.positions_mut());
+        for finding in &mut report.findings {
+            finding.document = finding.position.map(|_| 0);
+        }
+        Ok(report)
+    }
+
+    /// Reads the documents of an Inline XBRL document set, in the order the set gives
+    /// them, into one report: identifiers are unique across the set, and headers,
+    /// continuations and relationships may be spread over its documents. Each schema
+    /// reference is resolved against the URL of the document that holds it, so
+    /// [`Report::schema_refs`] holds absolute URLs, and every fact and finding names
+    /// its document in [`Report::documents`].
+    ///
+    /// ```
+    /// use ixtick_core::{DocumentSet, Reader};
+    ///
+    /// let head = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+    ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:link="http://www.xbrl.org/2003/linkbase"
+    ///     xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xbrli="http://www.xbrl.org/2003/instance"><body>
+    ///   <ix:header><ix:references><link:schemaRef xlink:type="simple" xlink:href="acme.xsd"/></ix:references>
+    ///   <ix:resources><xbrli:context id="c">
+    ///     <xbrli:entity><xbrli:identifier scheme="http://example.com">1</xbrli:identifier></xbrli:entity>
+    ///     <xbrli:period><xbrli:instant>2026-12-31</xbrli:instant></xbrli:period>
+    ///   </xbrli:context></ix:resources></ix:header>
+    /// </body></html>"#;
+    /// let notes = br#"<html xmlns="http://www.w3.org/1999/xhtml"
+    ///     xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:acme="http://example.com/acme"><body>
+    ///   <ix:nonNumeric name="acme:Policies" contextRef="c">Accounting policies</ix:nonNumeric>
+    /// </body></html>"#;
+    /// let set = DocumentSet::new()
+    ///     .with_document("file:///filing/head.xhtml", head)
+    ///     .with_document("file:///filing/notes/notes.xhtml", notes);
+    /// let report = Reader::default().read_document_set(&set)?;
+    /// assert_eq!(report.schema_refs, ["file:///filing/acme.xsd"]);
+    /// assert_eq!(report.facts[0].inline.as_ref().unwrap().document, 1);
+    /// assert!(report.findings.is_empty());
+    /// # Ok::<(), ixtick_core::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`] when the set has more documents than
+    /// [`Limits::max_set_documents`] or more bytes than
+    /// [`Limits::max_document_set_bytes`], [`Error::InvalidUrl`] when a URL is not
+    /// absolute, [`Error::RepeatedDocument`] when the set names a document twice, and
+    /// any error [`Reader::read`] returns, as [`Error::InDocument`] naming the
+    /// document it is in. The whole set fails: no report is returned.
+    pub fn read_document_set(&self, set: &DocumentSet<'_>) -> Result<Report> {
+        let documents = set.checked(&self.limits)?;
+        let mut layout = Layout::default();
+        let mut builder = ReportBuilder::new(&self.transforms, self.limits, self.target.as_deref());
+        builder.in_set = true;
+        for (url, bytes) in documents {
+            let placed = layout.decode(url, bytes, &self.limits)?;
+            builder.document_url = Some(placed.url.clone());
+            let read = XmlReader::starting_at(&placed.document, self.limits, placed.start)
+                .and_then(|mut reader| builder.read_body(&mut reader, false));
+            if let Err(error) = read {
+                return Err(placed.locate(error));
+            }
+            layout.push(placed);
+        }
+        let mut report = builder.finish().map_err(|error| layout.locate(error))?;
+        layout.place(&mut report);
+        report.documents = layout.urls();
         Ok(report)
     }
 
@@ -176,6 +245,11 @@ struct ReportBuilder<'t> {
     has_header: bool,
     has_resources: bool,
     reference_targets: HashSet<Option<String>>,
+    /// The URL of the document being read, for a document set: its schema references
+    /// are resolved against it.
+    document_url: Option<Url>,
+    /// Whether the report is read from a document set, which messages then name.
+    in_set: bool,
 }
 
 impl<'t> ReportBuilder<'t> {
@@ -202,6 +276,8 @@ impl<'t> ReportBuilder<'t> {
             has_header: false,
             has_resources: false,
             reference_targets: HashSet::new(),
+            document_url: None,
+            in_set: false,
         }
     }
 
@@ -339,6 +415,10 @@ impl<'t> ReportBuilder<'t> {
         if reader.is(child, link::SCHEMA_REF) {
             let href = reader.required_attribute(child, "link:schemaRef", xlink::HREF)?;
             if selected {
+                let href = match &self.document_url {
+                    Some(base) => crate::dts::document_url(base, &href).map_or(href, String::from),
+                    None => href,
+                };
                 self.report.schema_refs.push(href);
             }
             return reader.skip();
@@ -500,12 +580,17 @@ impl<'t> ReportBuilder<'t> {
     /// Records the parts the specification requires at least one of: a header, its
     /// resources, and references for each target document that has facts.
     fn find_absent_parts(&mut self) {
+        let whole = if self.in_set {
+            "the document set"
+        } else {
+            "the document"
+        };
         if !self.has_header {
-            let message = "the document has no ix:header".to_owned();
+            let message = format!("{whole} has no ix:header");
             self.find(Rule::HeaderAbsent, message, None);
         }
         if self.reference_targets.is_empty() {
-            let message = "the document has no ix:references".to_owned();
+            let message = format!("{whole} has no ix:references");
             self.find(Rule::ReferencesAbsent, message, None);
         } else {
             let fact_targets: BTreeSet<&Option<String>> = self.fact_targets.iter().collect();
@@ -522,7 +607,7 @@ impl<'t> ReportBuilder<'t> {
             }
         }
         if !self.has_resources {
-            let message = "the document has no ix:resources".to_owned();
+            let message = format!("{whole} has no ix:resources");
             self.find(Rule::ResourcesAbsent, message, None);
         }
     }

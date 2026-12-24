@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::Fact;
+
 /// A rule the document or its report breaks, recorded without stopping: reading goes
 /// on past it, so every problem of a document is reported at once. Problems that
 /// leave no report to build, such as a fact without its context, are an
@@ -26,6 +28,10 @@ pub struct Finding {
     /// Byte offset in the input where it was found, whatever its encoding, when it has
     /// one place; [`line_columns`](crate::line_columns) gives its line and column.
     pub position: Option<u64>,
+    /// The index in [`Report::documents`](crate::Report::documents) of the document
+    /// [`position`](Self::position) is in, for a report read from a document set.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub document: Option<usize>,
 }
 
 impl Finding {
@@ -34,6 +40,18 @@ impl Finding {
             rule,
             message: message.into(),
             position,
+            document: None,
+        }
+    }
+
+    /// A finding about `fact`, placed where the fact is: at its start tag in its
+    /// document, when it was read from Inline XBRL.
+    pub(crate) fn of_fact(rule: Rule, message: impl Into<String>, fact: &Fact) -> Self {
+        let inline = fact.inline.as_ref();
+        Self {
+            position: inline.map(|inline| inline.offset),
+            document: inline.map(|inline| inline.document),
+            ..Self::new(rule, message, None)
         }
     }
 

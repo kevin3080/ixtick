@@ -54,11 +54,10 @@ fn finding(set: &[&Fact]) -> Finding {
         concept.unwrap_or_default(),
         values.join(", ")
     );
-    let position = set
-        .first()
-        .and_then(|fact| fact.inline.as_ref())
-        .map(|inline| inline.offset);
-    Finding::new(Rule::InconsistentDuplicateFacts, message, position)
+    match set.first() {
+        Some(fact) => Finding::of_fact(Rule::InconsistentDuplicateFacts, message, fact),
+        None => Finding::new(Rule::InconsistentDuplicateFacts, message, None),
+    }
 }
 
 #[cfg(test)]

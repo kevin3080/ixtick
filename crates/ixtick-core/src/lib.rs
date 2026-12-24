@@ -87,7 +87,7 @@ pub use dts::{
     ReportPackageKind, SourceError, TaxonomyLoader, TaxonomyPackage,
 };
 pub use error::{Error, Result, TransformError};
-pub use inline::Reader;
+pub use inline::{DocumentSet, Reader};
 pub use limits::{Limit, Limits};
 pub use model::{
     Balance, Concept, ConceptArc, Context, ContextElement, Decimals, Derivation, Derivations,

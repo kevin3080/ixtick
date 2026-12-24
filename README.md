@@ -153,7 +153,7 @@ are in [`docs/conformance.md`](https://github.com/kevin3080/ixtick/blob/main/doc
 
 <!-- conformance:begin -->
 
-ixtick passes **195 of the 262 cases** in scope (74 %). Another 157 cases test features ixtick does not support yet.
+ixtick passes **207 of the 276 cases** in scope (75 %). Another 143 cases test features ixtick does not support yet.
 
 <!-- conformance:end -->
 

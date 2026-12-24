@@ -93,6 +93,10 @@ pub struct InlineSource {
     /// trace the value back to its source; [`line_columns`](crate::line_columns) gives
     /// its line and column.
     pub offset: u64,
+    /// The index in [`Report::documents`](crate::Report::documents) of the document
+    /// [`offset`](Self::offset) is in: always 0 for a report read from one document.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub document: usize,
     /// The text as displayed, before any transformation or scale: always for numeric
     /// facts, and for text facts with a `format`.
     pub displayed: Option<String>,

@@ -217,6 +217,5 @@ fn is_shares(measure: &QName) -> bool {
 }
 
 fn at(fact: &Fact, rule: Rule, message: String) -> Finding {
-    let position = fact.inline.as_ref().map(|inline| inline.offset);
-    Finding::new(rule, message, position)
+    Finding::of_fact(rule, message, fact)
 }
