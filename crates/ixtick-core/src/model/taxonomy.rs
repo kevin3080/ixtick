@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use rust_decimal::Decimal;
 
@@ -202,7 +205,7 @@ pub struct RoleType {
 #[non_exhaustive]
 pub struct ConceptArc {
     /// The role of the extended link holding the arc.
-    pub link_role: String,
+    pub link_role: Arc<str>,
     /// What the arc means, such as [`ConceptArc::SUMMATION_ITEM`].
     pub arcrole: String,
     /// The concept the arc starts from.
@@ -280,7 +283,7 @@ impl ConceptArc {
     /// ```
     #[must_use]
     pub fn new(
-        link_role: impl Into<String>,
+        link_role: impl Into<Arc<str>>,
         arcrole: impl Into<String>,
         from: QName,
         to: QName,
@@ -317,7 +320,7 @@ pub struct Label {
     /// The label role, such as [`Label::STANDARD_ROLE`].
     pub role: String,
     /// The language of the label (`xml:lang`).
-    pub language: Option<String>,
+    pub language: Option<Arc<str>>,
     /// The label text.
     pub text: String,
 }
@@ -368,7 +371,7 @@ mod tests {
             to.clone(),
         );
         assert_eq!(
-            (arc.link_role.as_str(), arc.arcrole.as_str()),
+            (&*arc.link_role, arc.arcrole.as_str()),
             ("urn:role", ConceptArc::PARENT_CHILD)
         );
         assert_eq!((arc.from, arc.to), (from, to));
@@ -397,7 +400,7 @@ mod tests {
 
     fn arc(to: &str, order: &str, priority: i32, prohibited: bool) -> ConceptArc {
         ConceptArc {
-            link_role: ROLE.to_owned(),
+            link_role: ROLE.into(),
             arcrole: ConceptArc::SUMMATION_ITEM.to_owned(),
             from: QName::new("urn:ex", "Assets"),
             to: QName::new("urn:ex", to),

@@ -235,7 +235,7 @@ impl<'t> Hypercubes<'t> {
             if !visited.insert((item, role)) {
                 continue;
             }
-            let in_role = |arc: &&&ConceptArc| role.is_none_or(|role| role == arc.link_role);
+            let in_role = |arc: &&&ConceptArc| role.is_none_or(|role| role == &*arc.link_role);
             let own: Vec<&&ConceptArc> = self
                 .has_hypercube
                 .get(item)
@@ -252,7 +252,7 @@ impl<'t> Hypercubes<'t> {
             let inherited = above
                 .iter()
                 .filter(|arc| role.is_none_or(|role| role == next_role(arc)))
-                .map(|arc| (&arc.from, Some(arc.link_role.as_str())));
+                .map(|arc| (&arc.from, Some(&*arc.link_role)));
             pending.extend(inherited);
         }
         Ok(roles)
@@ -401,7 +401,7 @@ mod tests {
 
     fn arc(arcrole: &str, from: &str, to: &str) -> ConceptArc {
         ConceptArc {
-            link_role: ROLE.to_owned(),
+            link_role: ROLE.into(),
             arcrole: arcrole.to_owned(),
             from: name(from),
             to: name(to),
@@ -421,7 +421,7 @@ mod tests {
     }
 
     fn in_role(mut arc: ConceptArc, role: &str, target_role: Option<&str>) -> ConceptArc {
-        role.clone_into(&mut arc.link_role);
+        arc.link_role = role.into();
         arc.dimensional.target_role = target_role.map(str::to_owned);
         arc
     }

@@ -11,6 +11,7 @@
 mod json;
 mod linkbase;
 mod package;
+mod references;
 mod report_package;
 mod rewrites;
 mod schema;
@@ -18,6 +19,7 @@ mod schema;
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     rc::Rc,
+    sync::Arc,
 };
 
 use quick_xml::events::Event;
@@ -26,7 +28,7 @@ use url::Url;
 
 use crate::{
     error::{Error, Result},
-    limits::{Budget, Limit, Limits},
+    limits::{Limit, Limits},
     model::{ConceptArc, Finding, Label, QName, Rule, Taxonomy},
     xml::{
         Document as XmlDocument, XmlReader,
@@ -37,19 +39,20 @@ use linkbase::{
     LabelArc, LabelResource, Linkbase, PendingArc, PendingLabel, Resource, Target, shorthand,
 };
 pub use package::{EntryPoint, Layout, Metadata, TaxonomyPackage};
+use references::{References, split};
 pub use report_package::{PackagedReport, ReportFormat, ReportPackage, ReportPackageKind};
 use schema::Schema;
 
 /// The URL of the document `href` names, resolved against `base` and normalized as
 /// the loader normalizes every URL it reads: without its query or fragment.
 pub(crate) fn document_url(base: &Url, href: &str) -> Option<Url> {
-    linkbase::document(base, href)
+    references::document_url(base, split(href).0)
 }
 
 /// `url`, an absolute URL, normalized as [`document_url`] normalizes the URLs it
 /// resolves.
 pub(crate) fn normalized_url(url: &str) -> Option<Url> {
-    linkbase::document(&Url::parse(url).ok()?, "")
+    document_url(&Url::parse(url).ok()?, "")
 }
 
 /// Schemas of XBRL International specifications that a complete taxonomy may leave
@@ -258,7 +261,7 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
         })?;
         let mut discovery = Discovery::default();
         for schema_ref in schema_refs {
-            if let Some(document) = linkbase::document(&base, schema_ref) {
+            if let Some(document) = document_url(&base, schema_ref) {
                 discovery.enqueue(document);
             } else {
                 let message = format!("{base}: `{schema_ref}` is not a valid reference");
@@ -333,8 +336,8 @@ impl<'s, S: DocumentSource + ?Sized> TaxonomyLoader<'s, S> {
 }
 
 enum Document {
-    Schema(Schema),
-    Linkbase(Linkbase),
+    Schema(Box<Schema>),
+    Linkbase(Box<Linkbase>),
 }
 
 fn read_root(
@@ -343,12 +346,13 @@ fn read_root(
     base: &Url,
 ) -> Result<Document> {
     if reader.element::<xs::Element>(start) == Some(xs::Element::Schema) {
-        return schema::read_schema(reader, start, base).map(Document::Schema);
+        let schema = schema::read_schema(reader, start, base)?;
+        return Ok(Document::Schema(Box::new(schema)));
     }
     if reader.element::<link::Element>(start) == Some(link::Element::Linkbase) {
         let mut linkbase = Linkbase::default();
         linkbase::read_linkbase(reader, base, &mut linkbase)?;
-        return Ok(Document::Linkbase(linkbase));
+        return Ok(Document::Linkbase(Box::new(linkbase)));
     }
     Err(Error::Xml {
         message: "the document is neither a schema nor a linkbase".to_owned(),
@@ -381,7 +385,7 @@ struct Discovery {
     /// The concept each identifier names, by schema URL.
     ids: HashMap<String, HashMap<String, QName>>,
     /// The namespace of each imported schema, by its URL.
-    namespaces: HashMap<String, String>,
+    namespaces: HashMap<Arc<str>, Arc<str>>,
     linkbases: Vec<Linkbase>,
     /// The labels of every linkbase.
     label_resources: Vec<LabelResource>,
@@ -390,7 +394,8 @@ struct Discovery {
     relationships: usize,
     /// The bytes of all the documents the source has handed out.
     bytes: usize,
-    /// The bytes of the relationships of the arcs that make several.
+    /// The bytes of what the documents multiply: the relationships of the arcs that make
+    /// several, and the URLs of short references.
     multiplied: usize,
     /// Where the `typedDomainRef` of each typed dimension points, by its index in
     /// the concepts of the taxonomy.
@@ -404,6 +409,19 @@ impl Discovery {
         }
     }
 
+    fn follow(&mut self, references: References, limits: &Limits) -> Result<()> {
+        self.multiply(references.multiplied(), limits)?;
+        for document in references.into_documents() {
+            self.enqueue(document);
+        }
+        Ok(())
+    }
+
+    fn multiply(&mut self, bytes: usize, limits: &Limits) -> Result<()> {
+        self.multiplied = self.multiplied.saturating_add(bytes);
+        limits.check(Limit::MultipliedBytes, self.multiplied)
+    }
+
     fn find(&mut self, rule: Rule, message: String) {
         self.taxonomy
             .findings
@@ -412,11 +430,10 @@ impl Discovery {
 
     fn add(&mut self, url: &Url, document: Document, limits: &Limits) -> Result<()> {
         let mut linkbase = match document {
-            Document::Schema(schema) => self.add_schema(url, schema, limits)?,
-            Document::Linkbase(linkbase) => linkbase,
+            Document::Schema(schema) => self.add_schema(url, *schema, limits)?,
+            Document::Linkbase(linkbase) => *linkbase,
         };
-        self.multiplied = self.multiplied.saturating_add(linkbase.multiplied);
-        limits.check(Limit::MultipliedBytes, self.multiplied)?;
+        self.multiply(linkbase.multiplied, limits)?;
         let first = self.label_resources.len();
         self.label_resources.append(&mut linkbase.label_resources);
         for label in &mut linkbase.labels {
@@ -435,9 +452,7 @@ impl Discovery {
             .saturating_add(linkbase.arcs.len())
             .saturating_add(linkbase.labels.len());
         limits.check(Limit::Relationships, self.relationships)?;
-        for reference in &linkbase.references {
-            self.enqueue(reference.clone());
-        }
+        self.follow(std::mem::take(&mut linkbase.references), limits)?;
         self.linkbases.push(linkbase);
         Ok(())
     }
@@ -452,12 +467,19 @@ impl Discovery {
         }
         let first = self.taxonomy.concepts.len();
         self.taxonomy.concepts.extend(schema.concepts);
-        let typed_domains = self.taxonomy.concepts.iter().enumerate().skip(first);
-        let typed_domains = typed_domains.filter_map(|(index, concept)| {
-            let href = concept.typed_domain_ref.as_deref()?;
-            Some((index, linkbase::target(base, href)?))
-        });
-        self.typed_domains.extend(typed_domains.collect::<Vec<_>>());
+        let mut documents = References::default();
+        for (index, concept) in self.taxonomy.concepts.iter().enumerate().skip(first) {
+            let Some(href) = concept.typed_domain_ref.as_deref() else {
+                continue;
+            };
+            let (document, fragment) = split(href);
+            if let Some(document) = documents.refer(base, document, limits)? {
+                let fragment = fragment.to_owned();
+                self.typed_domains
+                    .push((index, Target { document, fragment }));
+            }
+        }
+        self.multiply(documents.multiplied(), limits)?;
         self.taxonomy.types.extend(schema.types);
         limits.check(Limit::Concepts, self.taxonomy.concepts.len())?;
         self.taxonomy.role_types.extend(schema.role_types);
@@ -465,9 +487,7 @@ impl Discovery {
         for (document, namespace) in schema.imports {
             self.namespaces.entry(document).or_insert(namespace);
         }
-        for reference in schema.references {
-            self.enqueue(reference);
-        }
+        self.follow(schema.references, limits)?;
         Ok(schema.linkbase)
     }
 
@@ -475,7 +495,7 @@ impl Discovery {
     fn finish(mut self, limits: &Limits) -> Result<Taxonomy> {
         for (index, target) in std::mem::take(&mut self.typed_domains) {
             let element = shorthand(&target.fragment)
-                .zip(self.ids.get(&target.document))
+                .zip(self.ids.get(&*target.document))
                 .and_then(|(id, ids)| ids.get(id))
                 .cloned();
             if let Some(concept) = self.taxonomy.concepts.get_mut(index) {
@@ -490,27 +510,27 @@ impl Discovery {
             outside: BTreeSet::new(),
             unresolved: Vec::new(),
             noted_unresolved: HashSet::new(),
-            multiplied: Budget::new(limits, Limit::MultipliedBytes),
         };
-        resolver.multiplied.spend(self.multiplied)?;
         let mut labels = Vec::new();
         for linkbase in std::mem::take(&mut self.linkbases) {
             self.taxonomy.findings.extend(linkbase.findings);
+            let mut locators = Locators::new(&linkbase.targets);
             let of_linkbase = linkbase.labels.into_iter();
-            for label in of_linkbase.filter_map(|label| resolver.concept_label(label).transpose()) {
-                labels.push(label?);
-            }
+            labels.extend(
+                of_linkbase.filter_map(|label| resolver.concept_label(label, &mut locators)),
+            );
             let of_linkbase = linkbase.arcs.into_iter();
-            for relationship in of_linkbase.filter_map(|arc| resolver.relationship(arc).transpose())
-            {
-                match relationship? {
+            let relationships =
+                of_linkbase.filter_map(|arc| resolver.relationship(arc, &mut locators));
+            for relationship in relationships {
+                match relationship {
                     Relationship::Concepts(arc) => self.taxonomy.arcs.push(*arc),
                     Relationship::Label(label) => labels.push(label),
                 }
             }
         }
         self.taxonomy.labels =
-            labels_in_effect(&labels, &self.label_resources, &mut resolver.multiplied)?;
+            labels_in_effect(&labels, &self.label_resources, self.multiplied, limits)?;
         let findings = resolver.findings();
         self.taxonomy.findings.extend(findings);
         // The listed schemas of XBRL International declare no concept a fact reports
@@ -521,10 +541,10 @@ impl Discovery {
             .iter()
             .filter(|document| !XBRL_INTERNATIONAL_SCHEMAS.contains(&document.as_str()));
         for document in missing {
-            if let Some(namespace) = self.namespaces.get(document) {
+            if let Some(namespace) = self.namespaces.get(document.as_str()) {
                 self.taxonomy
                     .missing_namespaces
-                    .insert(document.clone(), namespace.clone());
+                    .insert(document.clone(), namespace.to_string());
             }
         }
         Ok(self.taxonomy)
@@ -561,11 +581,13 @@ impl ConceptLabel {
 }
 
 /// The labels no arc of the same or a higher priority prohibits. One label may be the
-/// label of many concepts: each copy of it but the first is spent from `multiplied`.
+/// label of many concepts: each copy of it but the first adds to `multiplied`, the bytes
+/// multiplied so far.
 fn labels_in_effect(
     labels: &[ConceptLabel],
     resources: &[LabelResource],
-    multiplied: &mut Budget<'_>,
+    mut multiplied: usize,
+    limits: &Limits,
 ) -> Result<Vec<Label>> {
     let mut prohibited: HashMap<_, i32> = HashMap::new();
     for label in labels.iter().filter(|label| label.arc.prohibited) {
@@ -584,9 +606,10 @@ fn labels_in_effect(
             continue;
         };
         if !copied.insert(label.resource) {
-            let language = resource.language.as_ref().map_or(0, String::len);
-            let bytes = resource.text.len().saturating_add(resource.role.len());
-            multiplied.spend(bytes.saturating_add(language))?;
+            multiplied = multiplied
+                .saturating_add(resource.text.len())
+                .saturating_add(resource.role.len());
+            limits.check(Limit::MultipliedBytes, multiplied)?;
         }
         in_effect.push(Label {
             concept: label.concept.clone(),
@@ -598,6 +621,21 @@ fn labels_in_effect(
     Ok(in_effect)
 }
 
+/// The locators of a linkbase, with the names of the concepts resolved so far.
+struct Locators<'l> {
+    targets: &'l [Target],
+    names: HashMap<usize, Option<QName>>,
+}
+
+impl<'l> Locators<'l> {
+    fn new(targets: &'l [Target]) -> Self {
+        Self {
+            targets,
+            names: HashMap::new(),
+        }
+    }
+}
+
 /// Resolves locators to concept names: by the identifiers of a schema that was read,
 /// or, for a schema that was not supplied, by the `prefix_name` convention of
 /// concept identifiers that the major taxonomies follow, with its namespace taken
@@ -605,77 +643,71 @@ fn labels_in_effect(
 struct Resolver<'d> {
     ids: &'d HashMap<String, HashMap<String, QName>>,
     identified: &'d HashMap<String, HashMap<String, Resource>>,
-    namespaces: &'d HashMap<String, String>,
-    by_convention: BTreeSet<String>,
-    outside: BTreeSet<String>,
+    namespaces: &'d HashMap<Arc<str>, Arc<str>>,
+    by_convention: BTreeSet<Arc<str>>,
+    outside: BTreeSet<Arc<str>>,
     unresolved: Vec<Target>,
     noted_unresolved: HashSet<Target>,
-    /// The bytes of what the arcs that make several relationships copy.
-    multiplied: Budget<'d>,
 }
 
 impl Resolver<'_> {
     /// The resource with an identifier `target` points to, if it points to one.
     fn resource(&self, target: &Target) -> Option<Resource> {
-        let identified = self.identified.get(&target.document)?;
+        let identified = self.identified.get(&*target.document)?;
         identified.get(shorthand(&target.fragment)?).copied()
     }
 
-    /// Resolves the end of a relationship, counting its name if the arc multiplies it.
-    fn resolve_end(&mut self, target: &Target, multiplied: bool) -> Result<Option<QName>> {
-        let name = self.resolve(target);
-        if let Some(name) = name.as_ref().filter(|_| multiplied) {
-            let bytes = name
-                .namespace()
-                .len()
-                .saturating_add(name.local_name().len());
-            self.multiplied.spend(bytes)?;
-        }
-        Ok(name)
+    /// The concept a locator points to, resolved once: thousands of arcs may name one.
+    fn resolve_locator(&mut self, locator: usize, locators: &mut Locators<'_>) -> Option<QName> {
+        let target = locators.targets.get(locator)?;
+        let name = locators.names.entry(locator);
+        name.or_insert_with(|| self.resolve(target)).clone()
     }
 
-    fn concept_label(&mut self, label: PendingLabel) -> Result<Option<ConceptLabel>> {
-        let concept = self.resolve_end(&label.concept, label.multiplied)?;
-        Ok(concept.map(|concept| ConceptLabel {
-            concept,
+    fn concept_label(
+        &mut self,
+        label: PendingLabel,
+        locators: &mut Locators<'_>,
+    ) -> Option<ConceptLabel> {
+        Some(ConceptLabel {
+            concept: self.resolve_locator(label.concept, locators)?,
             resource: label.resource,
             arc: label.arc,
-        }))
+        })
     }
 
     /// What an arc between two locators relates, once both are resolved.
-    fn relationship(&mut self, arc: PendingArc) -> Result<Option<Relationship>> {
-        let Some(from) = self.resolve_end(&arc.from, arc.multiplied)? else {
-            return Ok(None);
-        };
-        if let Some(Resource::Label(resource)) = self.resource(&arc.to) {
-            return Ok(Some(Relationship::Label(ConceptLabel {
+    fn relationship(
+        &mut self,
+        arc: PendingArc,
+        locators: &mut Locators<'_>,
+    ) -> Option<Relationship> {
+        let from = self.resolve_locator(arc.from, locators)?;
+        if let Some(Resource::Label(resource)) = self.resource(locators.targets.get(arc.to)?) {
+            return Some(Relationship::Label(ConceptLabel {
                 concept: from,
                 resource,
                 arc: Rc::new(LabelArc {
-                    link_role: arc.link_role.into(),
+                    link_role: arc.link_role,
                     arcrole: arc.arcrole,
                     order: arc.order,
                     priority: arc.priority,
                     prohibited: arc.prohibited,
                 }),
-            })));
+            }));
         }
-        let to = self.resolve_end(&arc.to, arc.multiplied)?;
-        Ok(to.map(|to| {
-            Relationship::Concepts(Box::new(ConceptArc {
-                from,
-                to,
-                link_role: arc.link_role,
-                arcrole: arc.arcrole,
-                order: arc.order,
-                weight: arc.weight,
-                priority: arc.priority,
-                prohibited: arc.prohibited,
-                preferred_label: arc.preferred_label,
-                dimensional: arc.dimensional,
-            }))
-        }))
+        Some(Relationship::Concepts(Box::new(ConceptArc {
+            from,
+            to: self.resolve_locator(arc.to, locators)?,
+            link_role: arc.link_role,
+            arcrole: arc.arcrole,
+            order: arc.order,
+            weight: arc.weight,
+            priority: arc.priority,
+            prohibited: arc.prohibited,
+            preferred_label: arc.preferred_label,
+            dimensional: arc.dimensional,
+        })))
     }
 
     fn resolve(&mut self, target: &Target) -> Option<QName> {
@@ -683,7 +715,7 @@ impl Resolver<'_> {
             return None;
         }
         let id = shorthand(&target.fragment);
-        if let Some(ids) = self.ids.get(&target.document) {
+        if let Some(ids) = self.ids.get(&*target.document) {
             let name = id.and_then(|id| ids.get(id)).cloned();
             if name.is_none() && self.noted_unresolved.insert(target.clone()) {
                 self.unresolved.push(target.clone());
@@ -695,7 +727,7 @@ impl Resolver<'_> {
             .get(&target.document)
             .zip(id.and_then(|id| id.split_once('_')))
             .map(|(namespace, (prefix, local_name))| {
-                QName::new(namespace, local_name).with_prefix(prefix)
+                QName::new(Arc::clone(namespace), local_name).with_prefix(prefix)
             });
         let noted = if by_convention.is_some() {
             &mut self.by_convention
@@ -725,7 +757,7 @@ impl Resolver<'_> {
             Finding::new(Rule::ConceptsResolvedByConvention, message, None)
         });
         let outside = self.outside.into_iter().map(|document| {
-            let message = if identified.contains_key(&document) {
+            let message = if identified.contains_key(&*document) {
                 format!("{document} is a linkbase without some of the elements locators point to")
             } else {
                 format!(
@@ -978,7 +1010,7 @@ mod tests {
         let message = &taxonomy.findings.first().unwrap().message;
         assert!(message.starts_with(GAAP_XSD), "{message}");
         let first = taxonomy.arcs.first().unwrap();
-        assert_eq!(first.link_role, "urn:r");
+        assert_eq!(&*first.link_role, "urn:r");
         assert_eq!(first.arcrole, ConceptArc::SUMMATION_ITEM);
         assert_eq!((&first.from, &first.to), (&ex("Assets"), &ex("Cash")));
         assert_eq!(

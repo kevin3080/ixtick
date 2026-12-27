@@ -1,12 +1,16 @@
 use std::{
     fmt,
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 /// An XML qualified name.
 ///
 /// Two names are equal when their namespace and local name are equal. The prefix is
 /// kept only for display, because each document may bind any prefix to a namespace.
+///
+/// Its parts are shared, so a clone copies no text: thousands of facts and arcs may name
+/// one concept, or concepts of one namespace.
 ///
 /// ```
 /// use ixtick_core::QName;
@@ -19,15 +23,15 @@ use std::{
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct QName {
-    namespace: String,
-    local_name: String,
-    prefix: Option<String>,
+    namespace: Arc<str>,
+    local_name: Arc<str>,
+    prefix: Option<Arc<str>>,
 }
 
 impl QName {
     /// Creates a name without a prefix.
     #[must_use]
-    pub fn new(namespace: impl Into<String>, local_name: impl Into<String>) -> Self {
+    pub fn new(namespace: impl Into<Arc<str>>, local_name: impl Into<Arc<str>>) -> Self {
         Self {
             namespace: namespace.into(),
             local_name: local_name.into(),
@@ -37,7 +41,7 @@ impl QName {
 
     /// Returns the name with `prefix` attached for display.
     #[must_use]
-    pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
+    pub fn with_prefix(mut self, prefix: impl Into<Arc<str>>) -> Self {
         self.prefix = Some(prefix.into());
         self
     }

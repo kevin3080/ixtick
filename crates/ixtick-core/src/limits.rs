@@ -34,6 +34,11 @@ pub struct Limits {
     pub max_attribute_bytes: usize,
     /// Maximum length of the text of a single fact, in bytes.
     pub max_text_bytes: usize,
+    /// Maximum number of bytes of the text of facts, continuations and footnotes inside
+    /// others, as text and as XHTML. Each element holds the text of those inside it, so
+    /// the same text counts once per level it is nested at. All the text of a large
+    /// report, nested or not, takes about 30 MB.
+    pub max_nested_text_bytes: usize,
     /// Maximum number of namespace declarations (`xmlns`) in scope at once. Resolving
     /// a prefix scans them, so the bound caps the work per element name; filings
     /// declare up to a few hundred, one per taxonomy they use.
@@ -91,6 +96,7 @@ impl Default for Limits {
             max_units: 10_000,
             max_attribute_bytes: 64 * 1024,
             max_text_bytes: 64 * 1024 * 1024,
+            max_nested_text_bytes: 256 * 1024 * 1024,
             max_namespace_bindings: 512,
             max_taxonomy_documents: 4_096,
             max_taxonomy_bytes: 1024 * 1024 * 1024,
@@ -135,6 +141,7 @@ setters! {
     with_max_units => max_units,
     with_max_attribute_bytes => max_attribute_bytes,
     with_max_text_bytes => max_text_bytes,
+    with_max_nested_text_bytes => max_nested_text_bytes,
     with_max_namespace_bindings => max_namespace_bindings,
     with_max_taxonomy_documents => max_taxonomy_documents,
     with_max_taxonomy_bytes => max_taxonomy_bytes,
@@ -166,6 +173,7 @@ impl Limits {
             Limit::Units => self.max_units,
             Limit::AttributeBytes => self.max_attribute_bytes,
             Limit::TextBytes => self.max_text_bytes,
+            Limit::NestedTextBytes => self.max_nested_text_bytes,
             Limit::NamespaceBindings => self.max_namespace_bindings,
             Limit::TaxonomyDocuments => self.max_taxonomy_documents,
             Limit::TaxonomyBytes => self.max_taxonomy_bytes,
@@ -239,6 +247,8 @@ pub enum Limit {
     AttributeBytes,
     /// Length of the text of a single fact.
     TextBytes,
+    /// Length of the text of facts, continuations and footnotes inside others.
+    NestedTextBytes,
     /// Number of namespace declarations in scope.
     NamespaceBindings,
     /// Number of documents in a taxonomy.
@@ -273,6 +283,7 @@ impl fmt::Display for Limit {
             Self::Units => "units",
             Self::AttributeBytes => "attribute length",
             Self::TextBytes => "text length",
+            Self::NestedTextBytes => "nested text length",
             Self::NamespaceBindings => "namespace declarations",
             Self::TaxonomyDocuments => "taxonomy documents",
             Self::TaxonomyBytes => "taxonomy size",
@@ -292,7 +303,7 @@ impl fmt::Display for Limit {
 mod tests {
     use super::*;
 
-    const ALL: [Limit; 18] = [
+    const ALL: [Limit; 19] = [
         Limit::DocumentBytes,
         Limit::Depth,
         Limit::Facts,
@@ -300,6 +311,7 @@ mod tests {
         Limit::Units,
         Limit::AttributeBytes,
         Limit::TextBytes,
+        Limit::NestedTextBytes,
         Limit::NamespaceBindings,
         Limit::TaxonomyDocuments,
         Limit::Concepts,
@@ -315,7 +327,7 @@ mod tests {
 
     type Setter = fn(Limits, usize) -> Limits;
 
-    const SETTERS: [(Setter, Limit); 18] = [
+    const SETTERS: [(Setter, Limit); 19] = [
         (Limits::with_max_document_bytes, Limit::DocumentBytes),
         (Limits::with_max_depth, Limit::Depth),
         (Limits::with_max_facts, Limit::Facts),
@@ -323,6 +335,7 @@ mod tests {
         (Limits::with_max_units, Limit::Units),
         (Limits::with_max_attribute_bytes, Limit::AttributeBytes),
         (Limits::with_max_text_bytes, Limit::TextBytes),
+        (Limits::with_max_nested_text_bytes, Limit::NestedTextBytes),
         (
             Limits::with_max_namespace_bindings,
             Limit::NamespaceBindings,
