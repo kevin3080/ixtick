@@ -9,6 +9,7 @@ a panic, an infinite loop or unbounded memory use.
 | `inline_document` | Any bytes, read as an Inline XBRL document |
 | `header` | Text placed inside `ix:resources`, to reach contexts and units directly |
 | `numeric_fact` | The content of an `ix:nonFraction`, with a format and scale picked by the first two bytes; values must stay in canonical form |
+| `nested_facts` | A nesting of facts, footnotes, `ix:exclude` and markup, one byte per element, read on a small stack; the outermost fact must have the text of what it holds |
 | `transforms` | Text given to every registered transformation |
 | `taxonomy` | A schema and, after the first zero byte, a linkbase it can refer to as `ex_lab.xml`, loaded as a taxonomy |
 | `package` | Any bytes, read as a taxonomy package (ZIP) and loaded as a taxonomy from its entry points |
