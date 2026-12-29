@@ -12,8 +12,8 @@
 use std::{cell::Cell, collections::HashMap, fs, path::Path, thread};
 
 use ixtick_core::{
-    DocumentSource, Error, Limit, Limits, Report, ReportPackage, Result, Rule, SourceError,
-    TaxonomyLoader, TaxonomyPackage,
+    DocumentSource, Error, FactValue, Limit, Limits, Reader, Report, ReportPackage, Result, Rule,
+    SourceError, TaxonomyLoader, TaxonomyPackage,
 };
 use rust_decimal::Decimal;
 
@@ -22,8 +22,8 @@ mod support;
 
 use support::{
     BASE, INLINE_PACKAGE, LARGE, LINKBASE, METADATA, PACKAGE_URL, PACKAGED_SCHEMA, SET_HEAD, SMALL,
-    archive, corpus, fact_offsets, in_document, inline_package, input, read_set, report_package,
-    schema, set_document, text_values, utf_16, utf_16_offset, utf_16_text, within,
+    archive, corpus, fact_offsets, in_document, inline, inline_package, input, read_set,
+    report_package, schema, set_document, text_values, utf_16, utf_16_offset, utf_16_text, within,
 };
 
 /// The inputs here are small, so their time limit always applies.
@@ -848,6 +848,145 @@ fn report_package_json_at_the_depth_limit_needs_little_stack() {
             "--exact",
         ])
         .env(NESTED_JSON_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// Set when this test binary runs again as a child to read nested elements on a small
+/// stack, so that a stack overflow aborts the child and not the whole run.
+const NESTED_ELEMENTS_CHILD: &str = "IXTICK_HOSTILE_NESTED_ELEMENTS_CHILD";
+
+/// Close to the default depth limit, with room for the elements around the nested ones.
+const NESTED: usize = 500;
+
+/// Reading one numeric fact without optimizations already takes over 128 KiB, whatever
+/// its depth.
+const SMALL_STACK_BYTES: usize = if cfg!(debug_assertions) { 256 } else { 64 } * 1024;
+
+/// `content` inside `levels` elements, whose tags `open` writes given the level.
+fn nested(levels: usize, open: impl Fn(usize) -> String, close: &str, content: &str) -> String {
+    let start: String = (0..levels).map(open).collect();
+    format!("{start}{content}{}", close.repeat(levels))
+}
+
+fn read_on_a_small_stack(document: Vec<u8>) -> Result<Report> {
+    thread::Builder::new()
+        .stack_size(SMALL_STACK_BYTES)
+        .spawn(move || Reader::default().read(&document))
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// The report of a document with `body`, read on a small stack.
+fn read_nested(body: &str) -> Result<Report> {
+    read_on_a_small_stack(inline(1, "", body).into_bytes())
+}
+
+fn nested_facts_are_read() {
+    let text = |_: usize| r#"<ix:nonNumeric name="ex:A" contextRef="c0">"#.to_owned();
+    let report = read_nested(&nested(NESTED, text, "</ix:nonNumeric>", "x")).unwrap();
+    assert_eq!(text_values(&report), ["x"; NESTED]);
+
+    let number = |_: usize| {
+        r#"<ix:nonFraction name="ex:N" contextRef="c0" unitRef="u" decimals="0">"#.to_owned()
+    };
+    let report = read_nested(&nested(NESTED, number, "</ix:nonFraction>", "7")).unwrap();
+    assert_eq!(report.facts.len(), NESTED);
+    assert!(report.facts.iter().all(|fact| {
+        matches!(&fact.value, FactValue::Numeric(number) if number.to_string() == "7")
+    }));
+}
+
+fn elements_nested_in_a_fact_are_read() {
+    let footnote = |level: usize| format!(r#"<ix:footnote id="n{level}" xml:lang="en">"#);
+    let ids: Vec<String> = (0..NESTED).map(|level| format!("n{level}")).collect();
+    let related = format!(
+        r#"<ix:relationship fromRefs="f" toRefs="{}"/>"#,
+        ids.join(" ")
+    );
+    let fact = r#"<ix:nonNumeric id="f" name="ex:A" contextRef="c0">x</ix:nonNumeric>"#;
+    let footnotes = nested(NESTED, footnote, "</ix:footnote>", "x");
+    let document = inline(1, &related, &format!("{fact}{footnotes}"));
+    let report = read_on_a_small_stack(document.into_bytes()).unwrap();
+    assert_eq!(report.footnotes.len(), NESTED);
+    assert!(report.footnotes.iter().all(|note| note.content == "x"));
+
+    let escaped = |content: &str| {
+        format!(
+            r#"<ix:nonNumeric name="ex:A" contextRef="c0" escape="true">{content}</ix:nonNumeric>"#
+        )
+    };
+    let markup = nested(NESTED, |_| "<div>".to_owned(), "</div>", "x");
+    let report = read_nested(&escaped(&markup)).unwrap();
+    assert_eq!(text_values(&report), [markup]);
+
+    let excluded = nested(NESTED, |_| "<ix:exclude>".to_owned(), "</ix:exclude>", "x");
+    let report = read_nested(&escaped(&format!("a{excluded}b"))).unwrap();
+    assert_eq!(text_values(&report), ["ab"]);
+}
+
+fn nested_continuations_are_rejected() {
+    let continuation = |level: usize| {
+        format!(
+            r#"<ix:continuation id="k{level}" continuedAt="k{}">"#,
+            level + 1
+        )
+    };
+    let chain = nested(NESTED, continuation, "</ix:continuation>", "x");
+    let fact = r#"<ix:nonNumeric name="ex:A" contextRef="c0" continuedAt="k0">x</ix:nonNumeric>"#;
+    let result = read_nested(&format!("{fact}{chain}"));
+    assert!(matches!(result, Err(Error::DanglingContinuation { .. })));
+}
+
+fn nested_headers_are_read() {
+    let fact = r#"<ix:nonNumeric name="ex:A" contextRef="c0">x</ix:nonNumeric>"#;
+    let headers = nested(
+        NESTED / 2,
+        |_| "<ix:header><ix:hidden>".to_owned(),
+        "</ix:hidden></ix:header>",
+        fact,
+    );
+    let report = read_nested(&headers).unwrap();
+    assert_eq!(text_values(&report), ["x"]);
+    assert!(report.facts[0].inline.as_ref().unwrap().hidden);
+    let misplaced = report
+        .findings
+        .iter()
+        .filter(|finding| finding.message.contains("ix:header is not allowed here"))
+        .count();
+    assert_eq!(misplaced, NESTED / 2 - 1);
+}
+
+fn nested_segment_content_is_read() {
+    let content = nested(NESTED, |_| "<ex:a>".to_owned(), "</ex:a>", "");
+    let segment = format!("</xbrli:identifier><xbrli:segment>{content}</xbrli:segment>");
+    let document = inline(1, "", "").replacen("</xbrli:identifier>", &segment, 1);
+    let report = read_on_a_small_stack(document.into_bytes()).unwrap();
+    assert_eq!(report.contexts.len(), 1);
+}
+
+#[test]
+fn elements_nested_to_the_depth_limit_need_little_stack() {
+    if std::env::var_os(NESTED_ELEMENTS_CHILD).is_some() {
+        nested_facts_are_read();
+        elements_nested_in_a_fact_are_read();
+        nested_continuations_are_rejected();
+        nested_headers_are_read();
+        nested_segment_content_is_read();
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "elements_nested_to_the_depth_limit_need_little_stack",
+            "--exact",
+        ])
+        .env(NESTED_ELEMENTS_CHILD, "1")
         .output()
         .unwrap();
     assert!(

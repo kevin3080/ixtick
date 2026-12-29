@@ -27,15 +27,70 @@ pub(super) struct Displayed {
     nil: bool,
 }
 
+/// An `ix:nonFraction` whose end tag has not been read yet.
+struct Open {
+    fact: usize,
+    position: u64,
+    negative: bool,
+    /// What it shares with the fact nested in it, without the text.
+    shared: Displayed,
+    text: String,
+    nested: Option<Displayed>,
+}
+
 impl ReportBuilder<'_> {
     /// Reads the `ix:nonFraction` whose start tag was just read, and any fact nested
-    /// in it, adding them to the report in document order.
+    /// in it, adding them to the report in document order. The facts around the one
+    /// being read are kept in a `Vec`, not on the call stack, because the document
+    /// decides how many there are.
     pub(super) fn read_non_fraction(
         &mut self,
         reader: &mut XmlReader<'_>,
         start: &BytesStart<'_>,
         hidden: bool,
     ) -> Result<Displayed> {
+        let mut around = Vec::new();
+        let mut current = self.open_non_fraction(reader, start, hidden)?;
+        loop {
+            let event = reader.next()?;
+            match &event {
+                Event::Start(child)
+                    if reader.element(child) == Some(Element::NonFraction)
+                        && current.nested.is_none() =>
+                {
+                    let nested = self.open_non_fraction(reader, child, hidden)?;
+                    around.push(std::mem::replace(&mut current, nested));
+                }
+                Event::Start(_) => {
+                    return Err(invalid_content(
+                        "only text or a single nested ix:nonFraction is allowed",
+                        current.position,
+                    ));
+                }
+                Event::End(_) => {
+                    let displayed = self.close_non_fraction(current)?;
+                    current = match around.pop() {
+                        Some(outer) => Open {
+                            nested: Some(displayed),
+                            ..outer
+                        },
+                        None => return Ok(displayed),
+                    };
+                }
+                Event::Eof => return Err(reader.unexpected_eof()),
+                _ => reader.push_text(&mut current.text, &event)?,
+            }
+        }
+    }
+
+    /// Adds the fact of the `ix:nonFraction` whose start tag was just read; its value
+    /// is set when it is closed.
+    fn open_non_fraction(
+        &mut self,
+        reader: &XmlReader<'_>,
+        start: &BytesStart<'_>,
+        hidden: bool,
+    ) -> Result<Open> {
         self.check_attributes(reader, start, Element::NonFraction)?;
         let position = reader.position();
         let offset = reader.event_start();
@@ -69,7 +124,7 @@ impl ReportBuilder<'_> {
             });
         }
 
-        let index = self.begin_fact(
+        let fact = self.begin_fact(
             reader,
             start,
             Fact {
@@ -92,97 +147,80 @@ impl ReportBuilder<'_> {
             },
             position,
         )?;
-        let content = self.read_numeric_content(reader, hidden, position)?;
-        let displayed = Displayed {
+        Ok(Open {
+            fact,
+            position,
+            negative,
+            shared: Displayed {
+                text: String::new(),
+                format,
+                scale: scale.unwrap_or(0),
+                unit_ref,
+                nil,
+            },
             text: String::new(),
-            format,
-            scale: scale.unwrap_or(0),
-            unit_ref,
-            nil,
-        };
-        let text = match content {
-            NumericContent::Text(text)
-                if !nil && text.trim_matches([' ', '\t', '\n', '\r']).is_empty() =>
-            {
-                return Err(invalid_content(
-                    "a fact that is not nil must have content",
-                    position,
-                ));
-            }
-            NumericContent::Text(text) => text,
-            NumericContent::Nested(nested) => {
-                displayed.check_nested(&nested, position)?;
-                nested.text
-            }
-        };
-        if let Some(inline) = self
-            .report
-            .facts
-            .get_mut(index)
-            .and_then(|fact| fact.inline.as_mut())
-        {
-            inline.displayed = Some(text.clone());
-        }
-        if !nil {
+            nested: None,
+        })
+    }
+
+    /// Sets the value of the fact of an `ix:nonFraction` whose end tag was just read.
+    fn close_non_fraction(&mut self, element: Open) -> Result<Displayed> {
+        let Open {
+            fact,
+            position,
+            negative,
+            shared,
+            text,
+            nested,
+        } = element;
+        let text = displayed_text(&shared, text, nested, position)?;
+        let number = if shared.nil {
+            None
+        } else {
             let presentation = Presentation {
-                format: displayed.format.as_ref(),
-                scale: displayed.scale,
+                format: shared.format.as_ref(),
+                scale: shared.scale,
                 negative,
             };
             let number = presentation
                 .value(&text, self.transforms)
-                .map_err(|error| number_error(error, displayed.scale, position))?;
-            if let Some(fact) = self.report.facts.get_mut(index) {
+                .map_err(|error| number_error(error, shared.scale, position))?;
+            Some(number)
+        };
+        if let Some(fact) = self.report.facts.get_mut(fact) {
+            if let Some(inline) = fact.inline.as_mut() {
+                inline.displayed = Some(text.clone());
+            }
+            if let Some(number) = number {
                 fact.value = FactValue::Numeric(number);
             }
         }
-        Ok(Displayed { text, ..displayed })
-    }
-
-    /// Reads the content of an `ix:nonFraction`: either text, or exactly one nested
-    /// `ix:nonFraction` with nothing else around it, not even whitespace.
-    fn read_numeric_content(
-        &mut self,
-        reader: &mut XmlReader<'_>,
-        hidden: bool,
-        position: u64,
-    ) -> Result<NumericContent> {
-        let depth = reader.depth();
-        let mut text = String::new();
-        let mut nested = None;
-        loop {
-            let event = reader.next()?;
-            match &event {
-                Event::Start(child)
-                    if reader.element(child) == Some(Element::NonFraction) && nested.is_none() =>
-                {
-                    nested = Some(self.read_non_fraction(reader, child, hidden)?);
-                }
-                Event::Start(_) => {
-                    return Err(invalid_content(
-                        "only text or a single nested ix:nonFraction is allowed",
-                        position,
-                    ));
-                }
-                Event::End(_) if reader.depth() < depth => break,
-                Event::Eof => return Err(reader.unexpected_eof()),
-                _ => reader.push_text(&mut text, &event)?,
-            }
-        }
-        match nested {
-            Some(_) if !text.is_empty() => Err(invalid_content(
-                "text is not allowed around a nested ix:nonFraction",
-                position,
-            )),
-            Some(nested) => Ok(NumericContent::Nested(nested)),
-            None => Ok(NumericContent::Text(text)),
-        }
+        Ok(Displayed { text, ..shared })
     }
 }
 
-enum NumericContent {
-    Text(String),
-    Nested(Displayed),
+/// The text an `ix:nonFraction` displays: its own, or that of exactly one nested
+/// `ix:nonFraction` with nothing else around it, not even whitespace.
+fn displayed_text(
+    shared: &Displayed,
+    text: String,
+    nested: Option<Displayed>,
+    position: u64,
+) -> Result<String> {
+    match nested {
+        Some(_) if !text.is_empty() => Err(invalid_content(
+            "text is not allowed around a nested ix:nonFraction",
+            position,
+        )),
+        Some(nested) => {
+            shared.check_nested(&nested, position)?;
+            Ok(nested.text)
+        }
+        None if !shared.nil && text.trim_matches([' ', '\t', '\n', '\r']).is_empty() => Err(
+            invalid_content("a fact that is not nil must have content", position),
+        ),
+        None => Ok(text),
+    }
 }
 
 impl Displayed {

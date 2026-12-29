@@ -31,11 +31,22 @@ fn skip_noting(
     element: &BytesStart<'_>,
     other: &mut Vec<OtherContent>,
 ) -> Result<()> {
-    other.push(OtherContent {
-        name: reader.element_name(element),
-        position: reader.event_start(),
-    });
-    for_each_child(reader, |reader, child| skip_noting(reader, child, other))
+    let depth = reader.depth();
+    let mut note = |reader: &XmlReader<'_>, element: &BytesStart<'_>| {
+        other.push(OtherContent {
+            name: reader.element_name(element),
+            position: reader.event_start(),
+        });
+    };
+    note(reader, element);
+    loop {
+        match reader.next()? {
+            Event::Start(descendant) => note(reader, &descendant),
+            Event::End(_) if reader.depth() < depth => return Ok(()),
+            Event::Eof => return Err(reader.unexpected_eof()),
+            _ => {}
+        }
+    }
 }
 
 /// Calls `visit` for each child element of the element whose start tag was just

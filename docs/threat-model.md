@@ -41,7 +41,7 @@ taxonomy documents. The CLI is the only component that reads files.
 | External entities, external DTDs, parameter entities | quick-xml never resolves them; only the five predefined entities and character references are accepted (`xml/mod.rs`). |
 | Entity expansion ("billion laughs") | Entities declared in a DTD are never expanded: their references are errors. |
 | Huge document | `Limits::max_document_bytes`, checked before parsing. |
-| Deep nesting | `Limits::max_depth`, checked on every start tag. |
+| Deep nesting | `Limits::max_depth`, checked on every start tag. Elements the document can nest (facts, footnotes, continuations, markup inside facts, headers, segment content) are read with an explicit stack on the heap, never by recursion, so a small file cannot overflow the stack of a thread, such as a worker of a server. |
 | Many facts, contexts, units | `Limits::max_facts`, `max_contexts`, `max_units`. |
 | Long attribute values and texts | `Limits::max_attribute_bytes`, `max_text_bytes`. |
 | A long text every fact repeats: a namespace or an `xml:lang` declared once on the root element | Names and languages are shared, so a fact that repeats one adds no copy of it. |

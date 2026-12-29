@@ -367,12 +367,11 @@ fn texts_repeated_by_a_report() {
     check_peak("a namespace per fact");
 
     let open = r#"<ix:nonNumeric name="ex:A" contextRef="c">"#;
-    // Deeper nesting would overflow the stack of a test thread in a debug build.
     let nested = format!(
         "{}{}{}",
-        open.repeat(60),
+        open.repeat(500),
         "x".repeat(1_000_000),
-        "</ix:nonNumeric>".repeat(60)
+        "</ix:nonNumeric>".repeat(500)
     );
     let limits = Limits::default().with_max_nested_text_bytes(16 * 1024 * 1024);
     let result = read("", "", &nested, limits);

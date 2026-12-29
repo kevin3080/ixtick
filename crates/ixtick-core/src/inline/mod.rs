@@ -202,7 +202,7 @@ impl Reader {
             let placed = layout.decode(url, bytes, &self.limits)?;
             builder.document_url = Some(placed.url.clone());
             let read = XmlReader::starting_at(&placed.document, self.limits, placed.start)
-                .and_then(|mut reader| builder.read_body(&mut reader, false));
+                .and_then(|mut reader| builder.read_document(&mut reader));
             if let Err(error) = read {
                 return Err(placed.locate(error));
             }
@@ -218,9 +218,28 @@ impl Reader {
     fn build(&self, document: &Document<'_>) -> Result<Report> {
         let mut reader = XmlReader::new(document, self.limits)?;
         let mut builder = ReportBuilder::new(&self.transforms, self.limits, self.target.as_deref());
-        builder.read_body(&mut reader, false)?;
+        builder.read_document(&mut reader)?;
         builder.finish()
     }
+}
+
+/// A part of the document whose children are read by rules of their own.
+enum Part {
+    /// The body, or content that `ix:hidden` should not hold.
+    Body {
+        hidden: bool,
+    },
+    Header(HeaderContent),
+    Hidden {
+        empty: bool,
+        position: u64,
+    },
+}
+
+/// A part of the document being read, at the depth of the element it starts at.
+struct Scope {
+    depth: usize,
+    part: Part,
 }
 
 struct ReportBuilder<'t> {
@@ -284,102 +303,154 @@ impl<'t> ReportBuilder<'t> {
         }
     }
 
-    /// Reads elements until the end of the element whose start tag was just read, or
-    /// until the end of the document when called before the root element.
-    fn read_body(&mut self, reader: &mut XmlReader<'_>, hidden: bool) -> Result<()> {
-        let depth = reader.depth();
+    /// Reads the elements of the document. Headers can be nested, against the
+    /// specification, so the elements being read are kept in a `Vec` and not on the
+    /// call stack.
+    fn read_document(&mut self, reader: &mut XmlReader<'_>) -> Result<()> {
+        let mut around: Vec<Scope> = Vec::new();
+        let mut current = Scope {
+            depth: reader.depth(),
+            part: Part::Body { hidden: false },
+        };
         loop {
             match reader.next()? {
-                Event::Start(start) => self.read_element(reader, &start, hidden)?,
-                Event::End(_) if reader.depth() < depth => return Ok(()),
-                Event::Eof if depth == 0 => return Ok(()),
+                Event::Start(start) => {
+                    let entered = self.read_part_child(reader, &start, &mut current.part)?;
+                    let depth = reader.depth();
+                    around.extend(
+                        entered.map(|part| std::mem::replace(&mut current, Scope { depth, part })),
+                    );
+                }
+                Event::End(_) if reader.depth() < current.depth => {
+                    self.check_part(&current.part);
+                    current = match around.pop() {
+                        Some(scope) => scope,
+                        None => return Ok(()),
+                    };
+                }
+                Event::Eof if around.is_empty() => return Ok(()),
                 Event::Eof => return Err(reader.unexpected_eof()),
                 _ => {}
             }
         }
     }
 
+    /// Reads a child of `part`, or returns the part of the document it starts.
+    fn read_part_child(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        child: &BytesStart<'_>,
+        part: &mut Part,
+    ) -> Result<Option<Part>> {
+        match part {
+            Part::Body { hidden } => self.read_element(reader, child, *hidden),
+            Part::Header(content) => self.read_header_child(reader, child, content),
+            Part::Hidden { empty, .. } => {
+                *empty = false;
+                self.read_hidden_child(reader, child)
+            }
+        }
+    }
+
+    /// Checks a part of the document once all of it is read.
+    fn check_part(&mut self, part: &Part) {
+        if let Part::Hidden {
+            empty: true,
+            position,
+        } = part
+        {
+            let message = "ix:hidden must contain at least one fact".to_owned();
+            self.find(Rule::EmptyElement, message, Some(*position));
+        }
+    }
+
+    /// Reads an element of the body, or returns the part of the document it starts.
     fn read_element(
         &mut self,
         reader: &mut XmlReader<'_>,
         start: &BytesStart<'_>,
         hidden: bool,
-    ) -> Result<()> {
+    ) -> Result<Option<Part>> {
         match reader.element(start) {
-            Some(Element::Header) => self.read_header(reader, start),
-            Some(Element::NonFraction) => self.read_non_fraction(reader, start, hidden).map(drop),
-            Some(Element::NonNumeric) => self.read_non_numeric(reader, start, hidden).map(drop),
-            Some(Element::Continuation) => self.read_continuation(reader, start, hidden).map(drop),
-            Some(Element::Footnote) => self.read_footnote(reader, start, hidden).map(drop),
-            Some(Element::Exclude) => Err(Error::InvalidContent {
-                element: "ix:exclude",
-                reason: "it must be inside ix:nonNumeric, ix:continuation or ix:footnote",
-                position: reader.position(),
-            }),
-            Some(Element::Fraction) => self.skip_unsupported(reader, start),
-            Some(Element::Tuple) => self.warn_unsupported(reader, start),
+            Some(Element::Header) => {
+                self.has_header = true;
+                self.check_attributes(reader, start, Element::Header)?;
+                return Ok(Some(Part::Header(HeaderContent::default())));
+            }
+            Some(Element::NonFraction) => {
+                self.read_non_fraction(reader, start, hidden)?;
+            }
+            Some(Element::NonNumeric | Element::Continuation | Element::Footnote) => {
+                self.read_text_element(reader, start, hidden)?;
+            }
+            Some(Element::Exclude) => {
+                return Err(Error::InvalidContent {
+                    element: "ix:exclude",
+                    reason: "it must be inside ix:nonNumeric, ix:continuation or ix:footnote",
+                    position: reader.position(),
+                });
+            }
+            Some(Element::Fraction) => self.skip_unsupported(reader, start)?,
+            Some(Element::Tuple) => self.warn_unsupported(reader, start)?,
             Some(Element::Hidden | Element::References | Element::Resources) => {
                 self.find_unexpected(reader, start, "the body: it belongs in ix:header");
-                Ok(())
             }
             Some(Element::Relationship) => {
                 self.find_unexpected(reader, start, "the body: it belongs in ix:resources");
-                Ok(())
             }
-            Some(Element::Other) | None => Ok(()),
+            Some(Element::Other) | None => {}
         }
+        Ok(None)
     }
 
-    fn read_header(&mut self, reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
-        self.has_header = true;
-        self.check_attributes(reader, start, Element::Header)?;
-        let mut content = HeaderContent::default();
-        for_each_child(reader, |reader, child| {
-            let element = reader.element(child);
-            if !content.accepts(element) {
-                self.find_unexpected(reader, child, "ix:header");
+    fn read_header_child(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        child: &BytesStart<'_>,
+        content: &mut HeaderContent,
+    ) -> Result<Option<Part>> {
+        let element = reader.element(child);
+        if !content.accepts(element) {
+            self.find_unexpected(reader, child, "ix:header");
+        }
+        match element {
+            Some(Element::References) => self.read_references(reader, child)?,
+            Some(Element::Resources) => self.read_resources(reader, child)?,
+            Some(Element::Hidden) => {
+                self.check_attributes(reader, child, Element::Hidden)?;
+                return Ok(Some(Part::Hidden {
+                    empty: true,
+                    position: reader.event_start(),
+                }));
             }
-            match element {
-                Some(Element::References) => self.read_references(reader, child),
-                Some(Element::Resources) => self.read_resources(reader, child),
-                Some(Element::Hidden) => self.read_hidden(reader, child),
-                _ => reader.skip(),
-            }
-        })
+            _ => reader.skip()?,
+        }
+        Ok(None)
     }
 
-    /// Reads `ix:hidden`, whose children must be facts or footnotes.
-    fn read_hidden(&mut self, reader: &mut XmlReader<'_>, start: &BytesStart<'_>) -> Result<()> {
-        self.check_attributes(reader, start, Element::Hidden)?;
-        let position = reader.event_start();
-        let mut empty = true;
-        for_each_child(reader, |reader, child| {
-            empty = false;
-            let element = reader.element(child);
-            if !structure::allowed_in_hidden(element) {
-                self.find_unexpected(reader, child, "ix:hidden");
-            }
-            match element {
-                Some(Element::Tuple) => {
-                    self.warn_unsupported(reader, child)?;
-                    self.read_body(reader, true)
-                }
-                Some(
-                    Element::Hidden
-                    | Element::References
-                    | Element::Resources
-                    | Element::Relationship
-                    | Element::Other,
-                )
-                | None => self.read_body(reader, true),
-                Some(_) => self.read_element(reader, child, true),
-            }
-        })?;
-        if empty {
-            let message = "ix:hidden must contain at least one fact".to_owned();
-            self.find(Rule::EmptyElement, message, Some(position));
+    /// Reads a child of `ix:hidden`, which must be a fact or a footnote.
+    fn read_hidden_child(
+        &mut self,
+        reader: &mut XmlReader<'_>,
+        child: &BytesStart<'_>,
+    ) -> Result<Option<Part>> {
+        let element = reader.element(child);
+        if !structure::allowed_in_hidden(element) {
+            self.find_unexpected(reader, child, "ix:hidden");
         }
-        Ok(())
+        match element {
+            Some(Element::Tuple) => self.warn_unsupported(reader, child)?,
+            Some(
+                Element::Hidden
+                | Element::References
+                | Element::Resources
+                | Element::Relationship
+                | Element::Other,
+            )
+            | None => {}
+            Some(_) => return self.read_element(reader, child, true),
+        }
+        Ok(Some(Part::Body { hidden: true }))
     }
 
     fn read_references(

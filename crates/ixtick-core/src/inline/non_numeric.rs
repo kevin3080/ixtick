@@ -1,4 +1,4 @@
-//! Reads `ix:nonNumeric` facts and the `ix:continuation` and `ix:footnote` elements
+//! Opens and closes `ix:nonNumeric` facts and the `ix:continuation` and `ix:footnote` elements
 //! whose content may continue elsewhere in the document.
 
 use quick_xml::events::BytesStart;
@@ -43,15 +43,37 @@ pub(super) struct Continuation {
     pub(super) chain: Chain,
 }
 
+/// An element that can be part of a continuation chain, while its content is read.
+#[derive(Debug)]
+pub(super) struct Holder {
+    index: usize,
+    continued_at: Option<String>,
+    position: u64,
+    kind: HolderKind,
+}
+
+#[derive(Debug)]
+enum HolderKind {
+    Fact {
+        fact: usize,
+        format: Option<QName>,
+        escape: bool,
+        nil: bool,
+    },
+    Continuation {
+        id: String,
+    },
+    Footnote(Footnote),
+}
+
 impl ReportBuilder<'_> {
-    /// Reads the `ix:nonNumeric` whose start tag was just read and returns its own
-    /// content, without its continuations, for the element around it.
-    pub(super) fn read_non_numeric(
+    /// Adds the fact of the `ix:nonNumeric` whose start tag was just read.
+    pub(super) fn open_non_numeric(
         &mut self,
-        reader: &mut XmlReader<'_>,
+        reader: &XmlReader<'_>,
         start: &BytesStart<'_>,
         hidden: bool,
-    ) -> Result<Content> {
+    ) -> Result<Holder> {
         self.check_attributes(reader, start, Element::NonNumeric)?;
         let position = reader.position();
         let offset = reader.event_start();
@@ -89,55 +111,36 @@ impl ReportBuilder<'_> {
             },
             position,
         )?;
-        let (holder, content) = self.read_holder(reader, hidden)?;
-        self.text_facts.push(TextFact {
+        let kind = HolderKind::Fact {
             fact,
-            chain: Chain {
-                holder,
-                content: content.clone(),
-                continued_at,
-                position,
-            },
             format,
             escape,
             nil,
-        });
-        Ok(content)
+        };
+        Ok(self.open_holder(kind, continued_at, position))
     }
 
-    /// Reads the `ix:continuation` whose start tag was just read.
-    pub(super) fn read_continuation(
+    /// Registers the `ix:continuation` whose start tag was just read.
+    pub(super) fn open_continuation(
         &mut self,
-        reader: &mut XmlReader<'_>,
+        reader: &XmlReader<'_>,
         start: &BytesStart<'_>,
-        hidden: bool,
-    ) -> Result<Content> {
+    ) -> Result<Holder> {
         self.check_attributes(reader, start, Element::Continuation)?;
         let position = reader.position();
         let id = reader.required_token(start, "ix:continuation", names::ID)?;
         self.register_element_id(reader, &id)?;
         let continued_at = reader.token_attribute(start, names::CONTINUED_AT)?;
-        let (holder, content) = self.read_holder(reader, hidden)?;
-        self.continuations.push(Continuation {
-            id,
-            chain: Chain {
-                holder,
-                content: content.clone(),
-                continued_at,
-                position,
-            },
-        });
-        Ok(content)
+        Ok(self.open_holder(HolderKind::Continuation { id }, continued_at, position))
     }
 
-    /// Reads the `ix:footnote` whose start tag was just read. Its content is known
+    /// Registers the `ix:footnote` whose start tag was just read. Its content is known
     /// once its continuation chain is resolved.
-    pub(super) fn read_footnote(
+    pub(super) fn open_footnote(
         &mut self,
-        reader: &mut XmlReader<'_>,
+        reader: &XmlReader<'_>,
         start: &BytesStart<'_>,
-        hidden: bool,
-    ) -> Result<Content> {
+    ) -> Result<Holder> {
         self.check_attributes(reader, start, Element::Footnote)?;
         if reader.language().is_none() {
             let message = "ix:footnote must have a language: no xml:lang is in scope".to_owned();
@@ -161,28 +164,31 @@ impl ReportBuilder<'_> {
             content: String::new(),
         };
         let continued_at = reader.token_attribute(start, names::CONTINUED_AT)?;
-        let (holder, content) = self.read_holder(reader, hidden)?;
-        let chain = Chain {
-            holder,
-            content: content.clone(),
-            continued_at,
-            position,
-        };
-        self.footnotes.push((footnote, chain));
-        Ok(content)
+        Ok(self.open_holder(HolderKind::Footnote(footnote), continued_at, position))
     }
 
-    /// Reads the content of an element that can be part of a continuation chain,
-    /// recording which such elements it is nested in.
-    fn read_holder(
+    /// Opens an element that can be part of a continuation chain, recording which such
+    /// elements it is nested in.
+    fn open_holder(
         &mut self,
-        reader: &mut XmlReader<'_>,
-        hidden: bool,
-    ) -> Result<(usize, Content)> {
-        let holder = self.holder_ancestors.len();
+        kind: HolderKind,
+        continued_at: Option<String>,
+        position: u64,
+    ) -> Holder {
+        let index = self.holder_ancestors.len();
         self.holder_ancestors.push(self.open_holders.clone());
-        self.open_holders.push(holder);
-        let content = self.read_content(reader, hidden)?;
+        self.open_holders.push(index);
+        Holder {
+            index,
+            continued_at,
+            position,
+            kind,
+        }
+    }
+
+    /// Keeps the content of the innermost open holder, whose end tag was just read,
+    /// until its continuation chain is resolved.
+    pub(super) fn close_holder(&mut self, holder: Holder, content: Content) -> Result<()> {
         self.open_holders.pop();
         // The elements around it hold its content too.
         if !self.open_holders.is_empty() {
@@ -191,7 +197,29 @@ impl ReportBuilder<'_> {
             self.limits
                 .check(Limit::NestedTextBytes, self.nested_text)?;
         }
-        Ok((holder, content))
+        let chain = Chain {
+            holder: holder.index,
+            content,
+            continued_at: holder.continued_at,
+            position: holder.position,
+        };
+        match holder.kind {
+            HolderKind::Fact {
+                fact,
+                format,
+                escape,
+                nil,
+            } => self.text_facts.push(TextFact {
+                fact,
+                chain,
+                format,
+                escape,
+                nil,
+            }),
+            HolderKind::Continuation { id } => self.continuations.push(Continuation { id, chain }),
+            HolderKind::Footnote(footnote) => self.footnotes.push((footnote, chain)),
+        }
+        Ok(())
     }
 }
 

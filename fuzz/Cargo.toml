@@ -44,6 +44,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "nested_facts"
+path = "fuzz_targets/nested_facts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "transforms"
 path = "fuzz_targets/transforms.rs"
 test = false
